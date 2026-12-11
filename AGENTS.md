@@ -71,7 +71,7 @@ These commands are used in `loom/` and `conduit/`. `leyline/` does not use `vp`;
 - **Legacy code:** `legacy/web/` and `legacy/rift/` are excluded from modern lint/format configs
 - **Component structure:** 1 component per file. Exception: design-system compound components (shadcn-style, e.g. `card.tsx`, `alert.tsx`) keep their related sub-components in one file.
 - **File suffixes:** Use `-types.ts`, `-utils.ts`, and `-styles.ts` for supporting files that accompany a primary module. Primary modules that _are_ the types/utils module keep plain names (e.g. `core/types/branded.ts`, `http-decoders.ts`).
-- **Styling:** StyleX with `@shoma/ui` (loom, and conduit after its redesign). Conduit's current UI uses `tailwind-variants` for class strings exceeding 80 characters.
+- **Styling:** StyleX with `@shoma/ui` (loom). Conduit moves from Tauri to NSH (https://nsh.dev) to be native on Windows and macOS (decided 2026-12-10), so don't rewrite its UI in StyleX; its current one uses `tailwind-variants` for class strings exceeding 80 characters.
 - **Imports:** Always use `import type` for type-only imports.
 - **Control flow:** Curly braces are required for all blocks (if, while, etc.).
 
