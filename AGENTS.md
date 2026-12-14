@@ -59,7 +59,7 @@ These commands are used in `loom/` and `conduit/`. `leyline/` does not use `vp`;
 
 ### Package Manager
 
-- **pnpm:** `pnpm@12.18.0` (from `packageManager`) is required.
+- **pnpm:** `pnpm@12.29.0` (from `packageManager`) is required.
 - **Workspace catalog:** Shared dependency versions are pinned in `pnpm-workspace.yaml` under the `catalog:` field.
 
 ## CONVENTIONS

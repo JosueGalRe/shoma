@@ -42,7 +42,7 @@ Loom has undergone a significant structural refactor to a domain-driven architec
 
 ### Package Management
 
-- **pnpm:** The project uses `pnpm@12.18.0`.
+- **pnpm:** The project uses `pnpm@12.29.0`.
 
 ### Build & Linting
 

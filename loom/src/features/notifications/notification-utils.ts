@@ -119,9 +119,8 @@ export function showNotification(title: string, options: NotificationOptions = {
     return
   }
 
-  const notification = new Notification(title, options)
-
-  void notification
+  // eslint-disable-next-line no-new -- Constructing Notification displays it as a side effect.
+  new Notification(title, options)
 }
 
 export function vibrate(pattern: number | number[] = 80): void {

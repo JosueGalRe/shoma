@@ -92,7 +92,10 @@ export function setSlotPosition(
   }
 
   for (const each of next) {
-    ;[each.spell1, each.spell2] = assignSmite(each, spellIds, dropsSmite)
+    const [spell1, spell2] = assignSmite(each, spellIds, dropsSmite)
+
+    each.spell1 = spell1
+    each.spell2 = spell2
   }
 
   return next

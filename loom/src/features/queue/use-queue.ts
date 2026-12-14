@@ -40,8 +40,13 @@ export function useQueue(): UseQueueResult {
   const dodgePenalty = readDodgePenalty(queueState)
   const snapshotTimer = queueState?.timeInQueue ?? 0
   const nextPhase = gameflowQuery.data ?? null
+  const snapshotTimerRef = useRef(snapshotTimer)
   const queueStartAnchorRef = useRef<{ base: number; startedAt: number } | null>(null)
-  const [, setTimerTick] = useState(0)
+  const [tickNow, setTickNow] = useState<number | null>(null)
+
+  useEffect(() => {
+    snapshotTimerRef.current = snapshotTimer
+  }, [snapshotTimer])
 
   // Local 1s ticker anchored to the first timeInQueue snapshot. The matchmaking search endpoint
   // 404s transiently at queue start, so the anchor only clears when gameflow leaves Matchmaking.
@@ -54,22 +59,21 @@ export function useQueue(): UseQueueResult {
       return undefined
     }
 
-    queueStartAnchorRef.current ??= { base: snapshotTimer, startedAt: Date.now() }
+    queueStartAnchorRef.current ??= { base: snapshotTimerRef.current, startedAt: Date.now() }
 
     const interval = globalThis.setInterval(() => {
-      setTimerTick((currentTick) => {
-        return currentTick + 1
-      })
+      setTickNow(Date.now())
     }, 1000)
 
     return () => {
       globalThis.clearInterval(interval)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshotTimer only seeds the anchor once
   }, [isInQueue, nextPhase])
 
   const anchor = queueStartAnchorRef.current
-  const timer = anchor ? anchor.base + Math.floor((Date.now() - anchor.startedAt) / 1000) : snapshotTimer
+  const elapsed =
+    anchor && tickNow !== null && tickNow >= anchor.startedAt ? Math.floor((tickNow - anchor.startedAt) / 1000) : 0
+  const timer = anchor ? anchor.base + elapsed : snapshotTimer
 
   // External system sync: Browser notification API
   useEffect(() => {

@@ -7,15 +7,14 @@ import ReactDOM from 'react-dom/client'
 import { LiveClientTransportProvider } from '@/core/live-client/live-client-transport-provider'
 import { RelayClientProvider } from '@/core/relay/relay-client-provider'
 
-import { i18n } from './i18n/config'
 import { routeTree } from './routeTree.gen'
 // eslint-disable-next-line import/no-unassigned-import -- @font-face rules of the new design system.
 import '@shoma/ui/fonts.css'
 
+// eslint-disable-next-line import/no-unassigned-import -- Initializes i18next before rendering.
+import './i18n/config'
 // eslint-disable-next-line import/no-unassigned-import -- Vite CSS entrypoint side effect.
 import './styles.css'
-
-void i18n
 
 // Images and videos are UI, not something to drag out; a listener because Firefox ignores -webkit-user-drag
 document.addEventListener('dragstart', (event) => {
