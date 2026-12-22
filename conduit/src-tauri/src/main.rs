@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use conduit::{manager, persistence, webview_window};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 #[cfg(desktop)]
@@ -68,20 +68,42 @@ fn list_approved_devices() -> Result<Vec<persistence::DeviceEntry>, String> {
     persistence::list_approved_devices().map_err(|e| e.to_string())
 }
 
-#[derive(Clone, Copy)]
-struct AutostartState {
-    is_autostart: bool,
+#[tauri::command]
+fn check_autostart(startup: tauri::State<'_, webview_window::Startup>) -> bool {
+    startup.autostart
 }
 
 #[tauri::command]
-fn check_autostart(state: tauri::State<'_, AutostartState>) -> bool {
-    state.is_autostart
+fn check_native(startup: tauri::State<'_, webview_window::Startup>) -> bool {
+    startup.native
+}
+
+#[tauri::command]
+fn is_native_window_visible(_app: tauri::AppHandle) -> bool {
+    #[cfg(native_window)]
+    return conduit::native::is_visible(&_app);
+
+    #[cfg(not(native_window))]
+    false
 }
 
 /// The webview has its listeners for `events`
 #[tauri::command]
 fn webview_listening(app: tauri::AppHandle, events: Vec<String>) {
     webview_window::listening(&app, events);
+}
+
+/// With the native window, the webview's shows only while it has something open
+#[tauri::command]
+fn show_webview_window(app: tauri::AppHandle, visible: bool) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if visible {
+        webview_window::bring_to_front(&window.as_ref().window());
+    } else {
+        let _ = window.hide();
+    }
 }
 
 #[tauri::command]
@@ -227,7 +249,6 @@ fn spawn_daily_update_check(app: tauri::AppHandle) {
 
     use serde::Serialize;
     use std::time::Duration;
-    use tauri::Emitter;
     use tauri_plugin_updater::UpdaterExt;
     use tokio::time::{interval, MissedTickBehavior};
 
@@ -274,6 +295,21 @@ fn spawn_daily_update_check(app: tauri::AppHandle) {
 fn main() {
     set_app_user_model_id();
     let _log_guard = init_logging();
+    let context = tauri::generate_context!();
+
+    #[cfg(all(native_window, feature = "nsh-fixtures"))]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(fixture) = find_arg(&args, "--fixture") {
+            let language = find_arg(&args, "--language");
+            if let Err(error) = conduit::native::fixtures::run(context, &fixture, language) {
+                eprintln!("{error}");
+                std::process::exit(2);
+            }
+            return;
+        }
+    }
+
     let (hub_http_url, hub_ws_url) = resolve_hub_urls();
     let loom_web_url = resolve_loom_web_url();
     tracing::info!("Rift HTTP URL: {hub_http_url}");
@@ -281,14 +317,18 @@ fn main() {
     tracing::info!("Loom Web URL: {loom_web_url}");
 
     let is_autostart = std::env::args().any(|arg| arg == "--autostart");
+    let is_native = cfg!(native_window) && std::env::args().any(|arg| arg == "--nsh");
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(all(native_window, target_os = "macos"))]
+    let builder = if is_native {
+        conduit::native::close_menu::install(builder)
+    } else {
+        builder
+    };
+    let app = builder
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            let window = app.get_webview_window("main");
-            if let Some(window) = window {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            tray::show_main_window(app);
         }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -304,6 +344,13 @@ fn main() {
                 api.prevent_close();
                 let _ = window.hide();
                 tracing::info!("main window hidden to system tray");
+                // Otherwise what the webview had open would come back the next time it shows
+                if webview_window::is_native(window.app_handle()) {
+                    let _ = match window.label() {
+                        "main" => window.emit("webview-window-closed", ()),
+                        _ => window.emit("native-window-closed", ()),
+                    };
+                }
             }
         })
         .setup(move |app| {
@@ -311,9 +358,12 @@ fn main() {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.remove_menu();
 
-                if is_autostart {
+                if is_autostart || is_native {
                     let _ = window.hide();
-                    tracing::info!("app launched via autostart, keeping window hidden");
+                    if is_native {
+                        let _ = window.center();
+                    }
+                    tracing::info!("keeping the webview window hidden");
                 } else if let Ok(Some(monitor)) = window.primary_monitor() {
                     let work_area = monitor.work_area();
                     let window_size = window
@@ -337,6 +387,13 @@ fn main() {
                 loom_web_url.clone(),
             );
             app.manage(connection_manager.clone());
+            #[cfg(native_window)]
+            if is_native {
+                conduit::native::setup(app.handle(), &loom_web_url)?;
+                if !is_autostart {
+                    conduit::native::show(app.handle());
+                }
+            }
             let registration_manager = connection_manager.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = registration_manager.ensure_registered_access_code().await {
@@ -348,28 +405,38 @@ fn main() {
             spawn_daily_update_check(app.handle().clone());
             Ok(())
         })
-        .manage(AutostartState { is_autostart })
+        .manage(webview_window::Startup {
+            autostart: is_autostart,
+            native: is_native,
+        })
         .manage(webview_window::Requests::default())
         .invoke_handler(tauri::generate_handler![
             get_connection_state,
             get_hub_code,
+            is_native_window_visible,
             check_autostart,
+            check_native,
             list_approved_devices,
             open_about_window,
             reconnect_now,
             resolve_device_approval,
             revoke_device,
             show_notification,
+            show_webview_window,
             webview_listening
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to build Sho'ma Conduit");
 
-    app.run(|_app_handle, event| {
-        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
-            if code.is_none() {
-                api.prevent_exit();
-            }
+    app.run(|_app, event| match event {
+        tauri::RunEvent::ExitRequested { api, code, .. } if code.is_none() => api.prevent_exit(),
+        // A click on the Dock's icon
+        #[cfg(all(native_window, target_os = "macos"))]
+        tauri::RunEvent::Reopen { .. } => {
+            conduit::native::show(_app);
         }
+        #[cfg(native_window)]
+        tauri::RunEvent::Exit => conduit::native::shutdown(),
+        _ => {}
     });
 }

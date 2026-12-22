@@ -7,6 +7,8 @@ use tauri::{
     AppHandle, Listener, Manager,
 };
 
+use crate::webview_window::bring_to_front;
+
 #[derive(Default)]
 struct TrayState {
     code: Option<String>,
@@ -34,10 +36,14 @@ struct ConduitStatePayload {
     relay: String,
 }
 
-fn show_main_window(app: &AppHandle) {
+pub fn show_main_window(app: &AppHandle) {
+    #[cfg(native_window)]
+    if crate::native::show(app) {
+        return;
+    }
+
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
+        bring_to_front(&window.as_ref().window());
     }
 }
 
