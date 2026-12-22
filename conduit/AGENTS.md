@@ -19,6 +19,10 @@ conduit/
 │   │   ├── protocol.rs       # Mobile frame protocol
 │   │   ├── persistence.rs    # Settings + approved-devices storage
 │   │   ├── tray.rs           # System tray + menu
+│   │   ├── approvals.rs      # Device approvals waiting for an answer
+│   │   ├── registration.rs   # Relay credentials, one caller at a time
+│   │   ├── webview_window.rs # Requests to the webview window, kept until it listens
+│   │   ├── native/           # Main window in NSH (feature `nsh`, opt-in)
 │   │   ├── lcu/
 │   │   │   ├── lockfile.rs   # League client detection
 │   │   │   ├── http.rs       # LCU HTTP proxy client
@@ -30,7 +34,9 @@ conduit/
 │   │       ├── hub.rs        # Rift hub WebSocket client
 │   │       └── mod.rs        # Rift module exports
 │   ├── tests/
-│   │   └── integration.rs    # Rust integration tests
+│   │   ├── close_menu.rs     # Menu bar of `--nsh` on macOS (feature `nsh-fixtures`)
+│   │   ├── integration.rs    # Rust integration tests
+│   │   └── native_window.rs  # NSH window, headless (feature `nsh-fixtures`)
 │   └── Cargo.toml            # Rust deps + Tauri features
 ├── src/                      # Frontend (React + Vite + Tailwind v4)
 │   ├── main.tsx              # Entry
@@ -62,5 +68,51 @@ conduit/
 - **LCU runtime:** use `LcuHttpClient` and `LcuWebSocketClient` from `lcu/http.rs` and `lcu/websocket.rs` for production LCU traffic. These use lockfile credentials directly.
 - **Lockfile watcher:** `lcu/lockfile.rs` is active and drives the connect/reconnect lifecycle.
 - **Verification:** run `cargo test` from `conduit/src-tauri` after Rust changes.
+- **Tests and storage:** in unit tests `persistence` panics unless the test sets its own directory (`set_config_dir_override`). `tests/` links the library without that guard, so nothing there may store: it would write to the user's own `Shoma` directory (`dirs` ignores `XDG_CONFIG_HOME` on macOS and Windows).
 - **Antivirus:** Conduit is unsigned, autostarts and takes remote commands, so Defender's ML watches it closely. Never spawn processes (PowerShell, `cmd`, `wmic`) from the lockfile poll: a hidden PowerShell every 2s got 0.2.1 quarantined as `Behavior:Win32/DefenseEvasion.A!ml`. Don't use `sysinfo` on Windows either: it opens every process, LSASS included, with `PROCESS_VM_READ`. `running_process_exe` in `lcu/lockfile.rs` uses a Toolhelp32 snapshot instead. To see what Defender saw, check the `Microsoft-Windows-Windows Defender/Operational` events (1116/1117) and `C:\ProgramData\Microsoft\Windows Defender\Support\MPLog-*.log` (UTF-16, timestamps in UTC; look for `tainted` and `DETECTIONEVENT`).
 - **Windows-only code** isn't compiled by CI on `main` (Ubuntu only; Windows builds only on `conduit-v*` tags). Check it on a Windows machine before tagging.
+
+## NATIVE WINDOW (NSH, OPT-IN)
+
+The webview window is still the default. A build with the `nsh` feature also has the main window drawn with NSH, which opens with `--nsh`:
+
+```bash
+# from conduit/ (build the frontend first: the settings window still uses it)
+pnpm exec vp build
+cd src-tauri
+cargo build --release --features custom-protocol,nsh
+target/release/conduit --nsh
+```
+
+In development, against a local relay (`pnpm run dev:leyline`) and loom:
+
+```bash
+# from conduit/src-tauri/
+cargo tauri dev --features nsh -- -- --nsh --leyline-http-url http://localhost:51001 --leyline-ws-url ws://localhost:51001/conduit --loom-web-url http://localhost:5176
+```
+
+`loom/.env` points loom at the production relay, so start it with `VITE_LEYLINE_HTTP_BASE_URL=http://localhost:51001 VITE_LEYLINE_WS_BASE_URL=ws://localhost:51001`. Either way Conduit uses the user's own stored data.
+
+- `src-tauri/src/native/mod.rs` puts NSH's `AppView` in a Tauri window and forwards `ConnectionManager`'s events over a `HostChannel`; `state.rs` derives the screen from them. The view knows nothing of Tauri.
+- The webview window stays loaded and hidden: settings, devices, device approvals and updates are still its own, and it shows only while one of them is open (`use-native-window.ts`). Rust sends it those through `webview_window::send`, which keeps them until React calls `webview_listening`; a plain `emit` before that is lost. It shares its language with `language-changed`.
+- `build.rs` sets `cfg(native_window)` when `nsh` is on and the target is macOS or Windows. Use it instead of `feature = "nsh"`, so `--all-features` builds on Linux.
+- The window grows as a whole with the system's text size (`Native::fit`), so every text goes through `design_text`, which doesn't scale on its own. It also turns off macOS's font smoothing, which makes Playfair look bold.
+- `native/close_menu.rs` (macOS): AppKit's `performClose:` ignores windows without a title bar, so with `--nsh` the default menu's "Close Window" items close the focused window with `window.close()`, as its button does. Only File's has ⌘W.
+- `AppView` belongs to the main thread and is released in `native::shutdown`, on `RunEvent::Exit`. The host handlers must not hold their own `HostChannel`.
+- Nothing says a phone has a session: `PeerOpened` comes before the phone is approved.
+- `nsh-fixtures` adds `--fixture <state>` (`--language en|es`): the native window alone on synthetic data, without the manager, network, tray or stored data. States in `native/fixtures.rs`. Never build a release with it.
+- Tests: `cargo test --features nsh-fixtures`. They run on NSH's headless driver and open no window.
+- `native/fonts/` are static instances of `packages/ui`'s variable Playfair (`opsz` 18, 400 and 500), under the OFL license next to them; Marcellus and its license are in `packages/ui/src/fonts/`.
+
+### Pairing URLs
+
+The QR opens `<loom web URL>/?code=<code>` on the phone, so the default `http://localhost:5176` only works on the computer itself. Each URL comes from its flag, else the environment (or a `.env` file), else the value set at build time:
+
+| What             | Flag                                    | Variable                                                 | Who has to reach it |
+| ---------------- | --------------------------------------- | -------------------------------------------------------- | ------------------- |
+| Loom             | `--loom-web-url`                        | `LOOM_WEB_URL`                                           | the phone           |
+| Relay, HTTP      | `--leyline-http-url`                    | `LEYLINE_HUB_HTTP_URL`                                   | Conduit             |
+| Relay, WebSocket | `--leyline-ws-url` (ends in `/conduit`) | `LEYLINE_HUB_WS_URL`                                     | Conduit             |
+| Relay, from loom |                                         | `VITE_LEYLINE_HTTP_BASE_URL`, `VITE_LEYLINE_WS_BASE_URL` | the phone           |
+
+Conduit and loom must use the same relay. A LAN address over plain `http://` isn't enough: loom encrypts with `crypto.subtle`, which browsers only give to HTTPS pages and `localhost`, and an HTTPS page needs an `https://`/`wss://` relay. Either serve both over HTTPS (a tunnel), or, on Android, keep `localhost` in all of them and run `adb reverse tcp:5176 tcp:5176 && adb reverse tcp:51001 tcp:51001`.
