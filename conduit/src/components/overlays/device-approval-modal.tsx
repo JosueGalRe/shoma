@@ -12,7 +12,7 @@ export function DeviceApprovalModal({ request, t, onResolved }: DeviceApprovalMo
       approved: true,
     })
 
-    onResolved()
+    onResolved(request.approvalId)
   }
 
   const handleReject = async () => {
@@ -21,7 +21,7 @@ export function DeviceApprovalModal({ request, t, onResolved }: DeviceApprovalMo
       approved: false,
     })
 
-    onResolved()
+    onResolved(request.approvalId)
   }
 
   const { overlay, modal, header, icon, title, body, actions, button } = deviceApprovalModalStyles()

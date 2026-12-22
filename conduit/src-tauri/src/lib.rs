@@ -5,8 +5,10 @@ pub mod manager;
 pub mod mobile;
 pub mod persistence;
 pub mod protocol;
+mod approvals;
 mod registration;
 pub mod rift;
+pub mod webview_window;
 
 #[cfg(desktop)]
 pub mod tray;

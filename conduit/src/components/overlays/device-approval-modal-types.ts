@@ -4,5 +4,5 @@ import type { TranslationKey } from '../../hooks/use-i18n-types'
 export interface DeviceApprovalModalProps {
   request: DeviceApprovalRequest
   t: (key: TranslationKey, params?: Record<string, string>) => string
-  onResolved: () => void
+  onResolved: (approvalId: string) => void
 }

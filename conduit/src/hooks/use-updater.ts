@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { check } from '@tauri-apps/plugin-updater'
 
@@ -57,10 +58,12 @@ export function useUpdater() {
         if (mounted) {
           unlisten = cleanup
 
-          return
+          return invoke('webview_listening', { events: ['conduit://update-available'] })
         }
 
         cleanup()
+
+        return null
       })
       .catch((error) => {
         return console.error('failed to listen for updater events', error)

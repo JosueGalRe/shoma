@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use conduit::{manager, persistence};
+use conduit::{manager, persistence, webview_window};
 use tauri::Manager;
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
@@ -76,6 +76,12 @@ struct AutostartState {
 #[tauri::command]
 fn check_autostart(state: tauri::State<'_, AutostartState>) -> bool {
     state.is_autostart
+}
+
+/// The webview has its listeners for `events`
+#[tauri::command]
+fn webview_listening(app: tauri::AppHandle, events: Vec<String>) {
+    webview_window::listening(&app, events);
 }
 
 #[tauri::command]
@@ -249,9 +255,11 @@ fn spawn_daily_update_check(app: tauri::AppHandle) {
                             notes: update.body.clone(),
                         };
 
-                        if let Err(error) = app.emit("conduit://update-available", payload) {
-                            tracing::error!(%error, "failed to emit update available event");
-                        }
+                        webview_window::send(
+                            &app,
+                            "conduit://update-available",
+                            serde_json::json!(payload),
+                        );
                     }
                     Ok(None) => tracing::info!("no update available"),
                     Err(error) => tracing::error!(%error, "update check failed"),
@@ -341,6 +349,7 @@ fn main() {
             Ok(())
         })
         .manage(AutostartState { is_autostart })
+        .manage(webview_window::Requests::default())
         .invoke_handler(tauri::generate_handler![
             get_connection_state,
             get_hub_code,
@@ -350,7 +359,8 @@ fn main() {
             reconnect_now,
             resolve_device_approval,
             revoke_device,
-            show_notification
+            show_notification,
+            webview_listening
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Sho'ma Conduit");

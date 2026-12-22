@@ -1,45 +1,47 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
+import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { getCurrentWindow } from '@tauri-apps/api/window'
+
+import { addApproval, removeApproval } from './use-native-window-utils'
 
 import type { DeviceApprovalRequest } from '../app-types'
 
 export function useDeviceApproval() {
-  const [approvalRequest, setApprovalRequest] = useState<DeviceApprovalRequest | null>(null)
+  const [approvals, setApprovals] = useState<DeviceApprovalRequest[]>([])
 
-  const resolveApproval = () => {
-    setApprovalRequest(null)
-  }
+  const resolveApproval = useCallback((approvalId: string) => {
+    setApprovals((current) => {
+      return removeApproval(current, approvalId)
+    })
+  }, [])
 
   useEffect(() => {
     let mounted = true
-    let unlisten: (() => void) | undefined
+    const unlisteners: (() => void)[] = []
 
-    listen<DeviceApprovalRequest>('device-approval-requested', async (event) => {
-      if (!mounted) {
-        return
-      }
+    Promise.all([
+      listen<DeviceApprovalRequest>('device-approval-requested', (event) => {
+        setApprovals((current) => {
+          return addApproval(current, event.payload)
+        })
+      }),
+      listen<string>('device-approval-expired', (event) => {
+        resolveApproval(event.payload)
+      }),
+    ])
+      .then((listeners) => {
+        if (!mounted) {
+          for (const unlisten of listeners) {
+            unlisten()
+          }
 
-      setApprovalRequest(event.payload)
-
-      try {
-        const win = getCurrentWindow()
-
-        await win.show()
-        await win.setFocus()
-      } catch (error) {
-        console.error('failed to bring window to front for device approval:', error)
-      }
-    })
-      .then((cleanup) => {
-        if (mounted) {
-          unlisten = cleanup
-
-          return
+          return null
         }
 
-        cleanup()
+        unlisteners.push(...listeners)
+
+        return invoke('webview_listening', { events: ['device-approval-requested', 'device-approval-expired'] })
       })
       .catch((error) => {
         return console.error('failed to listen for device approval events', error)
@@ -47,9 +49,12 @@ export function useDeviceApproval() {
 
     return () => {
       mounted = false
-      unlisten?.()
-    }
-  }, [])
 
-  return { approvalRequest, resolveApproval }
+      for (const unlisten of unlisteners) {
+        unlisten()
+      }
+    }
+  }, [resolveApproval])
+
+  return { approvals, resolveApproval }
 }

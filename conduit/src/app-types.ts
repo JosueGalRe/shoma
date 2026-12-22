@@ -12,6 +12,7 @@ export interface AppState {
   connection: ConduitState
   accessCode: string | null
   showSettings: boolean
+  settingsRequest: number
   isGeneratingCode: boolean
   copied: boolean
 }
@@ -20,6 +21,7 @@ export type AppAction =
   | { type: 'INITIALIZE'; payload: Partial<AppState> }
   | { type: 'SET_CONNECTION'; payload: ConduitState }
   | { type: 'SET_ACCESS_CODE'; payload: string | null }
+  | { type: 'OPEN_SETTINGS' }
   | { type: 'SET_SHOW_SETTINGS'; payload: boolean }
   | { type: 'SET_GENERATING'; payload: boolean }
   | { type: 'SET_COPIED'; payload: boolean }

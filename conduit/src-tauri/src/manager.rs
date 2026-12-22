@@ -1,6 +1,4 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
-
-use tokio::sync::oneshot;
+use std::{sync::Arc, time::Duration};
 
 use reqwest::Client;
 use rsa::PrivateKey;
@@ -15,6 +13,7 @@ use tokio::{
 };
 
 use crate::{
+    approvals::Approvals,
     crypto::CryptoError,
     lcu::{
         http::LcuHttpClient,
@@ -26,12 +25,14 @@ use crate::{
     persistence,
     registration::{Credentials, Registration},
     rift::hub::{default_hub_ws_url, LifecycleEvent, PeerHandlerFactory, RiftHubClient},
+    webview_window,
 };
 
 const DEFAULT_HUB_HTTP_URL: &str = "http://localhost:51001";
 const HUB_HTTP_URL_ENV: &str = "LEYLINE_HUB_HTTP_URL";
 // A registration that hangs would hold back every connection after it
 const HUB_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 const LOCKFILE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const RECONNECT_BASE_DELAY: Duration = Duration::from_secs(5);
 const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(60);
@@ -49,7 +50,7 @@ struct ConnectionManagerInner {
     loom_web_url: String,
     state: Mutex<ConnectionState>,
     events_tx: Mutex<Option<mpsc::UnboundedSender<ManagerEvent>>>,
-    pending_approvals: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+    approvals: Approvals,
 }
 
 enum ManagerEvent {
@@ -204,7 +205,7 @@ impl ConnectionManager {
                     ..ConnectionState::default()
                 }),
                 events_tx: Mutex::new(None),
-                pending_approvals: Mutex::new(HashMap::new()),
+                approvals: Approvals::default(),
             }),
         }
     }
@@ -641,66 +642,49 @@ impl ConnectionManager {
     }
 
     pub async fn request_device_approval(&self, device: &str, browser: &str) -> bool {
-        let approval_id = uuid::Uuid::new_v4().to_string();
-        let (tx, rx) = oneshot::channel();
-
-        {
-            let mut pending = self.inner.pending_approvals.lock().await;
-            pending.insert(approval_id.clone(), tx);
-        }
-
-        if let Some(window) = self.inner.app.get_webview_window("main") {
-            if let Err(error) = window.show() {
-                tracing::warn!(%error, "failed to show main window for device approval");
-            }
-            if let Err(error) = window.set_focus() {
-                tracing::warn!(%error, "failed to focus main window for device approval");
-            }
-        }
-
-        let _ = self
-            .inner
-            .app
-            .notification()
-            .builder()
-            .title("Sho'ma - Device Connection")
-            .body(format!("Device '{device}' ({browser}) wants to connect."))
-            .show();
-
-        let _ = self.inner.app.emit(
-            "device-approval-requested",
-            json!({
-                "approvalId": approval_id,
-                "device": device,
-                "browser": browser,
-            }),
-        );
-
-        match tokio::time::timeout(Duration::from_secs(60), rx).await {
-            Ok(Ok(approved)) => approved,
-            Ok(Err(_)) => {
-                tracing::warn!("device approval channel closed unexpectedly");
-                false
-            }
-            Err(_) => {
-                tracing::warn!("device approval timed out after 60s");
-                {
-                    let mut pending = self.inner.pending_approvals.lock().await;
-                    pending.remove(&approval_id);
+        let requested = |approval_id: &str| {
+            // With the native window, the webview's shows itself once it draws the request
+            if !webview_window::is_native(&self.inner.app) {
+                if let Some(window) = self.inner.app.get_webview_window("main") {
+                    webview_window::bring_to_front(&window.as_ref().window());
                 }
-                false
             }
-        }
+
+            let _ = self
+                .inner
+                .app
+                .notification()
+                .builder()
+                .title("Sho'ma - Device Connection")
+                .body(format!("Device '{device}' ({browser}) wants to connect."))
+                .show();
+
+            webview_window::send(
+                &self.inner.app,
+                "device-approval-requested",
+                json!({
+                    "approvalId": approval_id,
+                    "device": device,
+                    "browser": browser,
+                }),
+            );
+        };
+        let expired = |approval_id: &str| {
+            webview_window::send(
+                &self.inner.app,
+                "device-approval-expired",
+                json!(approval_id),
+            );
+        };
+
+        self.inner
+            .approvals
+            .ask(APPROVAL_TIMEOUT, requested, expired)
+            .await
     }
 
     pub async fn resolve_device_approval(&self, approval_id: &str, approved: bool) {
-        let sender = {
-            let mut pending = self.inner.pending_approvals.lock().await;
-            pending.remove(approval_id)
-        };
-
-        if let Some(tx) = sender {
-            let _ = tx.send(approved);
+        if self.inner.approvals.resolve(approval_id, approved) {
             tracing::info!(approval_id, approved, "device approval resolved");
         } else {
             tracing::warn!(approval_id, "no pending approval found for resolution");

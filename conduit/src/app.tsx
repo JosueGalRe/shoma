@@ -28,7 +28,7 @@ export default function App() {
   const [state, dispatch] = useReducer(appReducer, initialAppState)
   const { t, language, setLanguage } = useI18n()
   const { dismissUpdate, handleCheckUpdate, isCheckingUpdate, updateInfo } = useUpdater()
-  const { approvalRequest, resolveApproval } = useDeviceApproval()
+  const { approvals, resolveApproval } = useDeviceApproval()
   const connectionStateRef = useConnectionEvents(dispatch)
 
   useEffect(() => {
@@ -138,7 +138,9 @@ export default function App() {
         />
       )}
 
-      {approvalRequest && <DeviceApprovalModal request={approvalRequest} t={t} onResolved={resolveApproval} />}
+      {approvals[0] && (
+        <DeviceApprovalModal key={approvals[0].approvalId} request={approvals[0]} t={t} onResolved={resolveApproval} />
+      )}
     </AmbientBackground>
   )
 }
