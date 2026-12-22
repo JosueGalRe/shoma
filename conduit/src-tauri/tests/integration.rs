@@ -77,10 +77,9 @@ async fn jwt_validation_uses_mock_rift_http_server_for_true_and_false() {
         .contains("GET /check?token=bad.jwt HTTP/1.1"));
 }
 
+// The library linked here stores in the user's own directory: tests that store anything go in `src/`, as registration's
 #[tokio::test]
-async fn jwt_registration_stores_mock_rift_token() {
-    let config_dir = temp_dir("jwt-registration-config");
-    std::env::set_var("XDG_CONFIG_HOME", &config_dir);
+async fn jwt_registration_returns_mock_rift_token() {
     let server = MockHttpServer::spawn(
         r#"{"ok":true,"token":"mock.jwt.token"}"#,
         "application/json",
@@ -90,18 +89,11 @@ async fn jwt_registration_stores_mock_rift_token() {
     let token = register_jwt_with_client(&Client::new(), &server.url(), "public-key")
         .await
         .unwrap();
-    conduit::persistence::set_hub_token(&server.url(), &token).unwrap();
 
     assert_eq!(token, "mock.jwt.token");
-    assert_eq!(
-        conduit::persistence::get_hub_token(&server.url()).unwrap(),
-        Some("mock.jwt.token".to_string())
-    );
     let request = server.request().await;
     assert!(request.contains("POST /register HTTP/1.1"));
     assert!(request.contains(r#"{"pubkey":"public-key"}"#));
-
-    std::fs::remove_dir_all(config_dir).unwrap();
 }
 
 #[tokio::test]
@@ -438,12 +430,6 @@ where
 
 fn temp_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("mimic-{name}-{}", unique_suffix()))
-}
-
-fn temp_dir(name: &str) -> std::path::PathBuf {
-    let path = temp_path(name);
-    std::fs::create_dir_all(&path).unwrap();
-    path
 }
 
 fn unique_suffix() -> u128 {

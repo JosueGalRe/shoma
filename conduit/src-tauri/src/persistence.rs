@@ -11,6 +11,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 #[cfg(test)]
 static DEVICE_PATH_OVERRIDE: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 #[cfg(test)]
+static CONFIG_DIR_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
+#[cfg(test)]
 static DEVICE_PATH_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 pub type Result<T> = std::result::Result<T, PersistenceError>;
@@ -47,15 +49,15 @@ pub fn get_hub_code() -> Result<Option<String>> {
     }
 
     let contents = fs::read_to_string(token_path)?;
-    let token = contents.lines().nth(1).unwrap_or("");
 
-    if token.is_empty() {
-        return Ok(None);
-    }
+    Ok(contents.lines().nth(1).and_then(token_code))
+}
 
+/// The access code a relay token carries
+pub fn token_code(token: &str) -> Option<String> {
     let parts: Vec<&str> = token.split('.').collect();
     if parts.len() != 3 {
-        return Ok(None);
+        return None;
     }
 
     let payload = parts[1];
@@ -71,11 +73,9 @@ pub fn get_hub_code() -> Result<Option<String>> {
 
     let json: serde_json::Value =
         serde_json::from_slice(&decoded).unwrap_or(serde_json::Value::Null);
-    if let Some(code) = json.get("code").and_then(|c| c.as_str()) {
-        Ok(Some(code.to_string()))
-    } else {
-        Ok(None)
-    }
+    json.get("code")
+        .and_then(|c| c.as_str())
+        .map(ToString::to_string)
 }
 
 pub fn get_hub_token(hub_url: &str) -> Result<Option<String>> {
@@ -204,17 +204,26 @@ pub fn list_approved_devices() -> Result<Vec<DeviceEntry>> {
 }
 
 fn key_path() -> Result<PathBuf> {
-    Ok(dirs::config_dir()
-        .ok_or(PersistenceError::MissingConfigDir)?
-        .join("Shoma")
-        .join("keys.pem"))
+    Ok(config_dir()?.join("keys.pem"))
 }
 
 fn token_path() -> Result<PathBuf> {
+    Ok(config_dir()?.join("token"))
+}
+
+fn config_dir() -> Result<PathBuf> {
+    // Never the user's own directory in a test: one that sets no directory fails here
+    #[cfg(test)]
+    return Ok(CONFIG_DIR_OVERRIDE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+        .expect("a test that reaches the storage sets its directory"));
+
+    #[cfg(not(test))]
     Ok(dirs::config_dir()
         .ok_or(PersistenceError::MissingConfigDir)?
-        .join("Shoma")
-        .join("token"))
+        .join("Shoma"))
 }
 
 fn device_path() -> Result<PathBuf> {
@@ -228,10 +237,7 @@ fn device_path() -> Result<PathBuf> {
         return Ok(path);
     }
 
-    Ok(dirs::config_dir()
-        .ok_or(PersistenceError::MissingConfigDir)?
-        .join("Shoma")
-        .join("devices"))
+    Ok(config_dir()?.join("devices"))
 }
 
 #[cfg(test)]
@@ -240,6 +246,13 @@ pub(crate) fn set_device_path_override(path: Option<PathBuf>) {
         .get_or_init(|| Mutex::new(None))
         .lock()
         .expect("device path override should not be poisoned") = path;
+}
+
+#[cfg(test)]
+pub(crate) fn set_config_dir_override(dir: Option<PathBuf>) {
+    *CONFIG_DIR_OVERRIDE
+        .lock()
+        .expect("config dir override should not be poisoned") = dir;
 }
 
 #[cfg(test)]

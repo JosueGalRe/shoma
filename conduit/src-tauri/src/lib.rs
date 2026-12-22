@@ -5,6 +5,7 @@ pub mod manager;
 pub mod mobile;
 pub mod persistence;
 pub mod protocol;
+mod registration;
 pub mod rift;
 
 #[cfg(desktop)]

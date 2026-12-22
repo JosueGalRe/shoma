@@ -15,7 +15,7 @@ use tokio::{
 };
 
 use crate::{
-    crypto::{export_public_key, CryptoError},
+    crypto::CryptoError,
     lcu::{
         http::LcuHttpClient,
         lockfile::{self, LockfileEvent, LockfileInfo},
@@ -24,12 +24,14 @@ use crate::{
     live_client::http::LiveClientHttpClient,
     mobile::session::{MobileHttpClient, MobileSession},
     persistence,
-    protocol::RiftErrorPayload,
+    registration::{Credentials, Registration},
     rift::hub::{default_hub_ws_url, LifecycleEvent, PeerHandlerFactory, RiftHubClient},
 };
 
 const DEFAULT_HUB_HTTP_URL: &str = "http://localhost:51001";
 const HUB_HTTP_URL_ENV: &str = "LEYLINE_HUB_HTTP_URL";
+// A registration that hangs would hold back every connection after it
+const HUB_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 const LOCKFILE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const RECONNECT_BASE_DELAY: Duration = Duration::from_secs(5);
 const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(60);
@@ -41,23 +43,36 @@ pub struct ConnectionManager {
 
 struct ConnectionManagerInner {
     app: AppHandle,
-    http_client: Client,
+    registration: Registration,
     hub_http_url: String,
     hub_ws_url: String,
     loom_web_url: String,
     state: Mutex<ConnectionState>,
-    events_tx: Mutex<Option<mpsc::UnboundedSender<LockfileEvent>>>,
+    events_tx: Mutex<Option<mpsc::UnboundedSender<ManagerEvent>>>,
     pending_approvals: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+}
+
+enum ManagerEvent {
+    Lockfile(LockfileEvent),
+    /// Connects again to the client that is open by the time it's handled, unless the reconnection is no longer the
+    /// one scheduled: cancelling its timer doesn't take back the event it already sent
+    Reconnect(u64),
 }
 
 #[derive(Default)]
 struct ConnectionState {
+    /// The relay connection in use, whose events are the only ones that count
+    connection: Option<u64>,
+    last_connection: u64,
     current_lockfile: Option<LockfileInfo>,
     lcu_http: Option<Arc<LcuHttpClient>>,
     live_client: Option<Arc<LiveClientHttpClient>>,
     lcu_websocket: Option<LcuWebSocketClient>,
     rift_hub: Option<RiftHubClient>,
     rift_events_task: Option<JoinHandle<()>>,
+    /// The reconnection scheduled
+    reconnect: Option<u64>,
+    last_reconnect: u64,
     reconnect_task: Option<JoinHandle<()>>,
     reconnect_cancel: Option<watch::Sender<bool>>,
     is_new_launch: bool,
@@ -132,7 +147,7 @@ pub enum ConnectionManagerError {
     #[error("cryptographic operation failed: {0}")]
     Crypto(#[from] CryptoError),
     #[error("Rift HTTP request failed: {0}")]
-    RiftHttp(#[from] reqwest::Error),
+    RiftHttp(#[source] reqwest::Error),
     #[error("Rift register response was missing a valid token")]
     InvalidRegisterResponse,
     #[error("failed to connect to Rift hub: {0}")]
@@ -142,6 +157,13 @@ pub enum ConnectionManagerError {
 impl From<crate::lcu::http::LcuHttpError> for ConnectionManagerError {
     fn from(error: crate::lcu::http::LcuHttpError) -> Self {
         ConnectionManagerError::LcuHttp(error.to_string())
+    }
+}
+
+impl From<reqwest::Error> for ConnectionManagerError {
+    fn from(error: reqwest::Error) -> Self {
+        // The URL of `/check` carries the token, and these errors are logged
+        Self::RiftHttp(error.without_url())
     }
 }
 
@@ -164,11 +186,17 @@ impl ConnectionManager {
         hub_ws_url: impl Into<String>,
         loom_web_url: impl Into<String>,
     ) -> Self {
+        let hub_http_url = hub_http_url.into();
+        let http_client = Client::builder()
+            .timeout(HUB_HTTP_TIMEOUT)
+            .build()
+            .expect("the HTTP client's settings are valid");
+
         Self {
             inner: Arc::new(ConnectionManagerInner {
                 app,
-                http_client: Client::new(),
-                hub_http_url: hub_http_url.into(),
+                registration: Registration::new(http_client, hub_http_url.clone()),
+                hub_http_url,
                 hub_ws_url: hub_ws_url.into(),
                 loom_web_url: loom_web_url.into(),
                 state: Mutex::new(ConnectionState {
@@ -198,30 +226,13 @@ impl ConnectionManager {
     }
 
     pub async fn ensure_registered_access_code(&self) -> Result<()> {
-        self.emit_access_code_generating();
-        let private_key = tokio::task::spawn_blocking(|| persistence::get_or_generate_rsa_keys())
+        self.inner
+            .registration
+            .at_startup(|code| match code {
+                Some(code) => self.emit_access_code_changed(code),
+                None => self.emit_access_code_generating(),
+            })
             .await
-            .map_err(|e| {
-                persistence::PersistenceError::Io(std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    format!("RSA key generation task failed: {e}"),
-                ))
-            })??;
-        let public_key = tokio::task::spawn_blocking({
-            let pk = private_key.clone();
-            move || export_public_key(&pk)
-        })
-        .await
-        .map_err(|e| {
-            persistence::PersistenceError::Io(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("public key export task failed: {e}"),
-            ))
-        })??;
-        self.valid_or_registered_jwt(&public_key).await?;
-        self.emit_access_code_changed();
-
-        Ok(())
     }
 
     async fn run(self) {
@@ -230,13 +241,22 @@ impl ConnectionManager {
         let watcher_tx = events_tx.clone();
         tokio::spawn(async move {
             lockfile::watch_lockfile(LOCKFILE_POLL_INTERVAL, move |event| {
-                let _ = watcher_tx.send(event);
+                let _ = watcher_tx.send(ManagerEvent::Lockfile(event));
             })
             .await;
         });
 
         while let Some(event) = events_rx.recv().await {
-            self.handle_lockfile_event(event).await;
+            match event {
+                ManagerEvent::Lockfile(event) => self.handle_lockfile_event(event).await,
+                ManagerEvent::Reconnect(reconnect) => {
+                    let lockfile = self.inner.state.lock().await.take_reconnect(reconnect);
+                    if let Some(lockfile) = lockfile {
+                        self.handle_lockfile_event(LockfileEvent::Changed(lockfile))
+                            .await;
+                    }
+                }
+            }
         }
     }
 
@@ -331,27 +351,15 @@ impl ConnectionManager {
         http_client: Arc<LcuHttpClient>,
         live_client: Arc<LiveClientHttpClient>,
     ) -> Result<()> {
-        let private_key = tokio::task::spawn_blocking(|| persistence::get_or_generate_rsa_keys())
-            .await
-            .map_err(|e| {
-                persistence::PersistenceError::Io(std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    format!("RSA key generation task failed: {e}"),
-                ))
-            })??;
-        let public_key = tokio::task::spawn_blocking({
-            let pk = private_key.clone();
-            move || export_public_key(&pk)
-        })
-        .await
-        .map_err(|e| {
-            persistence::PersistenceError::Io(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("public key export task failed: {e}"),
-            ))
-        })??;
-        let jwt = self.valid_or_registered_jwt(&public_key).await?;
-        self.emit_access_code_changed();
+        let Credentials {
+            private_key,
+            public_key,
+            jwt,
+        } = self
+            .inner
+            .registration
+            .for_connection(|code| self.emit_access_code_changed(code))
+            .await?;
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let (reply_tx, mut reply_rx) = mpsc::unbounded_channel::<(String, Value)>();
         let peer_factory = self.peer_factory(private_key, http_client, live_client, reply_tx);
@@ -380,13 +388,13 @@ impl ConnectionManager {
             }
         });
 
-        let events_manager = self.clone();
-        let events_task =
-            tokio::spawn(async move { events_manager.handle_rift_events(events_rx).await });
-
         let mut state = self.inner.state.lock().await;
+        let connection = state.open_connection();
+        let events_manager = self.clone();
+        state.rift_events_task = Some(tokio::spawn(async move {
+            events_manager.handle_rift_events(connection, events_rx).await;
+        }));
         state.rift_hub = Some(hub);
-        state.rift_events_task = Some(events_task);
         state.reconnect_attempt = 0;
         state.conduit.reconnect_attempt = 0;
         state.conduit.relay = RelayState::Connected;
@@ -471,78 +479,51 @@ impl ConnectionManager {
         })
     }
 
-    async fn valid_or_registered_jwt(&self, public_key: &str) -> Result<String> {
-        if let Some(jwt) = persistence::get_hub_token(&self.inner.hub_http_url)? {
-            if check_jwt_with_client(&self.inner.http_client, &self.inner.hub_http_url, &jwt)
-                .await?
-            {
-                tracing::info!("reusing existing Rift access code");
-                return Ok(jwt);
-            }
-            tracing::info!("existing Rift access code invalid, registering new one");
-        } else {
-            tracing::info!("no existing Rift access code, registering new one");
-        }
-
-        let jwt = register_jwt_with_client(
-            &self.inner.http_client,
-            &self.inner.hub_http_url,
-            public_key,
-        )
-        .await?;
-        persistence::set_hub_token(&self.inner.hub_http_url, &jwt)?;
-        tracing::info!("new Rift access code registered");
-        Ok(jwt)
-    }
-
-    async fn handle_rift_events(&self, mut events_rx: mpsc::UnboundedReceiver<LifecycleEvent>) {
+    async fn handle_rift_events(
+        &self,
+        connection: u64,
+        mut events_rx: mpsc::UnboundedReceiver<LifecycleEvent>,
+    ) {
         while let Some(event) = events_rx.recv().await {
-            match event {
-                LifecycleEvent::Disconnected => {
-                    tracing::warn!("disconnected from Rift hub");
-                    self.set_relay_error(ConduitErrorCode::RelayUnreachable)
-                        .await;
-                    self.close_and_reconnect_from_lifecycle().await;
-                    break;
-                }
+            match &event {
+                LifecycleEvent::Connected => continue,
+                LifecycleEvent::Disconnected => tracing::warn!("disconnected from Rift hub"),
                 LifecycleEvent::Error(payload) => {
-                    tracing::warn!(code = payload.code, "Rift hub reported an error");
-                    self.handle_rift_error(payload).await;
+                    tracing::warn!(code = payload.code, "Rift hub reported an error")
                 }
                 LifecycleEvent::PeerOpened(peer_id) => {
-                    tracing::info!(peer_id, "mobile device connected");
-                    {
-                        let mut state = self.inner.state.lock().await;
-                        state.conduit.relay = RelayState::Paired;
-                    }
-                    self.emit_connection_state_changed().await;
+                    tracing::info!(peer_id, "mobile device connected")
                 }
                 LifecycleEvent::PeerClosed(peer_id) => {
-                    tracing::info!(peer_id, "mobile device disconnected");
-                    {
-                        let mut state = self.inner.state.lock().await;
-                        if state.rift_hub.is_some() {
-                            state.conduit.relay = RelayState::Connected;
-                        }
-                    }
-                    self.emit_connection_state_changed().await;
+                    tracing::info!(peer_id, "mobile device disconnected")
                 }
-                _ => {}
+            }
+
+            let closed = {
+                let mut state = self.inner.state.lock().await;
+                let hub = state.rift_hub.clone();
+                if !state.apply(connection, &event) {
+                    return;
+                }
+                if state.connection.is_none() {
+                    self.schedule_reconnect(&mut state);
+                    hub
+                } else {
+                    None
+                }
+            };
+            self.emit_connection_state_changed().await;
+
+            if let Some(hub) = closed {
+                hub.close().await;
+                return;
             }
         }
     }
 
     async fn close_and_reconnect(&self) {
-        self.close_active_connections_with(true).await;
-
-        let lockfile = {
-            let state = self.inner.state.lock().await;
-            state.current_lockfile.clone()
-        };
-
-        if let Some(lockfile) = lockfile {
-            self.schedule_reconnect(lockfile).await;
-        }
+        self.close_active_connections().await;
+        self.schedule_reconnect(&mut *self.inner.state.lock().await);
     }
 
     // The phones tell a closed client apart from a PC that dropped
@@ -571,75 +552,40 @@ impl ConnectionManager {
     }
 
     async fn close_active_connections(&self) {
-        self.close_active_connections_with(true).await;
-    }
-
-    async fn close_active_connections_from_lifecycle(&self) {
-        self.close_active_connections_with(false).await;
-    }
-
-    async fn close_active_connections_with(&self, abort_events_task: bool) {
         let mut state = self.inner.state.lock().await;
-        if let Some(hub) = state.rift_hub.take() {
-            hub.close().await;
+        let hub = state.rift_hub.take();
+        if let Some(task) = state.rift_events_task.take() {
+            task.abort();
         }
-        state.lcu_websocket = None;
-        state.lcu_http = None;
-        state.live_client = None;
-        state.conduit.relay = RelayState::Waiting;
+        state.close_connection();
         state.conduit.lcu = if state.current_lockfile.is_some() {
             LcuState::Connecting
         } else {
             LcuState::Waiting
         };
-
-        if abort_events_task {
-            if let Some(task) = state.rift_events_task.take() {
-                task.abort();
-            }
-        } else {
-            state.rift_events_task = None;
-        }
-    }
-
-    async fn close_and_reconnect_from_lifecycle(&self) {
-        self.close_active_connections_from_lifecycle().await;
-
-        let lockfile = {
-            let state = self.inner.state.lock().await;
-            state.current_lockfile.clone()
-        };
-
-        if let Some(lockfile) = lockfile {
-            self.schedule_reconnect(lockfile).await;
+        if let Some(hub) = hub {
+            hub.close().await;
         }
     }
 
     async fn cancel_pending_reconnect(&self) {
-        let mut state = self.inner.state.lock().await;
-        if let Some(cancel) = state.reconnect_cancel.take() {
-            let _ = cancel.send(true);
-        }
-        if let Some(task) = state.reconnect_task.take() {
-            task.abort();
-        }
+        self.inner.state.lock().await.cancel_reconnect();
     }
 
-    async fn schedule_reconnect(&self, lockfile: LockfileInfo) {
-        self.cancel_pending_reconnect().await;
-
-        let (cancel_tx, mut cancel_rx) = watch::channel(false);
-        let delay = {
-            let mut state = self.inner.state.lock().await;
-            let delay = next_reconnect_delay(state.reconnect_attempt);
-            state.reconnect_attempt += 1;
-            state.conduit.reconnect_attempt = state.reconnect_attempt;
-            state.reconnect_cancel = Some(cancel_tx);
-            delay
+    /// Connects again after a while, if the League client is still open by then
+    fn schedule_reconnect(&self, state: &mut ConnectionState) {
+        let Some(reconnect) = state.begin_reconnect() else {
+            return;
         };
 
+        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+        let delay = next_reconnect_delay(state.reconnect_attempt);
+        state.reconnect_attempt += 1;
+        state.conduit.reconnect_attempt = state.reconnect_attempt;
+        state.reconnect_cancel = Some(cancel_tx);
+
         let manager = self.clone();
-        let task = tokio::spawn(async move {
+        state.reconnect_task = Some(tokio::spawn(async move {
             if !delay.is_zero() {
                 tokio::select! {
                     _ = tokio::time::sleep(delay) => {}
@@ -648,24 +594,16 @@ impl ConnectionManager {
             }
 
             if let Some(events_tx) = manager.inner.events_tx.lock().await.clone() {
-                let _ = events_tx.send(LockfileEvent::Changed(lockfile));
+                let _ = events_tx.send(ManagerEvent::Reconnect(reconnect));
             }
-        });
-
-        self.inner.state.lock().await.reconnect_task = Some(task);
+        }));
     }
 
     pub async fn reconnect_now(&self) {
-        let lockfile = {
-            let mut state = self.inner.state.lock().await;
-            state.reconnect_attempt = 0;
-            state.conduit.reconnect_attempt = 0;
-            state.current_lockfile.clone()
-        };
-
-        if let Some(lockfile) = lockfile {
-            self.schedule_reconnect(lockfile).await;
-        }
+        let mut state = self.inner.state.lock().await;
+        state.reconnect_attempt = 0;
+        state.conduit.reconnect_attempt = 0;
+        self.schedule_reconnect(&mut state);
     }
 
     async fn emit_connection_state_changed(&self) {
@@ -680,51 +618,19 @@ impl ConnectionManager {
     }
 
     async fn set_error_from_manager_error(&self, error: &ConnectionManagerError) {
-        let error = manager_error_code(error);
-        self.set_error(error).await;
-    }
-
-    async fn set_relay_error(&self, error: ConduitErrorCode) {
-        {
-            let mut state = self.inner.state.lock().await;
-            state.conduit.relay = RelayState::Waiting;
-            state.conduit.error = Some(error);
-        }
+        self.inner
+            .state
+            .lock()
+            .await
+            .set_error(manager_error_code(error));
         self.emit_connection_state_changed().await;
     }
 
-    async fn handle_rift_error(&self, payload: RiftErrorPayload) {
-        let error = match payload.code.as_str() {
-            "lcu_unavailable" => ConduitErrorCode::LcuUnavailable,
-            "registration_failed" => ConduitErrorCode::RegistrationFailed,
-            "server_error" => ConduitErrorCode::ServerError,
-            _ => ConduitErrorCode::RelayUnreachable,
-        };
-
-        self.set_error(error).await;
-    }
-
-    async fn set_error(&self, error: ConduitErrorCode) {
-        {
-            let mut state = self.inner.state.lock().await;
-            state.conduit.error = Some(error);
-            match error {
-                ConduitErrorCode::LcuUnavailable => state.conduit.lcu = LcuState::Waiting,
-                ConduitErrorCode::RelayUnreachable
-                | ConduitErrorCode::RegistrationFailed
-                | ConduitErrorCode::ServerError => state.conduit.relay = RelayState::Waiting,
-            }
-        }
-        self.emit_connection_state_changed().await;
-    }
-
-    fn emit_access_code_changed(&self) {
-        if let Ok(Some(code)) = persistence::get_hub_code() {
-            let _ = self
-                .inner
-                .app
-                .emit("access-code-changed", json!({ "code": code }));
-        }
+    fn emit_access_code_changed(&self, code: &str) {
+        let _ = self
+            .inner
+            .app
+            .emit("access-code-changed", json!({ "code": code }));
     }
 
     fn emit_access_code_generating(&self) {
@@ -819,6 +725,86 @@ impl ConnectionManager {
 impl ConnectionState {
     fn status(&self) -> ConduitState {
         self.conduit.clone()
+    }
+
+    fn open_connection(&mut self) -> u64 {
+        // One asked for while this connection was on its way would only close it
+        self.cancel_reconnect();
+        self.last_connection += 1;
+        self.connection = Some(self.last_connection);
+        self.last_connection
+    }
+
+    fn close_connection(&mut self) {
+        self.connection = None;
+        self.rift_hub = None;
+        self.rift_events_task = None;
+        self.lcu_websocket = None;
+        self.lcu_http = None;
+        self.live_client = None;
+        self.conduit.relay = RelayState::Waiting;
+    }
+
+    /// Takes an event of `connection`; `false` when that connection is no longer the one in use
+    fn apply(&mut self, connection: u64, event: &LifecycleEvent) -> bool {
+        if self.connection != Some(connection) {
+            return false;
+        }
+
+        match event {
+            LifecycleEvent::Connected => {}
+            LifecycleEvent::Disconnected => {
+                self.close_connection();
+                self.set_error(ConduitErrorCode::RelayUnreachable);
+            }
+            LifecycleEvent::Error(payload) => self.set_error(match payload.code.as_str() {
+                "lcu_unavailable" => ConduitErrorCode::LcuUnavailable,
+                "registration_failed" => ConduitErrorCode::RegistrationFailed,
+                "server_error" => ConduitErrorCode::ServerError,
+                _ => ConduitErrorCode::RelayUnreachable,
+            }),
+            LifecycleEvent::PeerOpened(_) => self.conduit.relay = RelayState::Paired,
+            LifecycleEvent::PeerClosed(_) => self.conduit.relay = RelayState::Connected,
+        }
+
+        true
+    }
+
+    fn set_error(&mut self, error: ConduitErrorCode) {
+        self.conduit.error = Some(error);
+        match error {
+            ConduitErrorCode::LcuUnavailable => self.conduit.lcu = LcuState::Waiting,
+            ConduitErrorCode::RelayUnreachable
+            | ConduitErrorCode::RegistrationFailed
+            | ConduitErrorCode::ServerError => self.conduit.relay = RelayState::Waiting,
+        }
+    }
+
+    fn begin_reconnect(&mut self) -> Option<u64> {
+        self.cancel_reconnect();
+        self.current_lockfile.as_ref()?;
+        self.last_reconnect += 1;
+        self.reconnect = Some(self.last_reconnect);
+        self.reconnect
+    }
+
+    /// The client to connect again to, if `reconnect` is still the one scheduled
+    fn take_reconnect(&mut self, reconnect: u64) -> Option<LockfileInfo> {
+        if self.reconnect != Some(reconnect) {
+            return None;
+        }
+        self.reconnect = None;
+        self.current_lockfile.clone()
+    }
+
+    fn cancel_reconnect(&mut self) {
+        self.reconnect = None;
+        if let Some(cancel) = self.reconnect_cancel.take() {
+            let _ = cancel.send(true);
+        }
+        if let Some(task) = self.reconnect_task.take() {
+            task.abort();
+        }
     }
 }
 
@@ -955,6 +941,90 @@ mod tests {
 
             let d6 = next_reconnect_delay(6);
             assert!(d6 >= Duration::from_secs(60) && d6 <= Duration::from_secs(75));
+        }
+    }
+
+    #[test]
+    fn events_of_a_replaced_connection_change_nothing() {
+        let mut state = ConnectionState::default();
+        let old = state.open_connection();
+        state.close_connection();
+        let current = state.open_connection();
+        state.conduit.relay = RelayState::Connected;
+        let connected = state.status();
+
+        for event in [
+            LifecycleEvent::Disconnected,
+            LifecycleEvent::PeerOpened("phone".into()),
+            LifecycleEvent::PeerClosed("phone".into()),
+            LifecycleEvent::Error(crate::protocol::RiftErrorPayload {
+                code: "server_error".into(),
+                message: None,
+            }),
+        ] {
+            assert!(!state.apply(old, &event), "{event:?}");
+            assert_eq!(state.status(), connected, "{event:?}");
+        }
+        assert_eq!(state.connection, Some(current));
+    }
+
+    #[test]
+    fn a_dropped_connection_only_counts_once() {
+        let mut state = ConnectionState::default();
+        let connection = state.open_connection();
+        state.conduit.relay = RelayState::Connected;
+
+        assert!(state.apply(connection, &LifecycleEvent::Disconnected));
+        assert_eq!(state.conduit.relay, RelayState::Waiting);
+        assert_eq!(
+            state.conduit.error,
+            Some(ConduitErrorCode::RelayUnreachable)
+        );
+        assert!(!state.apply(connection, &LifecycleEvent::PeerOpened("phone".into())));
+        assert_eq!(state.conduit.relay, RelayState::Waiting);
+    }
+
+    #[test]
+    fn a_reconnection_already_sent_counts_only_while_it_is_the_scheduled_one() {
+        let mut state = ConnectionState::default();
+        assert_eq!(state.begin_reconnect(), None, "there is no client");
+
+        // The client changes with the event in the queue, and connects
+        state.current_lockfile = Some(lockfile_info());
+        let queued = state.begin_reconnect().unwrap();
+        state.cancel_reconnect();
+        let connection = state.open_connection();
+        assert!(state.take_reconnect(queued).is_none());
+        assert_eq!(state.connection, Some(connection));
+
+        // A later one doesn't bring an earlier one back
+        let replaced = state.begin_reconnect().unwrap();
+        let current = state.begin_reconnect().unwrap();
+        assert!(state.take_reconnect(replaced).is_none());
+        assert!(state.take_reconnect(current).is_some());
+        assert!(state.take_reconnect(current).is_none(), "it ran twice");
+
+        // Asked for while a connection was on its way, which then opened
+        let during = state.begin_reconnect().unwrap();
+        state.open_connection();
+        assert!(state.take_reconnect(during).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_failed_check_tells_nothing_of_its_url() {
+        // Nobody answers there once the listener goes
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+
+        let error = check_jwt_with_client(&Client::new(), &url, "synthetic-token")
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ConnectionManagerError::RiftHttp(_)));
+        for text in [error.to_string(), format!("{error:?}")] {
+            assert!(!text.contains("synthetic-token"), "{text}");
+            assert!(!text.contains("/check"), "{text}");
         }
     }
 
