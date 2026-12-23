@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Button, Card, Icon, ScrollArea } from '@shoma/design-system'
 import { getTauriVersion, getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { open } from '@tauri-apps/plugin-shell'
 
 import { settingsPanelStyles } from './settings-panel-styles'
+import { followDevices } from './settings-panel-utils'
 
 import type { DeviceEntry } from '../../app-types'
 import type { SettingsPanelProps } from './settings-panel-types'
@@ -16,6 +18,7 @@ export function SettingsPanel({ onClose, onCheckUpdate, isCheckingUpdate, t, lan
   const [appVersion, setAppVersion] = useState<string>('')
   const [tauriVersion, setTauriVersion] = useState<string>('')
   const [devices, setDevices] = useState<DeviceEntry[]>([])
+  const followedDevicesRef = useRef<ReturnType<typeof followDevices>>(null)
   const versionLabel = `App: ${appVersion || '...'} | Tauri: ${tauriVersion || '...'}`
 
   useEffect(() => {
@@ -62,29 +65,27 @@ export function SettingsPanel({ onClose, onCheckUpdate, isCheckingUpdate, t, lan
     try {
       await invoke('revoke_device', { identity })
 
-      setDevices((current) => {
-        return current.filter((device) => {
-          return device.identity !== identity
-        })
-      })
+      followedDevicesRef.current?.revoked(identity)
     } catch (error) {
       console.error('Failed to revoke device', error)
     }
   }
 
   useEffect(() => {
-    const fetchDevices = async () => {
-      try {
-        const result = await invoke<DeviceEntry[]>('list_approved_devices')
+    const following = followDevices(
+      {
+        list: () => {
+          return invoke<DeviceEntry[]>('list_approved_devices')
+        },
+        listen,
+      },
+      setDevices,
+    )
 
-        setDevices(result)
-      } catch (error) {
-        console.error('Failed to fetch approved devices', error)
-      }
-    }
+    followedDevicesRef.current = following
 
-    void fetchDevices()
-  }, [])
+    return following.stop
+  }, [followedDevicesRef])
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

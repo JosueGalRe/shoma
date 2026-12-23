@@ -440,14 +440,22 @@ impl ConnectionManager {
                 }) as std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
             };
 
+            let devices_app = manager.inner.app.clone();
             let live_client: Arc<dyn MobileHttpClient> = live_client.clone();
-            let session = Arc::new(MobileSession::with_approval_callback(
-                private_key.clone(),
-                http_client.clone(),
-                Some(live_client),
-                send,
-                approval,
-            ));
+            let session = Arc::new(
+                MobileSession::with_approval_callback(
+                    private_key.clone(),
+                    http_client.clone(),
+                    Some(live_client),
+                    send,
+                    approval,
+                )
+                .on_device_approved(move || {
+                    if let Err(error) = devices_app.emit("approved-devices-changed", ()) {
+                        tracing::error!(%error, "failed to announce the approved device");
+                    }
+                }),
+            );
             let events_session = Arc::clone(&session);
             let events_manager = manager.clone();
             tokio::spawn(async move {

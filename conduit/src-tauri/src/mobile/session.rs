@@ -72,6 +72,7 @@ pub struct MobileSession {
     send: SendMobileMessage,
     is_device_approved: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     approval_callback: DeviceApprovalCallback,
+    device_approved: Arc<dyn Fn() + Send + Sync>,
     aes_key: Arc<Mutex<Option<Vec<u8>>>>,
     observed_paths: Arc<Mutex<HashMap<String, Regex>>>,
     device_identity: Arc<Mutex<Option<String>>>,
@@ -133,6 +134,7 @@ impl MobileSession {
             send,
             is_device_approved: Arc::new(is_device_approved),
             approval_callback: Arc::new(|_, _| Box::pin(async { false })),
+            device_approved: Arc::new(|| {}),
             aes_key: Arc::new(Mutex::new(None)),
             observed_paths: Arc::new(Mutex::new(HashMap::new())),
             device_identity: Arc::new(Mutex::new(None)),
@@ -141,6 +143,15 @@ impl MobileSession {
 
     fn with_device_approval_callback(mut self, approval_callback: DeviceApprovalCallback) -> Self {
         self.approval_callback = approval_callback;
+        self
+    }
+
+    /// Runs `device_approved` once a newly approved device is stored
+    pub fn on_device_approved(
+        mut self,
+        device_approved: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        self.device_approved = Arc::new(device_approved);
         self
     }
 
@@ -250,6 +261,7 @@ impl MobileSession {
                 return Err(error.into());
             }
             tracing::info!(identity = %payload.identity, "device approved and persisted");
+            (self.device_approved)();
         }
 
         let key = STANDARD
@@ -609,6 +621,65 @@ mod tests {
 
         persistence::set_device_path_override(None);
         fs::remove_dir_all(temp_dir).expect("temporary devices directory should be removed");
+    }
+
+    #[test]
+    fn the_device_list_changes_once_an_approved_device_is_stored() {
+        with_test_devices(async {
+            let temp_dir =
+                std::env::temp_dir().join(format!("shoma-devices-{}", uuid::Uuid::new_v4()));
+            let client = || {
+                Arc::new(MockHttpClient {
+                    response: MobileHttpResponse {
+                        status_code: 200,
+                        body: Value::Null,
+                    },
+                    captured: Arc::new(Mutex::new(Vec::new())),
+                })
+            };
+            // Whether the device was in the list each time it changed
+            let pair = |devices: std::path::PathBuf, approved: bool| async move {
+                persistence::set_device_path_override(Some(devices));
+                let (session, sent, private_key, aes_key) = session_with_handlers(
+                    client(),
+                    |_| false,
+                    move |_, _| Box::pin(async move { approved }),
+                );
+                let changes = Arc::new(Mutex::new(Vec::new()));
+                let seen = Arc::clone(&changes);
+                let session = Arc::into_inner(session)
+                    .unwrap()
+                    .on_device_approved(move || {
+                        seen.lock()
+                            .unwrap()
+                            .push(persistence::is_device_approved("phone"));
+                    });
+                let secret = encrypted_secret(&private_key, &aes_key, "phone");
+                let _ = session.handle_mobile_payload(json!([1, secret])).await;
+                let (changes, sent) = (
+                    changes.lock().unwrap().clone(),
+                    sent.lock().unwrap().clone(),
+                );
+                (changes, sent)
+            };
+
+            assert_eq!(
+                pair(temp_dir.join("devices"), false).await,
+                (vec![], vec![json!([2, false])])
+            );
+            assert_eq!(
+                pair(temp_dir.join("devices"), true).await,
+                (vec![true], vec![json!([2, true])])
+            );
+            // A directory where the file goes: it can't be stored
+            assert_eq!(
+                pair(temp_dir.clone(), true).await,
+                (vec![], vec![json!([2, false])])
+            );
+
+            persistence::set_device_path_override(None);
+            fs::remove_dir_all(temp_dir).expect("temporary devices directory should be removed");
+        });
     }
 
     /// A relay with one connection: it sends the frames it's told and drops the socket with the sender. Its `replies`
