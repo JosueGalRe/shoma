@@ -1,15 +1,23 @@
-use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
+use std::{
+    collections::{HashMap, VecDeque},
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+};
 
 use crate::protocol::{RiftErrorPayload, RiftFrame, RiftOpcode};
-use futures::{SinkExt, StreamExt};
+use futures::{FutureExt, SinkExt, Stream, StreamExt};
 use serde_json::Value;
 use thiserror::Error;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, watch, Mutex};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use url::Url;
 
 pub const DEFAULT_HUB_WS_URL: &str = "ws://localhost:51001/conduit";
 const HUB_WS_URL_ENV: &str = "LEYLINE_HUB_WS_URL";
+/// How many frames may wait behind a message. With this many the socket isn't read, so a close could go unseen: the
+/// message may not wait for the user any longer.
+const MAX_WAITING_FRAMES: usize = 256;
 
 pub fn default_hub_ws_url() -> String {
     hub_ws_url_or_default(std::env::var(HUB_WS_URL_ENV).ok())
@@ -19,8 +27,22 @@ fn hub_ws_url_or_default(value: Option<String>) -> String {
     value.unwrap_or_else(|| DEFAULT_HUB_WS_URL.to_string())
 }
 
+/// Whether a message may wait for the user
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Wait {
+    Allowed,
+    /// Too many frames came after it
+    Crowded,
+    /// Its peer closed, or the connection ended
+    Left,
+}
+
 pub trait PeerHandler: Send + Sync {
-    fn handle_message(&self, payload: Value) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
+    fn handle_message(
+        &self,
+        payload: Value,
+        wait: watch::Receiver<Wait>,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
 
     fn on_close(&self) {}
 
@@ -97,16 +119,19 @@ impl RiftHubClient {
         let events = client.events.clone();
 
         let reader_task = tokio::spawn(async move {
-            while let Some(message) = reader.next().await {
-                let Ok(Message::Text(text)) = message else {
-                    continue;
-                };
-                let Ok(frame) = serde_json::from_str::<RiftFrame>(&text) else {
-                    continue;
-                };
-
-                let _ = handle_frame(&peers, &peer_factory, &events, frame).await;
-            }
+            // The relay's close is the end: the socket itself may stay open for longer
+            let frames = reader
+                .by_ref()
+                .take_while(|message| std::future::ready(!matches!(message, Ok(Message::Close(_)))))
+                .filter_map(|message| {
+                    std::future::ready(match message {
+                        Ok(Message::Text(text)) => serde_json::from_str::<RiftFrame>(&text).ok(),
+                        _ => None,
+                    })
+                });
+            read_frames(frames, &peers, &peer_factory, &events).await;
+            // Reading once more sends the answer to its close
+            let _ = reader.next().now_or_never();
 
             close_all_peers(&peers).await;
             emit(&events, LifecycleEvent::Disconnected);
@@ -165,7 +190,8 @@ impl RiftHubClient {
 
     #[cfg(test)]
     async fn handle_frame(&self, frame: RiftFrame) -> Result<(), RiftHubError> {
-        handle_frame(&self.peers, &self.peer_factory, &self.events, frame).await
+        let wait = watch::channel(Wait::Allowed).1;
+        handle_frame(&self.peers, &self.peer_factory, &self.events, frame, wait).await
     }
 
     fn from_parts(
@@ -209,11 +235,60 @@ fn build_disconnect_frame(peer_id: String) -> RiftFrame {
     RiftFrame::new(RiftOpcode::DisconnectPeer, vec![Value::from(peer_id)])
 }
 
+/// Handles the frames one at a time, in order. A message may wait for the user, so the ones behind it are read
+/// meanwhile, to end its wait when its peer leaves.
+async fn read_frames(
+    mut frames: impl Stream<Item = RiftFrame> + Unpin,
+    peers: &Arc<Mutex<HashMap<String, Arc<dyn PeerHandler>>>>,
+    peer_factory: &PeerHandlerFactory,
+    events: &Option<mpsc::UnboundedSender<LifecycleEvent>>,
+) {
+    let mut waiting = VecDeque::new();
+    let mut ended = false;
+    loop {
+        let frame = match waiting.pop_front() {
+            Some(frame) => frame,
+            None if ended => return,
+            None => match frames.next().await {
+                Some(frame) => frame,
+                None => return,
+            },
+        };
+        let peer = frame.args.first().cloned();
+        let leaves = |next: &RiftFrame| {
+            next.opcode == RiftOpcode::Close && next.args.first() == peer.as_ref()
+        };
+        let left = ended || waiting.iter().any(leaves);
+        let (wait, wait_rx) = watch::channel(if left { Wait::Left } else { Wait::Allowed });
+
+        let handling = handle_frame(peers, peer_factory, events, frame, wait_rx);
+        tokio::pin!(handling);
+        loop {
+            tokio::select! {
+                // A close that already arrived counts before an answer
+                biased;
+                next = frames.next(), if !ended && waiting.len() < MAX_WAITING_FRAMES => {
+                    ended = next.is_none();
+                    if next.as_ref().is_none_or(leaves) {
+                        wait.send_replace(Wait::Left);
+                    }
+                    waiting.extend(next);
+                    if waiting.len() == MAX_WAITING_FRAMES && *wait.borrow() == Wait::Allowed {
+                        wait.send_replace(Wait::Crowded);
+                    }
+                }
+                _ = &mut handling => break,
+            }
+        }
+    }
+}
+
 async fn handle_frame(
     peers: &Arc<Mutex<HashMap<String, Arc<dyn PeerHandler>>>>,
     peer_factory: &PeerHandlerFactory,
     events: &Option<mpsc::UnboundedSender<LifecycleEvent>>,
     frame: RiftFrame,
+    wait: watch::Receiver<Wait>,
 ) -> Result<(), RiftHubError> {
     match frame.opcode {
         RiftOpcode::Open => {
@@ -242,7 +317,7 @@ async fn handle_frame(
             let handler = peers.lock().await.get(&peer_id).cloned();
 
             if let Some(handler) = handler {
-                handler.handle_message(payload).await;
+                handler.handle_message(payload, wait).await;
             } else {
                 tracing::warn!(peer_id, "rift hub no handler for peer");
             }
@@ -310,7 +385,11 @@ mod tests {
     }
 
     impl PeerHandler for RecordingPeerHandler {
-        fn handle_message(&self, payload: Value) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        fn handle_message(
+            &self,
+            payload: Value,
+            _: watch::Receiver<Wait>,
+        ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
             self.messages.lock().unwrap().push(payload);
             Box::pin(async {})
         }
@@ -366,6 +445,174 @@ mod tests {
             events_rx.recv().await,
             Some(LifecycleEvent::PeerClosed("peer-1".into()))
         );
+    }
+
+    /// A peer whose messages wait for an answer while they may, except "now"
+    struct WaitingPeer {
+        id: String,
+        log: Arc<StdMutex<Vec<String>>>,
+        answer: Arc<tokio::sync::Notify>,
+    }
+
+    impl WaitingPeer {
+        fn note(&self, what: impl std::fmt::Display) {
+            self.log.lock().unwrap().push(format!("{} {what}", self.id));
+        }
+    }
+
+    impl PeerHandler for WaitingPeer {
+        fn handle_message(
+            &self,
+            payload: Value,
+            mut wait: watch::Receiver<Wait>,
+        ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+            Box::pin(async move {
+                self.note(payload.as_str().unwrap());
+                if payload == "now" {
+                    return;
+                }
+                tokio::select! {
+                    biased;
+                    ended = async { wait.wait_for(|wait| *wait != Wait::Allowed).await.map(|wait| *wait) } => {
+                        self.note(format!("{:?}", ended.unwrap()));
+                    }
+                    () = self.answer.notified() => self.note("answered"),
+                }
+            })
+        }
+
+        fn on_close(&self) {
+            self.note("closed");
+        }
+    }
+
+    struct Reading {
+        frames: mpsc::UnboundedSender<RiftFrame>,
+        log: Arc<StdMutex<Vec<String>>>,
+        answer: Arc<tokio::sync::Notify>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl Reading {
+        fn start() -> Self {
+            let (frames, mut frames_rx) = mpsc::unbounded_channel();
+            let log = Arc::new(StdMutex::new(Vec::new()));
+            let answer = Arc::new(tokio::sync::Notify::new());
+            let (peer_log, peer_answer) = (log.clone(), answer.clone());
+            let factory: PeerHandlerFactory = Arc::new(move |id| {
+                Arc::new(WaitingPeer {
+                    id: id.into(),
+                    log: peer_log.clone(),
+                    answer: peer_answer.clone(),
+                })
+            });
+            let task = tokio::spawn(async move {
+                let frames = futures::stream::poll_fn(move |cx| frames_rx.poll_recv(cx));
+                read_frames(frames, &Arc::default(), &factory, &None).await;
+            });
+            Self {
+                frames,
+                log,
+                answer,
+                task,
+            }
+        }
+
+        fn open(&self, peer: &str) {
+            self.send(RiftOpcode::Open, vec![json!(peer)]);
+        }
+
+        fn message(&self, peer: &str, message: &str) {
+            self.send(RiftOpcode::Msg, vec![json!(peer), json!(message)]);
+        }
+
+        fn close(&self, peer: &str) {
+            self.send(RiftOpcode::Close, vec![json!(peer)]);
+        }
+
+        fn send(&self, opcode: RiftOpcode, args: Vec<Value>) {
+            self.frames.send(RiftFrame::new(opcode, args)).unwrap();
+        }
+
+        /// What happened since the last time, once nothing more can
+        async fn log(&self) -> Vec<String> {
+            for _ in 0..2 * MAX_WAITING_FRAMES {
+                tokio::task::yield_now().await;
+            }
+            std::mem::take(&mut *self.log.lock().unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_peer_that_leaves_ends_its_own_wait_and_the_next_one_follows_in_order() {
+        let reading = Reading::start();
+        for peer in ["a", "b", "c"] {
+            reading.open(peer);
+        }
+        reading.message("a", "asks");
+        reading.message("b", "asks");
+        reading.message("c", "now");
+        assert_eq!(reading.log().await, ["a asks"]);
+
+        reading.close("c");
+        assert_eq!(reading.log().await, Vec::<String>::new());
+        reading.close("a");
+        assert_eq!(
+            reading.log().await,
+            ["a Left", "b asks"],
+            "b's wait doesn't end with a's"
+        );
+        reading.answer.notify_waiters();
+        assert_eq!(
+            reading.log().await,
+            ["b answered", "c now", "c closed", "a closed"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_ends_leaves_nobody_waiting() {
+        let reading = Reading::start();
+        reading.open("a");
+        reading.open("b");
+        reading.message("a", "asks");
+        reading.message("b", "asks");
+        assert_eq!(reading.log().await, ["a asks"]);
+
+        let Reading {
+            frames, log, task, ..
+        } = reading;
+        drop(frames);
+        tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("it still waits")
+            .unwrap();
+        assert_eq!(*log.lock().unwrap(), ["a Left", "b asks", "b Left"]);
+    }
+
+    #[tokio::test]
+    async fn a_message_stops_waiting_once_too_many_are_behind_it_and_none_is_lost() {
+        let reading = Reading::start();
+        for peer in ["a", "b"] {
+            reading.open(peer);
+        }
+        reading.message("a", "asks");
+        for _ in 1..MAX_WAITING_FRAMES {
+            reading.message("b", "now");
+        }
+        assert_eq!(reading.log().await, ["a asks"], "there's still room");
+
+        // The one that fills it, and a's close, which can't be seen
+        reading.message("b", "now");
+        reading.close("a");
+        reading.answer.notify_one();
+        let log = reading.log().await;
+        assert_eq!(log[0], "a Crowded", "no answer counts after that");
+        assert_eq!(log[1..=MAX_WAITING_FRAMES], ["b now"; MAX_WAITING_FRAMES]);
+        assert_eq!(log[MAX_WAITING_FRAMES + 1..], ["a closed"]);
+
+        // Only that message: the next one waits as any other
+        reading.message("b", "asks");
+        assert_eq!(reading.log().await, ["b asks", "b answered"]);
     }
 
     #[tokio::test]

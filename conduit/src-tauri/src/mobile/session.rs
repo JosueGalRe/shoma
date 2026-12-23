@@ -12,6 +12,7 @@ use rsa::PrivateKey;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use thiserror::Error;
+use tokio::sync::watch;
 
 use crate::{
     crypto::{decrypt_aes, decrypt_rsa, encrypt_aes},
@@ -22,7 +23,7 @@ use crate::{
     live_client::http::{LiveClientHttpClient, LiveClientHttpError},
     persistence,
     protocol::{MobileFrame, MobileOpcode},
-    rift::hub::PeerHandler,
+    rift::hub::{PeerHandler, Wait},
 };
 
 pub type SendMobileMessage = Arc<dyn Fn(Value) + Send + Sync>;
@@ -144,8 +145,13 @@ impl MobileSession {
     }
 
     pub async fn handle_mobile_payload(&self, payload: Value) -> Result<()> {
+        self.handle_payload(payload, watch::channel(Wait::Allowed).1)
+            .await
+    }
+
+    async fn handle_payload(&self, payload: Value, wait: watch::Receiver<Wait>) -> Result<()> {
         let frame = self.decode_mobile_frame(payload)?;
-        self.handle_mobile_frame(frame).await
+        self.handle_mobile_frame(frame, wait).await
     }
 
     pub fn handle_lcu_event(&self, event: LcuEvent) {
@@ -174,9 +180,13 @@ impl MobileSession {
         self.observed_paths.lock().unwrap().contains_key(path)
     }
 
-    async fn handle_mobile_frame(&self, frame: MobileFrame) -> Result<()> {
+    async fn handle_mobile_frame(
+        &self,
+        frame: MobileFrame,
+        wait: watch::Receiver<Wait>,
+    ) -> Result<()> {
         match frame.opcode {
-            MobileOpcode::Secret => self.handle_secret(&frame.args).await,
+            MobileOpcode::Secret => self.handle_secret(&frame.args, wait).await,
             MobileOpcode::Subscribe => self.handle_subscribe(&frame.args),
             MobileOpcode::Unsubscribe => self.handle_unsubscribe(&frame.args),
             MobileOpcode::Request => self.handle_request(&frame.args),
@@ -191,7 +201,7 @@ impl MobileSession {
         }
     }
 
-    async fn handle_secret(&self, args: &[Value]) -> Result<()> {
+    async fn handle_secret(&self, args: &[Value], wait: watch::Receiver<Wait>) -> Result<()> {
         tracing::info!("mobile session handling SECRET");
         let encrypted = args
             .first()
@@ -210,8 +220,20 @@ impl MobileSession {
 
         if !(self.is_device_approved)(&payload.identity) {
             tracing::info!(device = %payload.device, browser = %payload.browser, "device approval requested");
-            if !(self.approval_callback)(&payload.device, &payload.browser).await {
-                tracing::info!(device = %payload.device, "device approval denied by user");
+            let approved = tokio::select! {
+                biased;
+                ended = end_of(wait) => {
+                    if ended == Wait::Left {
+                        tracing::info!(device = %payload.device, "device left before an answer");
+                        return Ok(());
+                    }
+                    tracing::warn!(device = %payload.device, "device approval cancelled: too many messages wait behind it");
+                    false
+                }
+                approved = (self.approval_callback)(&payload.device, &payload.browser) => approved,
+            };
+            if !approved {
+                tracing::info!(device = %payload.device, "device not approved");
                 self.send_raw_frame(MobileFrame::new(
                     MobileOpcode::SecretResponse,
                     vec![json!(false)],
@@ -353,9 +375,19 @@ impl MobileSession {
 }
 
 impl PeerHandler for MobileSession {
-    fn handle_message(&self, payload: Value) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+    fn handle_message(
+        &self,
+        payload: Value,
+        wait: watch::Receiver<Wait>,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
         Box::pin(async move {
-            let _ = self.handle_mobile_payload(payload).await;
+            if *wait.borrow() == Wait::Left && self.aes_key.lock().unwrap().is_none() {
+                tracing::info!(
+                    "mobile session dropped a message of a phone that left before pairing"
+                );
+                return;
+            }
+            let _ = self.handle_payload(payload, wait).await;
         })
     }
 
@@ -369,6 +401,15 @@ impl PeerHandler for MobileSession {
             self.send_encrypted_frame(MobileFrame::new(MobileOpcode::ClientClosed, Vec::new()));
         }
     }
+}
+
+/// Why the message can't wait for the user any longer, once it can't
+async fn end_of(mut wait: watch::Receiver<Wait>) -> Wait {
+    let ended = wait.wait_for(|wait| *wait != Wait::Allowed).await;
+    if let Ok(ended) = ended.map(|wait| *wait) {
+        return ended;
+    }
+    std::future::pending().await
 }
 
 fn send_encrypted_frame_with(
@@ -451,9 +492,16 @@ fn machine_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        approvals::Approvals,
+        rift::hub::{LifecycleEvent, PeerHandlerFactory, RiftHubClient},
+    };
+    use futures::{SinkExt, StreamExt};
     use rsa::{Oaep, PublicKey};
     use sha1::Sha1;
     use std::fs;
+    use tokio::sync::mpsc;
+    use tokio_tungstenite::tungstenite::Message;
 
     #[derive(Clone)]
     struct MockHttpClient {
@@ -475,6 +523,16 @@ mod tests {
             let response = self.response.clone();
             Box::pin(async move { Ok(response) })
         }
+    }
+
+    /// Runs `test` as `tokio::test` does, with the devices file for itself
+    fn with_test_devices(test: impl Future<Output = ()>) {
+        let _guard = persistence::device_path_test_guard();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(test);
     }
 
     #[tokio::test]
@@ -551,6 +609,348 @@ mod tests {
 
         persistence::set_device_path_override(None);
         fs::remove_dir_all(temp_dir).expect("temporary devices directory should be removed");
+    }
+
+    /// A relay with one connection: it sends the frames it's told and drops the socket with the sender. Its `replies`
+    /// are the frames the session sends to the phones. `null` closes the WebSocket, whose answer comes as `null` too, and
+    /// keeps the socket open.
+    async fn relay() -> (
+        String,
+        mpsc::UnboundedSender<Value>,
+        mpsc::UnboundedReceiver<Value>,
+    ) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/conduit", listener.local_addr().unwrap());
+        let (frames, mut frames_rx) = mpsc::unbounded_channel::<Value>();
+        let (replies_tx, replies) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            loop {
+                tokio::select! {
+                    frame = frames_rx.recv() => {
+                        let Some(frame) = frame else { return };
+                        if frame.is_null() {
+                            socket.send(Message::Close(None)).await.unwrap();
+                            while !matches!(socket.next().await, Some(Ok(Message::Close(_)))) {}
+                            let _ = replies_tx.send(Value::Null);
+                            std::future::pending::<()>().await;
+                        }
+                        socket.send(Message::Text(frame.to_string().into())).await.unwrap();
+                    }
+                    Some(Ok(Message::Text(reply))) = socket.next() => {
+                        let _ = replies_tx.send(serde_json::from_str(&reply).unwrap());
+                    }
+                }
+            }
+        });
+        (url, frames, replies)
+    }
+
+    async fn next<T>(events: &mut mpsc::UnboundedReceiver<T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+            .await
+            .expect("nothing happened")
+            .unwrap()
+    }
+
+    /// `(method, path, body)`
+    type ClientRequest = (String, String, Option<Value>);
+
+    /// Phones that ask to connect, through the hub, its sessions and the approvals
+    struct Phones {
+        approvals: Arc<Approvals>,
+        /// The approvals as they change: `(event, id)`
+        asked: mpsc::UnboundedReceiver<(&'static str, String)>,
+        frames: mpsc::UnboundedSender<Value>,
+        replies: mpsc::UnboundedReceiver<Value>,
+        events: mpsc::UnboundedReceiver<LifecycleEvent>,
+        requests: Arc<Mutex<Vec<ClientRequest>>>,
+        key: PrivateKey,
+        _hub: RiftHubClient,
+    }
+
+    impl Phones {
+        async fn connect() -> Self {
+            let (url, frames, replies) = relay().await;
+            let key = PrivateKey::new(&mut rand::rng(), 2048).unwrap();
+            let approvals = Arc::new(Approvals::default());
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let (asked_tx, asked) = mpsc::unbounded_channel();
+            let (events_tx, events) = mpsc::unbounded_channel();
+            let (outbound, mut outbound_rx) = mpsc::unbounded_channel::<(String, Value)>();
+            let (session_key, waiting, captured) =
+                (key.clone(), approvals.clone(), requests.clone());
+            let factory: PeerHandlerFactory = Arc::new(move |peer| {
+                let (peer, outbound) = (peer.to_string(), outbound.clone());
+                let (waiting, asked) = (waiting.clone(), asked_tx.clone());
+                Arc::new(
+                    MobileSession::with_http_client(
+                        session_key.clone(),
+                        Arc::new(MockHttpClient {
+                            response: MobileHttpResponse {
+                                status_code: 200,
+                                body: Value::Null,
+                            },
+                            captured: captured.clone(),
+                        }),
+                        Arc::new(move |payload| {
+                            let _ = outbound.send((peer.clone(), payload));
+                        }),
+                    )
+                    .with_device_approval_callback(Arc::new(move |_, _| {
+                        let (waiting, asked) = (waiting.clone(), asked.clone());
+                        Box::pin(async move {
+                            waiting
+                                .ask(
+                                    std::time::Duration::from_secs(60),
+                                    |id| asked.send(("requested", id.into())).unwrap(),
+                                    |id| asked.send(("expired", id.into())).unwrap(),
+                                )
+                                .await
+                        })
+                    })),
+                )
+            });
+            let hub = RiftHubClient::connect(url, "jwt", "key", factory, Some(events_tx))
+                .await
+                .unwrap();
+            let writer = hub.clone();
+            tokio::spawn(async move {
+                while let Some((peer, payload)) = outbound_rx.recv().await {
+                    let _ = writer.reply(peer, payload);
+                }
+            });
+
+            Self {
+                approvals,
+                asked,
+                frames,
+                replies,
+                events,
+                requests,
+                key,
+                _hub: hub,
+            }
+        }
+
+        fn send(&self, frame: Value) {
+            self.frames.send(frame).unwrap();
+        }
+
+        fn ask(&self, peer: &str) {
+            self.send(json!([1, peer]));
+            self.send(json!([
+                2,
+                peer,
+                [1, encrypted_secret(&self.key, &[7; 32], peer)]
+            ]));
+        }
+
+        async fn asked(&mut self, event: &str) -> String {
+            let (seen, id) = next(&mut self.asked).await;
+            assert_eq!(seen, event);
+            id
+        }
+    }
+
+    fn devices_in(dir: &std::path::Path) -> Vec<String> {
+        persistence::set_device_path_override(Some(dir.join("devices")));
+        let devices = persistence::list_approved_devices().unwrap_or_default();
+        devices.into_iter().map(|device| device.identity).collect()
+    }
+
+    #[test]
+    fn a_phone_that_leaves_takes_only_its_own_request_with_it() {
+        with_test_devices(async {
+            let dir = std::env::temp_dir().join(format!("shoma-leaves-{}", uuid::Uuid::new_v4()));
+            assert!(devices_in(&dir).is_empty());
+            let mut phones = Phones::connect().await;
+
+            phones.ask("a");
+            let a = phones.asked("requested").await;
+            phones.ask("b");
+            // What a sent after its secret must not reach the client, nor ask again
+            phones.send(json!([
+                2,
+                "a",
+                [7, 1, "/lol-lobby/v2/lobby", "DELETE", null]
+            ]));
+            phones.ask("a");
+            // c comes and goes meanwhile: the user never hears of it
+            phones.ask("c");
+            phones.send(json!([3, "c"]));
+            phones.send(json!([3, "a"]));
+            assert_eq!(phones.asked("expired").await, a);
+            let b = phones.asked("requested").await;
+            assert!(!phones.approvals.resolve(&a, true), "a is gone");
+
+            assert!(phones.approvals.resolve(&b, true));
+            assert_eq!(next(&mut phones.replies).await, json!([7, "b", [2, true]]));
+            for event in [
+                LifecycleEvent::Connected,
+                LifecycleEvent::PeerOpened("a".into()),
+                LifecycleEvent::PeerOpened("b".into()),
+                LifecycleEvent::PeerOpened("c".into()),
+                LifecycleEvent::PeerClosed("c".into()),
+                LifecycleEvent::PeerClosed("a".into()),
+            ] {
+                assert_eq!(next(&mut phones.events).await, event);
+            }
+            assert_eq!(devices_in(&dir), ["b"]);
+            assert!(phones.requests.lock().unwrap().is_empty());
+            assert!(phones.asked.try_recv().is_err());
+            assert!(phones.replies.try_recv().is_err());
+
+            persistence::set_device_path_override(None);
+            fs::remove_dir_all(dir).unwrap();
+        });
+    }
+
+    #[test]
+    fn a_connection_that_drops_takes_the_requests_with_it() {
+        requests_go_with_the_connection(false);
+    }
+
+    #[test]
+    fn a_relay_that_closes_takes_the_requests_with_it_before_the_socket_ends() {
+        requests_go_with_the_connection(true);
+    }
+
+    #[test]
+    fn a_request_with_too_much_behind_it_is_cancelled_and_the_rest_is_done() {
+        with_test_devices(async {
+            let dir = std::env::temp_dir().join(format!("shoma-crowded-{}", uuid::Uuid::new_v4()));
+            assert!(devices_in(&dir).is_empty());
+            persistence::approve_device("b", "Pixel", "Firefox").unwrap();
+            let mut phones = Phones::connect().await;
+            phones.ask("b");
+            assert_eq!(next(&mut phones.replies).await, json!([7, "b", [2, true]]));
+
+            phones.ask("a");
+            let a = phones.asked("requested").await;
+            let sent: Vec<_> = (0..300).map(|n| format!("/lol-lobby/{n}")).collect();
+            for path in &sent {
+                let request = json!([7, 1, path, "GET", null]);
+                phones.send(json!([2, "b", encrypted(&[7; 32], request)]));
+            }
+            assert_eq!(phones.asked("expired").await, a);
+            assert!(!phones.approvals.resolve(&a, true));
+            // As when it expires, so the phone can ask again
+            assert_eq!(next(&mut phones.replies).await, json!([7, "a", [2, false]]));
+            for _ in &sent {
+                assert_eq!(next(&mut phones.replies).await[1], "b");
+            }
+            let done: Vec<_> = phones
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, path, _)| path.clone())
+                .collect();
+            assert_eq!(done, sent);
+            assert_eq!(devices_in(&dir), ["b"]);
+
+            phones.ask("a");
+            let a = phones.asked("requested").await;
+            assert!(phones.approvals.resolve(&a, true));
+            assert_eq!(next(&mut phones.replies).await, json!([7, "a", [2, true]]));
+            assert_eq!(devices_in(&dir), ["b", "a"]);
+
+            persistence::set_device_path_override(None);
+            fs::remove_dir_all(dir).unwrap();
+        });
+    }
+
+    /// Without a close the socket just goes
+    fn requests_go_with_the_connection(by_close: bool) {
+        with_test_devices(async {
+            let dir = std::env::temp_dir().join(format!("shoma-drops-{}", uuid::Uuid::new_v4()));
+            assert!(devices_in(&dir).is_empty());
+            let mut phones = Phones::connect().await;
+
+            phones.ask("a");
+            let a = phones.asked("requested").await;
+            phones.ask("b");
+            if by_close {
+                phones.send(Value::Null);
+            } else {
+                phones.frames = mpsc::unbounded_channel().0;
+            }
+            assert_eq!(phones.asked("expired").await, a);
+            while next(&mut phones.events).await != LifecycleEvent::Disconnected {}
+            assert!(!phones.approvals.resolve(&a, true));
+            assert!(!phones.approvals.is_waiting());
+            assert!(phones.asked.try_recv().is_err(), "b asked after the drop");
+            if by_close {
+                assert_eq!(next(&mut phones.replies).await, Value::Null);
+            }
+            assert!(devices_in(&dir).is_empty());
+
+            // The next connection asks anew
+            let mut phones = Phones::connect().await;
+            phones.ask("a");
+            let again = phones.asked("requested").await;
+            assert!(!phones.approvals.resolve(&a, true));
+            assert!(phones.approvals.resolve(&again, true));
+            assert_eq!(next(&mut phones.replies).await, json!([7, "a", [2, true]]));
+            assert_eq!(devices_in(&dir), ["a"]);
+
+            persistence::set_device_path_override(None);
+            fs::remove_dir_all(dir).unwrap();
+        });
+    }
+
+    #[test]
+    fn an_answer_does_not_outrun_a_close_already_read() {
+        with_test_devices(async {
+            let dir = std::env::temp_dir().join(format!("shoma-race-{}", uuid::Uuid::new_v4()));
+            assert!(devices_in(&dir).is_empty());
+            let mock = MockHttpClient {
+                response: MobileHttpResponse {
+                    status_code: 200,
+                    body: Value::Null,
+                },
+                captured: Arc::default(),
+            };
+            let (session, sent, private_key, aes_key) =
+                session_with_handlers(Arc::new(mock), |_| false, |_, _| Box::pin(async { true }));
+
+            let secret = encrypted_secret(&private_key, &aes_key, "phone");
+            let left = watch::channel(Wait::Left).1;
+            session
+                .handle_payload(json!([1, secret]), left)
+                .await
+                .unwrap();
+
+            assert!(sent.lock().unwrap().is_empty());
+            assert!(session.aes_key.lock().unwrap().is_none());
+            assert!(devices_in(&dir).is_empty());
+            persistence::set_device_path_override(None);
+        });
+    }
+
+    #[tokio::test]
+    async fn a_paired_phone_that_leaves_still_gets_its_last_requests_done() {
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let mock = MockHttpClient {
+            response: MobileHttpResponse {
+                status_code: 204,
+                body: Value::Null,
+            },
+            captured: captured.clone(),
+        };
+        let (session, _, _, aes_key) =
+            session_with_handlers(Arc::new(mock), |_| true, |_, _| Box::pin(async { false }));
+        *session.aes_key.lock().unwrap() = Some(aes_key.clone());
+
+        let left = watch::channel(Wait::Left).1;
+        let request = json!([7, 1, "/lol-matchmaking/v1/ready-check/accept", "POST", null]);
+        session
+            .handle_message(encrypted(&aes_key, request), left)
+            .await;
+        tokio::task::yield_now().await;
+        assert_eq!(captured.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

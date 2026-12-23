@@ -174,11 +174,14 @@ mod tests {
 
     use futures::{SinkExt, StreamExt};
     use serde_json::{json, Value};
-    use tokio::{net::TcpListener, sync::mpsc};
+    use tokio::{
+        net::TcpListener,
+        sync::{mpsc, watch},
+    };
     use tokio_tungstenite::{accept_async, tungstenite::Message};
 
     use super::*;
-    use crate::rift::hub::{PeerHandler, RiftHubClient};
+    use crate::rift::hub::{PeerHandler, RiftHubClient, Wait};
 
     #[derive(Debug, PartialEq)]
     enum Seen {
@@ -195,7 +198,11 @@ mod tests {
     }
 
     impl PeerHandler for Phone {
-        fn handle_message(&self, _: Value) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        fn handle_message(
+            &self,
+            _: Value,
+            _: watch::Receiver<Wait>,
+        ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
             Box::pin(async move {
                 let approved = self
                     .approvals
