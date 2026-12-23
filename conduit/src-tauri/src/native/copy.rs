@@ -68,6 +68,52 @@ impl Language {
         self.pick("Linked devices", "Dispositivos vinculados")
     }
 
+    pub fn approval_title(self) -> &'static str {
+        self.pick("Connection request", "Solicitud de conexión")
+    }
+
+    /// Who asks, as the phone says it: loom names the browser and the device in English
+    pub fn approval_from(self, browser: &str, device: &str) -> String {
+        let browser = match browser {
+            "" | "Unknown Browser" => self.pick("Unknown browser", "Navegador desconocido"),
+            browser => browser,
+        };
+        let device = match device {
+            "" | "Unknown Device" => self.pick("unknown device", "dispositivo desconocido"),
+            "Android device" => "Android",
+            "Kindle device" => "Kindle",
+            "Palm device" => "Palm",
+            "Linux computer" => "Linux",
+            "macOS computer" => "macOS",
+            "Windows computer" => "Windows",
+            device => device,
+        };
+
+        format!("{browser} {} {device}", self.pick("on", "en"))
+    }
+
+    pub fn approval_grants(self) -> &'static str {
+        self.pick(
+            "It can control LoL without asking again.",
+            "Podrá controlar LoL sin volver a pedir permiso.",
+        )
+    }
+
+    pub fn approval_warning(self) -> &'static str {
+        self.pick(
+            "Authorize only if you started the connection.",
+            "Autoriza solo si tú iniciaste la conexión.",
+        )
+    }
+
+    pub fn reject(self) -> &'static str {
+        self.pick("Reject", "Rechazar")
+    }
+
+    pub fn authorize(self) -> &'static str {
+        self.pick("Authorize", "Autorizar")
+    }
+
     pub fn relay(self, health: Health) -> &'static str {
         match health {
             Health::Good => self.pick("Relay connected", "Relay conectado"),

@@ -2,14 +2,78 @@
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, MutexGuard, PoisonError,
+    },
     time::Duration,
 };
 
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::oneshot;
 
+use crate::webview_window;
+
+pub const REQUESTED: &str = "device-approval-requested";
+pub const EXPIRED: &str = "device-approval-expired";
+const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Asks the user in the main window, the native one or the webview's, and waits for the answer. `notify` announces it
+/// outside the window.
+pub async fn request<R: Runtime>(
+    app: &AppHandle<R>,
+    device: &str,
+    browser: &str,
+    notify: impl FnOnce(),
+) -> bool {
+    let requested = |id: &str| {
+        let request = json!({ "approvalId": id, "device": device, "browser": browser });
+        // Before the notification, which could otherwise come between the window and the focus
+        if !webview_window::is_native(app) {
+            if let Some(window) = app.get_webview_window("main") {
+                webview_window::bring_to_front(&window.as_ref().window());
+            }
+        }
+        notify();
+        tell(app, REQUESTED, request);
+    };
+    let approvals = app.state::<Approvals>();
+    let _leaves_the_window = LeavesTheWindow(app);
+
+    approvals
+        .ask(TIMEOUT, requested, |id| tell(app, EXPIRED, json!(id)))
+        .await
+}
+
+/// Once a request is over, however it ends, the native window goes back to how it was
+struct LeavesTheWindow<'a, R: Runtime>(&'a AppHandle<R>);
+
+impl<R: Runtime> Drop for LeavesTheWindow<'_, R> {
+    fn drop(&mut self) {
+        #[cfg(native_window)]
+        crate::native::request_over(self.0);
+        #[cfg(not(native_window))]
+        let _ = self.0;
+    }
+}
+
+/// Only the main window hears of a request, so it's drawn and answered in one place
+fn tell<R: Runtime>(app: &AppHandle<R>, event: &str, payload: Value) {
+    #[cfg(native_window)]
+    if webview_window::is_native(app) {
+        return crate::native::send_approval(app, event, payload);
+    }
+
+    webview_window::send(app, event, payload);
+}
+
 #[derive(Default)]
-pub struct Approvals(Mutex<HashMap<String, oneshot::Sender<bool>>>);
+pub struct Approvals {
+    waiting: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+    /// The webview window has something to show, once no request waits
+    held: AtomicBool,
+}
 
 impl Approvals {
     /// Waits for the answer to a new request. `requested` gets its id; `expired` too, when it ends without an answer:
@@ -34,7 +98,7 @@ impl Approvals {
             Ok(Ok(approved)) => approved,
             Ok(Err(_)) => false,
             Err(_) => {
-                tracing::warn!("device approval timed out");
+                tracing::warn!("device approval expired without an answer");
                 false
             }
         }
@@ -43,11 +107,49 @@ impl Approvals {
     /// Answers the request `id`; `false` when it's no longer waiting
     pub fn resolve(&self, id: &str, approved: bool) -> bool {
         let sender = self.pending().remove(id);
-        sender.is_some_and(|sender| sender.send(approved).is_ok())
+        let resolved = sender.is_some_and(|sender| sender.send(approved).is_ok());
+        if resolved {
+            tracing::info!(approval_id = id, approved, "device approval resolved");
+        } else {
+            tracing::warn!(approval_id = id, "no pending approval found for resolution");
+        }
+
+        resolved
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        !self.pending().is_empty()
+    }
+
+    #[cfg(native_window)]
+    pub fn is_waiting_for(&self, id: &str) -> bool {
+        self.pending().contains_key(id)
+    }
+
+    /// Whether the webview window must wait, as it would take the focus from a request
+    pub fn holds_webview(&self) -> bool {
+        // First, so a request that ends meanwhile finds it
+        self.held.store(true, Ordering::SeqCst);
+        let holds = self.is_waiting();
+        if !holds {
+            self.held.store(false, Ordering::SeqCst);
+        }
+
+        holds
+    }
+
+    #[cfg(native_window)]
+    pub fn hold_webview(&self) {
+        self.held.store(true, Ordering::SeqCst);
+    }
+
+    #[cfg(native_window)]
+    pub fn take_held(&self) -> bool {
+        !self.is_waiting() && self.held.swap(false, Ordering::SeqCst)
     }
 
     fn pending(&self) -> MutexGuard<'_, HashMap<String, oneshot::Sender<bool>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

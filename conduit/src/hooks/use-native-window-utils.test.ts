@@ -15,26 +15,23 @@ const phone = { approvalId: 'a', browser: 'Safari', device: 'iPhone' }
 const tablet = { approvalId: 'b', browser: 'Chrome', device: 'Tablet' }
 
 test('the window hides only after its last overlay closes', () => {
-  const settings = { approvals: [], settingsRequest: 1, updateVersion: null }
   const steps = [
-    settings,
-    { ...settings, approvals: [phone] },
-    { ...settings, approvals: [phone, tablet] },
-    { ...settings, approvals: [phone, tablet], settingsRequest: null },
-    { ...settings, approvals: [tablet], settingsRequest: null },
-    { ...settings, settingsRequest: null },
+    { settingsRequest: 1, updateVersion: null },
+    { settingsRequest: 1, updateVersion: '9.9.9' },
+    { settingsRequest: null, updateVersion: '9.9.9' },
+    { settingsRequest: null, updateVersion: null },
   ].map(overlayIds)
 
   const changes = steps.map((step, index) => {
     return windowChange(steps[index - 1] ?? [], step)
   })
 
-  expect(changes).toEqual(['show', 'show', 'show', null, null, 'hide'])
+  expect(changes).toEqual(['show', 'show', null, 'hide'])
 })
 
 test('an update keeps the window open after the settings close', () => {
-  const open = overlayIds({ approvals: [], settingsRequest: 1, updateVersion: '9.9.9' })
-  const update = overlayIds({ approvals: [], settingsRequest: null, updateVersion: '9.9.9' })
+  const open = overlayIds({ settingsRequest: 1, updateVersion: '9.9.9' })
+  const update = overlayIds({ settingsRequest: null, updateVersion: '9.9.9' })
 
   expect(windowChange(open, update)).toBeNull()
   expect(windowChange(update, [])).toBe('hide')
@@ -44,7 +41,7 @@ test('asking for the settings again brings the window back', () => {
   const once = appReducer(initialAppState, { type: 'OPEN_SETTINGS' })
   const twice = appReducer(once, { type: 'OPEN_SETTINGS' })
   const ids = [once, twice].map((state) => {
-    return overlayIds({ approvals: [], settingsRequest: state.settingsRequest, updateVersion: null })
+    return overlayIds({ settingsRequest: state.settingsRequest, updateVersion: null })
   })
 
   expect(twice.showSettings).toBe(true)

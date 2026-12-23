@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use conduit::{manager, persistence, webview_window};
+use conduit::{approvals, manager, persistence, webview_window};
 use tauri::{Emitter, Manager};
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
@@ -54,13 +54,12 @@ fn show_notification(app: tauri::AppHandle, text: String) {
 }
 
 #[tauri::command]
-async fn resolve_device_approval(
-    manager: tauri::State<'_, manager::ConnectionManager>,
+fn resolve_device_approval(
+    approvals: tauri::State<'_, approvals::Approvals>,
     approval_id: String,
     approved: bool,
-) -> Result<(), String> {
-    manager.resolve_device_approval(&approval_id, approved).await;
-    Ok(())
+) {
+    approvals.resolve(&approval_id, approved);
 }
 
 #[tauri::command]
@@ -100,6 +99,11 @@ fn show_webview_window(app: tauri::AppHandle, visible: bool) {
         return;
     };
     if visible {
+        #[cfg(native_window)]
+        if webview_window::is_native(&app) {
+            conduit::native::show_webview(&app);
+            return;
+        }
         webview_window::bring_to_front(&window.as_ref().window());
     } else {
         let _ = window.hide();
@@ -410,6 +414,7 @@ fn main() {
             native: is_native,
         })
         .manage(webview_window::Requests::default())
+        .manage(approvals::Approvals::default())
         .invoke_handler(tauri::generate_handler![
             get_connection_state,
             get_hub_code,

@@ -1,13 +1,17 @@
 //! The main window drawn with NSH, in this process and on the same `ConnectionManager` (feature `nsh`, flag `--nsh`).
 //!
-//! The webview window draws what this one doesn't (settings, devices, approvals and updates) and shows only for them.
+//! The webview window draws what this one doesn't (settings, devices and updates) and shows only for them.
 
+#[cfg(target_os = "macos")]
+pub mod app_hiding;
+mod approval;
 mod art;
 #[cfg(target_os = "macos")]
 pub mod close_menu;
 mod controls;
 mod copy;
 pub mod host;
+mod presence;
 mod qr;
 mod state;
 mod view;
@@ -15,7 +19,16 @@ mod view;
 #[cfg(feature = "nsh-fixtures")]
 pub mod fixtures;
 
-use std::{cell::RefCell, error::Error, mem::ManuallyDrop, rc::Rc};
+use std::{
+    cell::RefCell,
+    error::Error,
+    mem::ManuallyDrop,
+    rc::Rc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex, PoisonError,
+    },
+};
 
 #[cfg(target_os = "macos")]
 use nsh_platform_macos::{AppOptions, AppView};
@@ -26,22 +39,27 @@ use nsh_engine::{HostCall, HostChannel, Root};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{
-    window::WindowBuilder, AppHandle, Emitter, Listener, LogicalSize, Manager, Window, WindowEvent,
+    window::WindowBuilder, AppHandle, Emitter, Listener, LogicalSize, Manager, Runtime, Window,
+    WindowEvent,
 };
 
 use crate::{
+    approvals::{self, Approvals},
     manager::ConnectionManager,
     webview_window::{self, bring_to_front},
 };
+use presence::{Leave, Presence};
 use view::ConduitWindow;
 
 const LABEL: &str = "native";
-const REQUESTS: [(&str, Request); 5] = [
+const REQUESTS: [(&str, Request); 7] = [
     (host::RETRY, Request::Retry),
     (host::SETTINGS, Request::Settings),
     (host::CLOSE, Request::Close),
     (host::DRAG, Request::Drag),
     (host::TEXT_SCALE, Request::TextScale),
+    (host::APPROVAL_ANSWER, Request::ApprovalAnswer),
+    (host::PRESENTABLE, Request::Presentable),
 ];
 
 /// What the window asks of the app
@@ -52,6 +70,8 @@ pub enum Request {
     Close,
     Drag,
     TextScale,
+    ApprovalAnswer,
+    Presentable,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +82,69 @@ struct ConnectionChanged {
 #[derive(Deserialize)]
 struct CodeChanged {
     code: Option<String>,
+}
+
+/// The user's answer to a device approval
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApprovalAnswer {
+    approval_id: String,
+    approved: bool,
+}
+
+/// What the view has drawn: the request `approval_id`, and all that was sent until `revision`
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Drawn {
+    approval_id: String,
+    revision: u64,
+}
+
+/// The way to the view, for what doesn't come as an event of the app, and who has its window open
+pub struct View {
+    channel: HostChannel,
+    presence: Mutex<Presence>,
+    /// Counts what a window shown for a request must have drawn first
+    revision: AtomicU64,
+}
+
+impl View {
+    pub fn new(channel: HostChannel) -> Self {
+        Self {
+            channel,
+            presence: Mutex::default(),
+            revision: AtomicU64::default(),
+        }
+    }
+
+    pub fn presence(&self) -> Presence {
+        *self.presence.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The view hears whether it draws the code before the window shows or hides
+    fn update<T>(&self, change: impl FnOnce(&mut Presence) -> T) -> T {
+        let mut presence = self.presence.lock().unwrap_or_else(PoisonError::into_inner);
+        let showed = presence.shows_code();
+        let changed = change(&mut presence);
+        if presence.shows_code() != showed {
+            self.send_drawn(host::CODE_VISIBLE, (!showed).into());
+        }
+
+        changed
+    }
+
+    fn send_drawn(&self, name: &str, data: Value) {
+        send(&self.channel, name, data);
+        // Afterwards, so a revision never stands for something not yet sent
+        self.revision.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// `presentable` follows, once the view has drawn all of this revision. The request `id` was sent before.
+    fn ask_to_present(&self, id: &str) {
+        let revision = self.revision.load(Ordering::SeqCst);
+        let drawn = json!({ "approvalId": id, "revision": revision });
+        send(&self.channel, host::PRESENT, drawn);
+    }
 }
 
 /// The view in the window. `AppView` belongs to the main thread.
@@ -87,25 +170,281 @@ pub fn root() -> Root {
     Root::of::<ConduitWindow>().capabilities_json(&capabilities.to_string())
 }
 
-/// Brings the native window to the front; `false` when the app runs without it
-pub fn show(app: &AppHandle) -> bool {
-    let Some(window) = app.get_window(LABEL) else {
+/// Acts on the window and its `Presence` one change after another
+fn on_main<R: Runtime>(
+    app: &AppHandle<R>,
+    act: impl FnOnce(&AppHandle<R>, &Window<R>, &View) + Send + 'static,
+) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let (Some(window), Some(view)) = (handle.get_window(LABEL), handle.try_state::<View>()) {
+            act(&handle, &window, &view);
+        }
+    });
+}
+
+/// Brings the native window to the front because the user asks for it; `false` when the app runs without it
+pub fn show<R: Runtime>(app: &AppHandle<R>) -> bool {
+    if app.get_window(LABEL).is_none() {
         return false;
-    };
-    bring_to_front(&window);
-    let _ = app.emit("native-window-shown", ());
+    }
+    on_main(app, |app, window, view| {
+        view.update(Presence::opened);
+        present(window);
+        // The webview window comes back with what it had open, which would cover a request
+        let holds = app
+            .try_state::<Approvals>()
+            .is_some_and(|approvals| approvals.holds_webview());
+        if !holds {
+            let _ = app.emit("native-window-shown", ());
+        }
+    });
 
     true
 }
 
-pub fn is_visible(app: &AppHandle) -> bool {
-    app.get_window(LABEL)
-        .is_some_and(|window| window.is_visible().unwrap_or(false))
+/// The view has drawn a device approval: the window comes to the front, until `request_over`. Not before, as a window
+/// that was just closed still has the code; and not for another request, which the view may not have drawn yet.
+pub fn presentable<R: Runtime>(app: &AppHandle<R>, drawn: &Value) {
+    let drawn = match Drawn::deserialize(drawn) {
+        Ok(drawn) => drawn,
+        Err(error) => {
+            tracing::error!(%error, "unexpected word from the native window");
+            return;
+        }
+    };
+    on_main(app, move |app, window, view| {
+        if !app.state::<Approvals>().is_waiting_for(&drawn.approval_id) {
+            return;
+        }
+        // Something changed meanwhile, such as the user closing the window
+        if drawn.revision != view.revision.load(Ordering::SeqCst) {
+            view.ask_to_present(&drawn.approval_id);
+            return;
+        }
+        let covers = webview_on_screen(app).is_some() && !is_in_front(window);
+        #[cfg(windows)]
+        let elsewhere = is_user_elsewhere();
+        #[cfg(target_os = "macos")]
+        let elsewhere = {
+            let front = app_hiding::front_app().filter(|app| *app != app_hiding::own_process());
+            view.update(|presence| presence.interrupts(front));
+            front.is_some()
+        };
+        view.update(|presence| presence.request_shown(covers, elsewhere));
+        present(window);
+    });
+}
+
+fn webview_on_screen<R: Runtime>(app: &AppHandle<R>) -> Option<Window<R>> {
+    let window = app.get_webview_window("main")?.as_ref().window();
+    let shows = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
+
+    shows.then_some(window)
+}
+
+#[cfg(not(windows))]
+fn is_in_front<R: Runtime>(window: &Window<R>) -> bool {
+    window.is_focused().unwrap_or(false)
+}
+
+/// Tauri's `is_focused` is false while the view, a child window, has the keyboard
+#[cfg(windows)]
+fn is_in_front<R: Runtime>(window: &Window<R>) -> bool {
+    use nsh_platform_windows::windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    // SAFETY: a plain query
+    let front = unsafe { GetForegroundWindow() };
+    window.hwnd().is_ok_and(|hwnd| hwnd.0 == front.0)
+}
+
+/// Whether the user is in another app, which a window coming back would take the focus from
+#[cfg(windows)]
+fn is_user_elsewhere() -> bool {
+    use nsh_platform_windows::windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
+
+    let mut process = 0;
+    // SAFETY: plain queries, the second with a local out value
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&raw mut process)) };
+    process != std::process::id()
+}
+
+#[cfg(target_os = "macos")]
+use app_hiding::is_user_elsewhere;
+
+/// A device approval ended. After the last one the window goes back to how the user had it, and the webview's shows what
+/// it kept meanwhile if this one is still open.
+pub fn request_over<R: Runtime>(app: &AppHandle<R>) {
+    on_main(app, |app, window, view| {
+        let approvals = app.state::<Approvals>();
+        if approvals.is_waiting() {
+            return;
+        }
+        // A user who went to another window of the app, such as the webview's or About, stays there
+        #[cfg(target_os = "macos")]
+        let in_other_window = app_hiding::has_key_window() && !is_in_front(window);
+        #[cfg(target_os = "macos")]
+        let interrupted = view.update(|presence| {
+            let front = app_hiding::front_app();
+            presence.returns_to(front, app_hiding::own_process(), in_other_window)
+        });
+        let covered = view.update(Presence::uncovers) && !is_user_elsewhere();
+        let covered = webview_on_screen(app).filter(|_| covered);
+        #[cfg(target_os = "macos")]
+        let covered = covered.filter(|webview| !in_other_window || is_in_front(webview));
+        let _ = match view.update(Presence::requests_over) {
+            Some(Leave::Hide) => window.hide(),
+            Some(Leave::Minimize) => window.minimize(),
+            None => Ok(()),
+        };
+        // Before the app hides, which lets macOS choose the next one
+        #[cfg(target_os = "macos")]
+        if let Some(interrupted) = interrupted {
+            app_hiding::give_back(interrupted);
+        }
+        #[cfg(target_os = "macos")]
+        if view.update(Presence::hides_app) {
+            let _ = app.hide();
+        }
+        match covered {
+            Some(_) if view.presence().is_open() => approvals.hold_webview(),
+            Some(webview) => bring_to_front(&webview),
+            None => {}
+        }
+        // It would bring a hidden app back
+        if !view.presence().is_app_hidden() {
+            show_held(app, view);
+        }
+    });
+}
+
+fn show_held<R: Runtime>(app: &AppHandle<R>, view: &View) {
+    if app.state::<Approvals>().take_held() && view.presence().is_open() {
+        let _ = app.emit("native-window-shown", ());
+    }
+}
+
+/// The whole app hid or came back, by the user or for a device approval
+#[cfg(target_os = "macos")]
+fn app_hidden<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
+    on_main(app, move |app, _, view| {
+        view.update(|presence| presence.app_hidden(hidden));
+        if !view.presence().is_app_hidden() {
+            show_held(app, view);
+        }
+    });
+}
+
+/// The user went to another app
+#[cfg(target_os = "macos")]
+fn app_left<R: Runtime>(app: &AppHandle<R>) {
+    on_main(app, |_, _, view| view.update(Presence::left));
+}
+
+/// The user closed the window
+pub fn closed<R: Runtime>(app: &AppHandle<R>) {
+    on_main(app, |_, _, view| view.update(Presence::closed));
+}
+
+/// The window was minimized or restored, by the user or for a device approval. On macOS Tauri doesn't tell
+/// (`app_hiding::follow_minimizing`).
+pub fn resized<R: Runtime>(app: &AppHandle<R>, minimized: bool) {
+    on_main(app, move |_, _, view| {
+        view.update(|presence| presence.resized(minimized));
+    });
+}
+
+#[cfg(not(windows))]
+fn present<R: Runtime>(window: &Window<R>) {
+    #[cfg(target_os = "macos")]
+    app_hiding::unhide(window.app_handle());
+    bring_to_front(window);
+}
+
+/// A window that comes back shows its last frame, which may have the code, until it draws again: it stays out of the
+/// screen meanwhile. NSH drops the window's buffers as it hides, so `redraw` always presents a frame of what is mounted.
+#[cfg(windows)]
+fn present<R: Runtime>(window: &Window<R>) {
+    let stale = !window.is_visible().unwrap_or(true) || window.is_minimized().unwrap_or(false);
+    if stale {
+        cloak(window, true);
+        let _ = window.show();
+        let _ = window.unminimize();
+        // Tao keeps the `Resized` of these for after this call, and NSH draws nothing in a view without a size
+        if let Ok(size) = window.inner_size() {
+            with_native(|native| native.place(size));
+        }
+        with_native(Native::redraw);
+        cloak(window, false);
+    }
+    bring_to_front(window);
+}
+
+#[cfg(windows)]
+fn cloak<R: Runtime>(window: &Window<R>, cloaked: bool) {
+    use nsh_platform_windows::windows::Win32::{
+        Foundation::HWND,
+        Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK},
+    };
+
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let value = i32::from(cloaked);
+    // SAFETY: a BOOL, which is what the attribute takes, that outlives the call
+    let set =
+        unsafe { DwmSetWindowAttribute(HWND(hwnd.0), DWMWA_CLOAK, (&raw const value).cast(), 4) };
+    if let Err(error) = set {
+        tracing::error!(%error, cloaked, "failed to cloak the native window");
+    }
+}
+
+/// Brings the webview window with what it has open, unless a device approval waits: then once it's over. All on the main
+/// thread, where the window of a request comes up too, so one that comes meanwhile still ends in front.
+pub fn show_webview<R: Runtime>(app: &AppHandle<R>) {
+    on_main(app, |app, _, _| {
+        if app.state::<Approvals>().holds_webview() {
+            return;
+        }
+        if let Some(window) = app.get_webview_window("main") {
+            bring_to_front(&window.as_ref().window());
+        }
+    });
+}
+
+/// Sends the view a change of the device approvals; a new one brings the window to the front. Not through the app's
+/// events: Tauri may leave one for later while another thread emits.
+pub fn send_approval<R: Runtime>(app: &AppHandle<R>, event: &str, payload: Value) {
+    let view = app.state::<View>();
+    let id = payload["approvalId"].as_str().map(str::to_string);
+    view.send_drawn(event, payload);
+    if let (approvals::REQUESTED, Some(id)) = (event, id) {
+        view.ask_to_present(&id);
+    }
+}
+
+/// Takes the user's answer from the view
+pub fn answer_approval<R: Runtime>(app: &AppHandle<R>, answer: &Value) {
+    match ApprovalAnswer::deserialize(answer) {
+        Ok(answer) => {
+            app.state::<Approvals>()
+                .resolve(&answer.approval_id, answer.approved);
+        }
+        Err(error) => tracing::error!(%error, "unexpected answer to a device approval"),
+    }
+}
+
+/// Whether the user has the window open: a device approval that shows it doesn't count
+pub fn is_visible<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<View>()
+        .is_some_and(|view| view.presence().is_open())
 }
 
 /// Opens the window on the manager's events. Call it before the manager starts, so it misses none.
 pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
-    let channel = open(app, |app, _, request| match request {
+    let channel = open(app, |app, call, request| match request {
         Request::Retry => {
             let manager = app.state::<ConnectionManager>().inner().clone();
             tauri::async_runtime::spawn(async move { manager.reconnect_now().await });
@@ -118,6 +457,8 @@ pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
                 let _ = window.close();
             }
         }
+        Request::ApprovalAnswer => answer_approval(app, call.data()),
+        Request::Presentable => presentable(app, call.data()),
         Request::Drag | Request::TextScale => {}
     })?;
     send(&channel, host::WEB_URL, web_url.into());
@@ -179,6 +520,7 @@ fn open(
     let window = builder.build()?;
 
     let channel = HostChannel::new();
+    app.manage(View::new(channel.clone()));
     let app = app.clone();
     handle_requests(&channel, move |call, request| {
         match request {
@@ -196,7 +538,11 @@ fn open(
                     }
                 });
             }
-            Request::Retry | Request::Settings | Request::Close => {}
+            Request::Retry
+            | Request::Settings
+            | Request::Close
+            | Request::ApprovalAnswer
+            | Request::Presentable => {}
         }
         on_request(&app, call, request);
     });
@@ -204,15 +550,37 @@ fn open(
     let native = embed(&window, channel.clone())?;
     native.view.load(root().into());
     NATIVE.set(Some(ManuallyDrop::new(native)));
-    let resized = window.clone();
+    #[cfg(target_os = "macos")]
+    {
+        app_hiding::follow(window.app_handle());
+        // SAFETY: the window is alive, and this is the main thread
+        let ns_window = unsafe {
+            window
+                .ns_window()?
+                .cast::<nsh_platform_macos::objc2::runtime::AnyObject>()
+                .as_ref()
+        };
+        if let Some(ns_window) = ns_window {
+            app_hiding::follow_minimizing(window.app_handle(), ns_window);
+        }
+    }
+    let resized_window = window.clone();
     window.on_window_event(move |event| {
         #[cfg(windows)]
         if let WindowEvent::Resized(size) = event {
             with_native(|native| native.place(*size));
         }
+        match event {
+            WindowEvent::CloseRequested { .. } => closed(resized_window.app_handle()),
+            WindowEvent::Resized(_) => {
+                let minimized = resized_window.is_minimized().unwrap_or(false);
+                resized(resized_window.app_handle(), minimized);
+            }
+            _ => {}
+        }
         // Another monitor may have less room, or more
         if let WindowEvent::ScaleFactorChanged { .. } = event {
-            with_native(|native| native.fit(&resized));
+            with_native(|native| native.fit(&resized_window));
         }
     });
 
@@ -431,18 +799,47 @@ unsafe extern "system" fn focus_proc(
     result
 }
 
+/// Fits the view in its window. A minimized one has no size, and tells it late: the view keeps the one it had.
+#[cfg(windows)]
+fn place(
+    view: nsh_platform_windows::windows::Win32::Foundation::HWND,
+    size: tauri::PhysicalSize<u32>,
+) {
+    use nsh_platform_windows::windows::Win32::UI::WindowsAndMessaging::MoveWindow;
+
+    let (Ok(width @ 1..), Ok(height @ 1..)) =
+        (i32::try_from(size.width), i32::try_from(size.height))
+    else {
+        return;
+    };
+    // SAFETY: the view's own window, on its thread
+    if let Err(error) = unsafe { MoveWindow(view, 0, 0, width, height, true) } {
+        tracing::error!(%error, "failed to resize the native window's view");
+    }
+}
+
 #[cfg(windows)]
 impl Native {
     fn place(&self, size: tauri::PhysicalSize<u32>) {
-        use nsh_platform_windows::windows::Win32::UI::WindowsAndMessaging::MoveWindow;
+        place(self.view.hwnd(), size);
+    }
 
-        let (Ok(width), Ok(height)) = (i32::try_from(size.width), i32::try_from(size.height))
-        else {
-            return;
+    /// Draws the view as it is now, and waits until that is what the screen would show
+    fn redraw(&self) {
+        use nsh_platform_windows::windows::Win32::Graphics::{
+            Dwm::DwmFlush,
+            Gdi::{RedrawWindow, RDW_INVALIDATE, RDW_UPDATENOW},
         };
+
         // SAFETY: the view's own window, on its thread
-        if let Err(error) = unsafe { MoveWindow(self.view.hwnd(), 0, 0, width, height, true) } {
-            tracing::error!(%error, "failed to resize the native window's view");
+        unsafe {
+            let _ = RedrawWindow(
+                Some(self.view.hwnd()),
+                None,
+                None,
+                RDW_INVALIDATE | RDW_UPDATENOW,
+            );
+            let _ = DwmFlush();
         }
     }
 
@@ -482,6 +879,33 @@ mod tests {
 
         drop(channel);
         assert_eq!(Arc::strong_count(&held), 1);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_the_user_leaves_gives_nobody_the_front() {
+        use nsh_platform_macos::{
+            objc2_app_kit::NSApplicationDidResignActiveNotification,
+            objc2_foundation::NSNotificationCenter,
+        };
+
+        let app = tauri::test::mock_app();
+        app.manage(View::new(HostChannel::new()));
+        WindowBuilder::new(&app, LABEL).build().unwrap();
+        app_hiding::follow(app.handle());
+        let view = app.state::<View>();
+        let interrupt = || view.update(|presence| presence.interrupts(Some(2)));
+        let returns_to = || view.update(|presence| presence.returns_to(Some(1), 1, false));
+
+        interrupt();
+        assert_eq!(returns_to(), Some(2));
+        interrupt();
+        // SAFETY: AppKit's own name, and the center takes posts from any thread
+        unsafe {
+            NSNotificationCenter::defaultCenter()
+                .postNotificationName_object(NSApplicationDidResignActiveNotification, None);
+        }
+        assert_eq!(returns_to(), None);
     }
 
     #[cfg(windows)]
@@ -542,6 +966,52 @@ mod tests {
             let _ = DestroyWindow(host);
             let _ = DestroyWindow(other);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_minimized_window_leaves_the_view_its_size() {
+        use nsh_platform_windows::windows::{
+            core::w,
+            Win32::{
+                Foundation::RECT,
+                UI::WindowsAndMessaging::{
+                    CreateWindowExW, DestroyWindow, GetClientRect, WINDOW_EX_STYLE, WS_POPUP,
+                },
+            },
+        };
+
+        // SAFETY: a system class with no data of its own, on this thread
+        let view = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let after = |width, height| {
+            place(view, tauri::PhysicalSize::new(width, height));
+            let mut rect = RECT::default();
+            // SAFETY: this thread's window, with a local out value
+            unsafe { GetClientRect(view, &raw mut rect) }.unwrap();
+            (rect.right, rect.bottom)
+        };
+
+        assert_eq!(after(608, 400), (608, 400));
+        assert_eq!(after(0, 0), (608, 400));
+        assert_eq!(after(760, 500), (760, 500));
+        // SAFETY: this thread's window
+        let _ = unsafe { DestroyWindow(view) };
     }
 
     #[test]

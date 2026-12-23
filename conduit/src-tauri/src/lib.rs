@@ -1,3 +1,4 @@
+pub mod approvals;
 pub mod crypto;
 pub mod lcu;
 pub mod live_client;
@@ -5,7 +6,6 @@ pub mod manager;
 pub mod mobile;
 pub mod persistence;
 pub mod protocol;
-mod approvals;
 mod registration;
 pub mod rift;
 pub mod webview_window;

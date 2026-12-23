@@ -62,6 +62,7 @@ version = "1.8"
 optional = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = { version = "0.6", optional = true }
 nsh-platform-macos = { version = "0.10.1", default-features = false, optional = true }
 
 [target.'cfg(windows)'.dependencies]
@@ -85,6 +86,7 @@ tauri = { version = "2", features = ["test"] }
 custom-protocol = ["tauri/custom-protocol"]
 # The main window drawn with NSH instead of the webview (macOS and Windows)
 nsh = [
+  "dep:block2",
   "dep:nsh-core",
   "dep:nsh-engine",
   "dep:nsh-platform-macos",

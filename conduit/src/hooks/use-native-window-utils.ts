@@ -1,16 +1,13 @@
 import type { DeviceApprovalRequest, UpdateInfo } from '../app-types'
 
 interface Overlays {
-  approvals: DeviceApprovalRequest[]
   /** Which request opened the settings, or null when closed: asking again brings the window back to the front */
   settingsRequest: number | null
   updateVersion: string | null
 }
 
-export const overlayIds = ({ approvals, settingsRequest, updateVersion }: Overlays) => {
-  const ids = approvals.map((approval) => {
-    return `approval:${approval.approvalId}`
-  })
+export const overlayIds = ({ settingsRequest, updateVersion }: Overlays) => {
+  const ids: string[] = []
 
   if (settingsRequest !== null) {
     ids.push(`settings:${settingsRequest}`)

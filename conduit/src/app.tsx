@@ -42,7 +42,6 @@ export default function App() {
   useOverlayWindow(
     isNative,
     overlayIds({
-      approvals,
       settingsRequest: state.showSettings ? state.settingsRequest : null,
       updateVersion: shownUpdate?.version ?? null,
     }),

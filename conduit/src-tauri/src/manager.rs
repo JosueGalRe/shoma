@@ -4,7 +4,7 @@ use reqwest::Client;
 use rsa::PrivateKey;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use tauri_plugin_notification::NotificationExt;
 use thiserror::Error;
 use tokio::{
@@ -13,7 +13,7 @@ use tokio::{
 };
 
 use crate::{
-    approvals::Approvals,
+    approvals,
     crypto::CryptoError,
     lcu::{
         http::LcuHttpClient,
@@ -25,14 +25,12 @@ use crate::{
     persistence,
     registration::{Credentials, Registration},
     rift::hub::{default_hub_ws_url, LifecycleEvent, PeerHandlerFactory, RiftHubClient},
-    webview_window,
 };
 
 const DEFAULT_HUB_HTTP_URL: &str = "http://localhost:51001";
 const HUB_HTTP_URL_ENV: &str = "LEYLINE_HUB_HTTP_URL";
 // A registration that hangs would hold back every connection after it
 const HUB_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
-const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 const LOCKFILE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const RECONNECT_BASE_DELAY: Duration = Duration::from_secs(5);
 const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(60);
@@ -50,7 +48,6 @@ struct ConnectionManagerInner {
     loom_web_url: String,
     state: Mutex<ConnectionState>,
     events_tx: Mutex<Option<mpsc::UnboundedSender<ManagerEvent>>>,
-    approvals: Approvals,
 }
 
 enum ManagerEvent {
@@ -205,7 +202,6 @@ impl ConnectionManager {
                     ..ConnectionState::default()
                 }),
                 events_tx: Mutex::new(None),
-                approvals: Approvals::default(),
             }),
         }
     }
@@ -641,54 +637,18 @@ impl ConnectionManager {
             .emit("access-code-generating", json!({ "generating": true }));
     }
 
-    pub async fn request_device_approval(&self, device: &str, browser: &str) -> bool {
-        let requested = |approval_id: &str| {
-            // With the native window, the webview's shows itself once it draws the request
-            if !webview_window::is_native(&self.inner.app) {
-                if let Some(window) = self.inner.app.get_webview_window("main") {
-                    webview_window::bring_to_front(&window.as_ref().window());
-                }
-            }
-
-            let _ = self
-                .inner
-                .app
+    async fn request_device_approval(&self, device: &str, browser: &str) -> bool {
+        let app = &self.inner.app;
+        let notify = || {
+            let _ = app
                 .notification()
                 .builder()
                 .title("Sho'ma - Device Connection")
                 .body(format!("Device '{device}' ({browser}) wants to connect."))
                 .show();
-
-            webview_window::send(
-                &self.inner.app,
-                "device-approval-requested",
-                json!({
-                    "approvalId": approval_id,
-                    "device": device,
-                    "browser": browser,
-                }),
-            );
-        };
-        let expired = |approval_id: &str| {
-            webview_window::send(
-                &self.inner.app,
-                "device-approval-expired",
-                json!(approval_id),
-            );
         };
 
-        self.inner
-            .approvals
-            .ask(APPROVAL_TIMEOUT, requested, expired)
-            .await
-    }
-
-    pub async fn resolve_device_approval(&self, approval_id: &str, approved: bool) {
-        if self.inner.approvals.resolve(approval_id, approved) {
-            tracing::info!(approval_id, approved, "device approval resolved");
-        } else {
-            tracing::warn!(approval_id, "no pending approval found for resolution");
-        }
+        approvals::request(app, device, browser, notify).await
     }
 
     pub async fn disconnect_device(&self, identity: &str) {

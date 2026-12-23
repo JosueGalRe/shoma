@@ -3,7 +3,7 @@
 use std::{collections::HashSet, sync::Mutex};
 
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, Window};
+use tauri::{AppHandle, Emitter, Manager, Runtime, Window};
 
 /// How the app started
 #[derive(Clone, Copy, Default)]
@@ -13,12 +13,12 @@ pub struct Startup {
     pub native: bool,
 }
 
-pub fn is_native(app: &AppHandle) -> bool {
+pub fn is_native<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.try_state::<Startup>()
         .is_some_and(|startup| startup.native)
 }
 
-pub fn bring_to_front(window: &Window) {
+pub fn bring_to_front<R: Runtime>(window: &Window<R>) {
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
@@ -51,16 +51,16 @@ impl Queue {
     }
 }
 
-pub fn send(app: &AppHandle, event: &str, payload: Value) {
+pub fn send<R: Runtime>(app: &AppHandle<R>, event: &str, payload: Value) {
     with_queue(app, |queue, emit| queue.send(event, payload, emit));
 }
 
 /// The window has its listeners for `events`: it gets the ones that waited, in order
-pub fn listening(app: &AppHandle, events: Vec<String>) {
+pub fn listening<R: Runtime>(app: &AppHandle<R>, events: Vec<String>) {
     with_queue(app, |queue, emit| queue.listen(events, emit));
 }
 
-fn with_queue(app: &AppHandle, act: impl FnOnce(&mut Queue, &dyn Fn(&str, Value))) {
+fn with_queue<R: Runtime>(app: &AppHandle<R>, act: impl FnOnce(&mut Queue, &dyn Fn(&str, Value))) {
     let requests = app.state::<Requests>();
     let mut queue = requests
         .0

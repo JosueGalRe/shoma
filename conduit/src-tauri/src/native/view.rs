@@ -2,9 +2,14 @@
 
 use std::time::Duration;
 
-use nsh_core::{element::ClipboardWrite, prelude::*, LiveRegion};
+use nsh_core::{
+    element::{run_on_main_thread, ClipboardWrite},
+    prelude::*,
+    LiveRegion,
+};
 
 use super::{
+    approval,
     art::{self, icon},
     controls::{design_text, icon_button, link, secondary_button},
     copy::Language,
@@ -31,6 +36,7 @@ enum Layout {
     Loading,
     ClientClosed,
     Problem,
+    Concealed,
 }
 
 impl From<&Screen> for Layout {
@@ -77,6 +83,18 @@ pub fn ConduitWindow() -> impl IntoElement {
             .map(str::to_string);
         state.update(|state| state.code = code);
     });
+    let code_visible = signal(false);
+    on_host_event(host::CODE_VISIBLE, move |data| {
+        code_visible.set(data.as_bool().unwrap_or(false))
+    });
+    on_host_event(host::PRESENT, move |data| {
+        let revision = data.clone();
+        spawn(async move {
+            // The main thread takes it after it mounts what changed until now
+            let _ = run_on_main_thread(|| {}).await;
+            host_post(host::PRESENTABLE, revision);
+        });
+    });
     on_host_event(host::WEB_URL, move |data| {
         let web_url = data.as_str().unwrap_or_default().to_string();
         state.update(|state| state.web_url = web_url);
@@ -84,6 +102,8 @@ pub fn ConduitWindow() -> impl IntoElement {
     on_host_event(host::LANGUAGE, move |data| {
         chosen.set(data.as_str().map(Language::from_tag))
     });
+
+    let requests = approval::requests();
 
     effect(move || host_post(host::TEXT_SCALE, serde_json::json!(font_scale())));
 
@@ -106,14 +126,20 @@ pub fn ConduitWindow() -> impl IntoElement {
         // Windows rounds the window itself; there the view is an opaque child window
         .when(cfg!(target_os = "macos"), |window| {
             window
-                .rounded(px(16.0))
+                .rounded(px(art::WINDOW_RADIUS))
                 .border_1()
                 .border_color(art::alpha(0x9ec4d8, 0.27))
         })
         .child(art::backdrop())
         .child(when(
             move || fonts_ready.get(),
-            move || content(state, language),
+            move || {
+                content(state, code_visible, language).child(approval::dialog(
+                    requests,
+                    code_visible,
+                    language,
+                ))
+            },
         ))
 }
 
@@ -138,9 +164,16 @@ fn show_connection(state: Signal<WindowState>, hold: Signal<AttemptHold>, next: 
     });
 }
 
-fn content(state: Signal<WindowState>, language: Memo<Language>) -> impl IntoElement {
+fn content(
+    state: Signal<WindowState>,
+    code_visible: Signal<bool>,
+    language: Memo<Language>,
+) -> View {
     let screen = computed(move || state.with(WindowState::screen));
-    let layout = computed(move || screen.with(|screen| Layout::from(screen)));
+    let layout = computed(move || match screen.with(|screen| Layout::from(screen)) {
+        Layout::Ready if !code_visible.get() => Layout::Concealed,
+        layout => layout,
+    });
 
     view()
         .absolute()
@@ -160,6 +193,7 @@ fn content(state: Signal<WindowState>, language: Memo<Language>) -> impl IntoEle
                 );
             match layout.get() {
                 Layout::Ready => body.child(ready(screen, language)),
+                Layout::Concealed => body,
                 Layout::Loading => body
                     .child(art::motif(150.0))
                     .child(centered(304.0, 150.0, (48.0, 48.0)).child(art::loader()))
@@ -196,7 +230,7 @@ fn post(name: &'static str) {
 }
 
 /// A box of `size` centered on a point of the window, its children centered in it
-fn centered(x: f32, y: f32, size: (f32, f32)) -> View {
+pub fn centered(x: f32, y: f32, size: (f32, f32)) -> View {
     view()
         .absolute()
         .left(px(x - size.0 / 2.0))
@@ -207,15 +241,23 @@ fn centered(x: f32, y: f32, size: (f32, f32)) -> View {
         .justify_center()
 }
 
-fn header(language: Memo<Language>) -> impl IntoElement {
-    // Up to the buttons, so pressing one doesn't move the window
-    let grip = view().absolute().left_0().top_0().w(px(490.0)).h(px(72.0));
+/// Where dragging moves the window, from its top left corner
+pub fn grip(width: f32, height: f32) -> View {
+    let grip = view()
+        .absolute()
+        .left_0()
+        .top_0()
+        .w(px(width))
+        .h(px(height));
     // On Windows the view is a child window, and only its parent can start the move
-    let grip = if cfg!(windows) {
+    if cfg!(windows) {
         grip.on_press_down(|| post(host::DRAG))
     } else {
         grip.window_drag(true)
-    };
+    }
+}
+
+fn header(language: Memo<Language>) -> impl IntoElement {
     let bar = view()
         .absolute()
         .left_0()
@@ -223,7 +265,8 @@ fn header(language: Memo<Language>) -> impl IntoElement {
         .w(px(art::WIDTH))
         .h(px(72.0));
 
-    bar.child(grip)
+    // Up to the buttons, so pressing one doesn't move the window
+    bar.child(grip(490.0, 72.0))
         .child(
             view()
                 .absolute()
@@ -263,7 +306,7 @@ fn header(language: Memo<Language>) -> impl IntoElement {
         )
 }
 
-fn title(label: impl IntoReactive<SharedString>) -> Text {
+pub fn title(label: impl IntoReactive<SharedString>) -> Text {
     design_text(label)
         .font_family(PLAYFAIR)
         .text_size(px(23.0))

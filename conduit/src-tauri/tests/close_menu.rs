@@ -1,5 +1,5 @@
-//! The menu bar of `--nsh` on macOS. AppKit's menus need the main thread, so this runs without the test harness;
-//! nothing shows: the process can't activate and opens no window.
+//! What `--nsh` has of AppKit's on macOS: the menu bar, and the app hiding or being minimized. It needs the main thread, so this runs
+//! without the test harness; nothing shows: the process can't activate and opens no window.
 
 #[cfg(not(all(native_window, target_os = "macos")))]
 fn main() {}
@@ -7,18 +7,43 @@ fn main() {}
 #[cfg(all(native_window, target_os = "macos"))]
 fn main() {
     macos::only_close_window_changes();
-    println!("test result: ok. 1 passed");
+    macos::the_window_follows_the_app_as_it_hides();
+    macos::the_code_goes_as_the_window_is_minimized();
+    macos::apps_are_told_by_their_process();
+    println!("test result: ok. 4 passed");
 }
 
 #[cfg(all(native_window, target_os = "macos"))]
 mod macos {
-    use nsh_platform_macos::{
-        objc2::MainThreadMarker,
-        objc2_app_kit::{
-            NSApplication, NSApplicationActivationPolicy, NSEventModifierFlags, NSMenu,
-        },
+    use conduit::{
+        approvals::Approvals,
+        native::{self, app_hiding, View},
     };
-    use tauri::test::{mock_builder, mock_context, noop_assets};
+    use nsh_engine::HostChannel;
+    use nsh_platform_macos::{
+        objc2::{runtime::NSObject, MainThreadMarker},
+        objc2_app_kit::{
+            NSApplication, NSApplicationActivationPolicy, NSApplicationDidHideNotification,
+            NSApplicationDidUnhideNotification, NSEventModifierFlags, NSMenu,
+            NSWindowDidDeminiaturizeNotification, NSWindowDidMiniaturizeNotification,
+        },
+        objc2_foundation::{NSNotificationCenter, NSNotificationName},
+    };
+    use tauri::{
+        test::{mock_app, mock_builder, mock_context, noop_assets},
+        window::WindowBuilder,
+        Manager,
+    };
+
+    pub fn apps_are_told_by_their_process() {
+        assert_eq!(
+            u32::try_from(app_hiding::own_process()),
+            Ok(std::process::id())
+        );
+        assert_ne!(app_hiding::front_app(), Some(app_hiding::own_process()));
+        // One that quit meanwhile
+        app_hiding::give_back(i32::MAX);
+    }
 
     #[derive(Clone, Debug, PartialEq)]
     struct Item {
@@ -51,6 +76,69 @@ mod macos {
         let mut found = Vec::new();
         items(&app.mainMenu().expect("a menu bar"), "", &mut found);
         found
+    }
+
+    /// With the notifications AppKit posts for ⌘H and the Dock, as no app of this process hides
+    pub fn the_window_follows_the_app_as_it_hides() {
+        let app = mock_app();
+        app.manage(Approvals::default());
+        app.manage(View::new(HostChannel::new()));
+        WindowBuilder::new(&app, "native").build().unwrap();
+        app_hiding::follow(app.handle());
+        let shows_code = || app.state::<View>().presence().shows_code();
+        let post = |name: &NSNotificationName| {
+            // SAFETY: AppKit's own names, on its thread
+            unsafe { NSNotificationCenter::defaultCenter().postNotificationName_object(name, None) }
+        };
+        // SAFETY: AppKit's own names
+        let (hid, unhid) = unsafe {
+            (
+                NSApplicationDidHideNotification,
+                NSApplicationDidUnhideNotification,
+            )
+        };
+
+        assert!(native::show(app.handle()));
+        assert!(shows_code());
+        post(hid);
+        assert!(!shows_code() && native::is_visible(app.handle()));
+        post(unhid);
+        assert!(shows_code());
+        native::closed(app.handle());
+        post(hid);
+        post(unhid);
+        assert!(!shows_code(), "it was closed");
+    }
+
+    /// As AppKit posts them. Tauri only tells of a new size, which a window that is minimized doesn't get.
+    pub fn the_code_goes_as_the_window_is_minimized() {
+        let app = mock_app();
+        app.manage(Approvals::default());
+        app.manage(View::new(HostChannel::new()));
+        WindowBuilder::new(&app, "native").build().unwrap();
+        let (window, other) = (NSObject::new(), NSObject::new());
+        app_hiding::follow_minimizing(app.handle(), &window);
+        let shows_code = || app.state::<View>().presence().shows_code();
+        let post = |name: &NSNotificationName, sender: &NSObject| {
+            let center = NSNotificationCenter::defaultCenter();
+            // SAFETY: AppKit's own names, on its thread
+            unsafe { center.postNotificationName_object(name, Some(sender)) }
+        };
+        // SAFETY: AppKit's own names
+        let (minimized, restored) = unsafe {
+            (
+                NSWindowDidMiniaturizeNotification,
+                NSWindowDidDeminiaturizeNotification,
+            )
+        };
+
+        assert!(native::show(app.handle()));
+        post(minimized, &other);
+        assert!(shows_code(), "another window's");
+        post(minimized, &window);
+        assert!(!shows_code() && native::is_visible(app.handle()));
+        post(restored, &window);
+        assert!(shows_code());
     }
 
     pub fn only_close_window_changes() {
