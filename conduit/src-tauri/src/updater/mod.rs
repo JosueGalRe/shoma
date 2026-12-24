@@ -40,10 +40,10 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 /// What the updater takes from `tauri.conf.json`, as Tauri's does
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Config {
+pub(crate) struct Config {
     #[cfg(any(windows, test))]
     product_name: String,
-    version: Version,
+    pub(crate) version: Version,
     #[cfg(any(target_os = "macos", test))]
     identifier: String,
     plugins: Plugins,
@@ -62,16 +62,29 @@ struct Source {
 
 /// `latest.json`. Nothing signs it, only the packages.
 #[derive(Deserialize)]
-struct Manifest {
+pub(crate) struct Manifest {
     #[serde(alias = "name")]
     version: String,
     notes: Option<String>,
     pub_date: Option<String>,
-    platforms: HashMap<String, Package>,
+    pub(crate) platforms: HashMap<String, Package>,
+}
+
+impl Manifest {
+    /// Its version and its date, or what's wrong with them
+    pub(crate) fn release(&self) -> Result<(Version, Option<OffsetDateTime>)> {
+        let version = parse_version(&self.version)?;
+        let date = self.pub_date.as_deref();
+        let date = date
+            .map(|date| OffsetDateTime::parse(date, &Rfc3339))
+            .transpose()?;
+
+        Ok((version, date))
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
-struct Package {
+pub(crate) struct Package {
     url: Url,
     signature: String,
 }
@@ -82,11 +95,11 @@ pub struct Update {
     pub version: Version,
     pub date: Option<OffsetDateTime>,
     pub notes: Option<String>,
-    package: Package,
+    pub(crate) package: Package,
 }
 
 pub struct Updater {
-    config: Config,
+    pub(crate) config: Config,
     https_only: bool,
     /// How long a server may say nothing. A download has no other limit of its own.
     stalled: Duration,
@@ -135,11 +148,7 @@ impl Updater {
             return Ok(None);
         }
         let mut manifest: Manifest = response.json().await?;
-        let version = parse_version(&manifest.version)?;
-        let date = manifest.pub_date.as_deref();
-        let date = date
-            .map(|date| OffsetDateTime::parse(date, &Rfc3339))
-            .transpose()?;
+        let (version, date) = manifest.release()?;
         if version <= self.config.version {
             return Ok(None);
         }
@@ -182,7 +191,7 @@ impl Updater {
 
     /// Fails unless Conduit's key signed `package` as that version. Without the version, a false `latest.json` could
     /// give an old package, with its own signature, as a new one.
-    fn verify(&self, update: &Update, package: &[u8]) -> Result<()> {
+    pub(crate) fn verify(&self, update: &Update, package: &[u8]) -> Result<()> {
         let decode = |text: &str| Result::Ok(String::from_utf8(STANDARD.decode(text)?)?);
         let key = PublicKey::decode(&decode(&self.config.plugins.updater.pubkey)?)?;
         let signature = Signature::decode(&decode(&update.package.signature)?)?;

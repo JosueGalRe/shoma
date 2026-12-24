@@ -8,6 +8,11 @@ mod installation;
 #[path = "../src/updater/mod.rs"]
 mod updater;
 
+/// Its tests need the macOS package, which is only built there
+#[cfg(target_os = "macos")]
+#[path = "../examples/release_preflight/check.rs"]
+mod release_preflight;
+
 /// Windows's installer has its own place
 #[test]
 fn on_macos_a_build_isnt_replaced() {

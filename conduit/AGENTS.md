@@ -39,6 +39,8 @@ conduit/
 │   │   └── rift/
 │   │       ├── hub.rs        # Rift hub WebSocket client
 │   │       └── mod.rs        # Rift module exports
+│   ├── examples/
+│   │   └── release_preflight/ # Checks the finished packages and `latest.json` before publishing them (feature `nsh`)
 │   ├── tests/
 │   │   ├── close_menu.rs     # Menu bar of `--nsh` on macOS (AppKit, only in a macOS guest)
 │   │   ├── desktop.rs        # `--nsh`'s window, requests and end, with a window that isn't there
@@ -134,6 +136,7 @@ cargo run --features nsh -- --nsh --leyline-http-url http://localhost:51001 --le
   - macOS, the old app: only `discard` deletes one, the new app or the old one with the new one in place, after giving it a name that nothing else uses and seeing that it's still the same. Everything else in the working directory is only deleted if it's empty, or if neither rename works there and the old app is seen in place: nothing has moved. If the old app can't go back it's kept next to its place, in the home folder or in that directory, and the error says where. The system empties its temporary directories after some days, so that last one isn't for ever. An app installed by another user may leave its old copy there too, since Conduit can't delete it.
   - Windows: `ShellExecuteW` opens the installer with `/P /UPDATE /R /ARGS` and Conduit's own arguments, and only then does the process end (`System::restart`). If it doesn't open, Conduit goes on as it was and the dialog says it failed. The webview's update still has the plugin's `on_before_exit`, which hides every window before it opens the installer.
   - The tests' packages are text, built in `updater/testing.rs`, so there's no binary in the repo. The key that signed them was thrown away. To change one, write `app()` and `SETUP` to a temporary directory from a throwaway test, make a new key there with `cargo tauri signer generate`, sign both (`--app-version 9.9.9`, and `SETUP` also without it), copy the public key and the three signatures decoded from base64, and delete the directory.
+  - Before publishing: `cargo run --locked --features nsh --example release_preflight -- <tag> <directory>`, with the two packages and `latest.json` under their published names. It fails unless the updater itself would take both: same `Manifest`, same `verify`, and the key and the version of `tauri.conf.json`, built in. It's an example so that the app doesn't have it, and it has no way around the key: don't give it one. The names, addresses and `.sig` files are for `scripts/release-conduit-utils.ts`. Its tests run in `signed_packages`, on macOS.
   - Neither the updater nor the plugin uses a proxy in the tests, so they only talk to their own server.
   - On Windows run the updater's tests alone: `cargo test --features nsh --test signed_packages`. Keep that name: as `updater` it ended with error 740 (it needs elevation) in the Windows x64 guest, and as `signed_packages` it runs there as a standard user. They have neither Tauri nor NSH in them, need no network and install nothing.
 - Keys that aren't Return, Space or Tab: `on_key_with` with `for_focus`, bound while the element has the focus. NSH's `on_key_down` compiles, but its headless driver sends it only as Linux.

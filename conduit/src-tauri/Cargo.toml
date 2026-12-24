@@ -163,6 +163,11 @@ nsh-fixtures = ["nsh", "dep:nsh-testing", "tauri/unstable"]
 name = "signed_packages"
 required-features = ["nsh"]
 
+# What a release has to pass before it's published. An example, so that no build of the app has it.
+[[example]]
+name = "release_preflight"
+required-features = ["nsh"]
+
 [[test]]
 name = "native_window"
 required-features = ["nsh-fixtures"]
