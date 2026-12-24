@@ -105,11 +105,16 @@ fn is_passing(error: &io::Error) -> bool {
 /// Whether the one that listens there shows its window. `is_plugin`: it has no lock, so it's an older version, which
 /// takes any message and answers nothing.
 fn ask(socket: &Path, is_plugin: bool, deadline: Instant) -> io::Result<bool> {
-    let mut stream = UnixStream::connect(socket)?;
+    ask_over(UnixStream::connect(socket)?, is_plugin, deadline)
+}
+
+fn ask_over(mut stream: UnixStream, is_plugin: bool, deadline: Instant) -> io::Result<bool> {
     let left = deadline.saturating_duration_since(Instant::now());
     let left = Some(left.max(PAUSE));
-    stream.set_write_timeout(left)?;
-    stream.set_read_timeout(left)?;
+    stream
+        .set_write_timeout(left)
+        .and_then(|()| stream.set_read_timeout(left))
+        .map_err(|error| gone_or(&stream, error))?;
     stream.write_all(MESSAGE)?;
     stream.shutdown(Shutdown::Write)?;
 
@@ -120,6 +125,18 @@ fn ask(socket: &Path, is_plugin: bool, deadline: Instant) -> io::Result<bool> {
         // It has the message, and is busy
         Err(error) if is_plugin && error.kind() == ErrorKind::WouldBlock => Ok(true),
         Err(error) => Err(error),
+    }
+}
+
+/// Once the other end has closed, macOS gives `EINVAL` for a socket's options. That isn't enough to tell: only if the
+/// socket says by itself that it's disconnected does that take the place of `error`.
+fn gone_or(stream: &UnixStream, error: io::Error) -> io::Error {
+    if error.raw_os_error() != Some(libc::EINVAL) {
+        return error;
+    }
+    match stream.shutdown(Shutdown::Write) {
+        Err(gone) if gone.kind() == ErrorKind::NotConnected => gone,
+        _ => error,
     }
 }
 
@@ -381,11 +398,25 @@ mod tests {
         fs::read_dir(dir.path()).unwrap().count()
     }
 
+    /// For what this test let go: a process that another one starts meanwhile has a copy of it for an instant
+    fn wait_until(done: impl Fn() -> bool) {
+        let deadline = Instant::now() + PATIENCE;
+        while !done() {
+            assert!(Instant::now() < deadline, "someone keeps it");
+            std::thread::yield_now();
+        }
+    }
+
+    fn wait_until_gone(stream: &UnixStream) {
+        wait_until(|| stream.peer_addr().is_err());
+    }
+
     /// As Conduit leaves it when it's killed
     #[test]
     fn an_abandoned_socket_is_taken_and_nothing_is_left_at_the_end() {
         let (dir, places) = places();
         drop(UnixListener::bind(&places.socket).unwrap());
+        wait_until(|| UnixStream::connect(&places.socket).is_err());
         fs::write(&places.lock, "").unwrap();
 
         let instance = own(&places);
@@ -447,6 +478,48 @@ mod tests {
         fs::remove_file(other).unwrap();
         assert_eq!(left(&dir), 0, "the lock stayed");
         own(&places);
+    }
+
+    /// Between `connect` and the message: it's asked again, which finds out what's there by then
+    #[test]
+    fn one_that_goes_as_it_is_asked_is_neither_an_answer_nor_an_abandoned_socket() {
+        type Goes = fn(UnixListener);
+        let goes: [(&str, Goes); 3] = [
+            ("before it hears", drop),
+            ("without an answer", |listener| {
+                drop(listener.accept().unwrap());
+            }),
+            ("after its answer", |listener| {
+                listener.accept().unwrap().0.write_all(&[1]).unwrap();
+            }),
+        ];
+        for (when, go) in goes {
+            for is_plugin in [true, false] {
+                let (_dir, places) = places();
+                let listener = UnixListener::bind(&places.socket).unwrap();
+                let stream = UnixStream::connect(&places.socket).unwrap();
+                go(listener);
+                wait_until_gone(&stream);
+                let error = ask_over(stream, is_plugin, Instant::now()).unwrap_err();
+                assert!(is_passing(&error), "{when}: {error}");
+                assert!(!is_abandoned(&error), "{when}: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_error_of_one_that_is_still_there_stays() {
+        let (here, there) = UnixStream::pair().unwrap();
+        let invalid = || io::Error::from_raw_os_error(libc::EINVAL);
+        let error = gone_or(&here, invalid());
+        assert_eq!(error.raw_os_error(), Some(libc::EINVAL));
+        assert!(!is_passing(&error) && !is_abandoned(&error));
+
+        drop(there);
+        wait_until_gone(&here);
+        assert_eq!(gone_or(&here, invalid()).kind(), ErrorKind::NotConnected);
+        let other = gone_or(&here, io::Error::from_raw_os_error(libc::EDOM));
+        assert_eq!(other.raw_os_error(), Some(libc::EDOM));
     }
 
     /// The lock says there's one, which hasn't its socket yet or no longer
@@ -546,18 +619,26 @@ mod tests {
             }))
             .build(context)
             .unwrap();
-        // It binds its socket in a task
+        // It binds its socket in a task, and the file is there before anyone listens: it does once it has heard something
         let socket = Places::of(&id).socket;
         let deadline = Instant::now() + PATIENCE;
-        while !socket.exists() {
+        let first = loop {
+            match UnixStream::connect(&socket) {
+                Ok(stream) => break stream,
+                Err(error) => assert!(is_abandoned(&error), "{error}"),
+            }
             assert!(Instant::now() < deadline, "the plugin uses another name");
             std::thread::yield_now();
-        }
+        };
+        first.shutdown(Shutdown::Write).unwrap();
+        let heard = shown.recv_timeout(PATIENCE).unwrap();
+        assert_eq!(heard, (vec![String::new()], String::new()));
 
         let claim = || super::super::claim(&id).unwrap();
         assert!(matches!(claim(), Claim::Taken));
         let (args, cwd) = shown.recv_timeout(PATIENCE).unwrap();
         assert_eq!((args, cwd), (vec!["conduit".to_string()], String::new()));
+        assert!(shown.try_recv().is_err(), "once");
         tauri_plugin_single_instance::destroy(app.handle());
         assert!(!socket.exists());
         assert!(matches!(claim(), Claim::Owner(_)));
