@@ -9,13 +9,15 @@ use std::{
     time::Duration,
 };
 
-use nsh_engine::HostSender;
+use nsh_engine::{HostChannel, HostSender};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Context, Manager, WindowEvent};
+use tauri::{window::WindowBuilder, AppHandle, Context, Manager, WindowEvent};
 
 use super::{
-    answer_update, app::App, host, on_main, open, presentable, request_over, send, send_approval,
-    send_update, show, shutdown, tauri_app, Request, View,
+    answer_update,
+    app::{App, Change},
+    art, changed, host, on_main, open, presentable, request_over, send, send_approval, send_update,
+    show, shutdown, tauri_app, Request, View,
 };
 use crate::{
     approvals::{self, Approvals, Closed},
@@ -304,6 +306,37 @@ fn start_updates(app: &AppHandle, name: &str) -> Arc<Updates<Simulated>> {
     updates
 }
 
+/// The window, hidden and still empty, for `open`. Main thread only.
+fn create(app: &AppHandle) -> Result<(), Box<dyn Error>> {
+    let builder = WindowBuilder::new(app, tauri_app::LABEL)
+        .title("Sho'ma Conduit")
+        .inner_size(f64::from(art::WIDTH), f64::from(art::HEIGHT))
+        .resizable(false)
+        .maximizable(false)
+        .decorations(false)
+        .shadow(true)
+        .center()
+        .visible(false);
+    // The view draws the rounded corners there
+    #[cfg(target_os = "macos")]
+    let builder = builder.transparent(true);
+    let window = builder.build()?;
+    app.manage(View::new(HostChannel::new()));
+
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        let change = match event {
+            WindowEvent::CloseRequested { .. } => Change::Closing,
+            WindowEvent::Resized(size) => Change::Resized(*size),
+            WindowEvent::ScaleFactorChanged { .. } => Change::Rescaled,
+            _ => return,
+        };
+        changed(&handle, change);
+    });
+
+    Ok(())
+}
+
 /// Runs the app with only the native window. Retry goes through connecting to connected. Devices are revoked from
 /// memory, except in `revoke-error`; `devices-unreadable` reads them the second time it tries. Starting with the system
 /// is a value in memory, which `settings-error` can't change. The updates are the app's own on a `Simulated` system:
@@ -346,7 +379,7 @@ pub fn run(
         })
         .setup(move |app| {
             let updates = start_updates(app.handle(), &name);
-            tauri_app::create(app.handle())?;
+            create(app.handle())?;
             let channel = open(app.handle(), move |app, call, request| match request {
                 Request::Retry => retry(call.sender()),
                 Request::Close if comes_back => on_main(app, |_, window, _| window.close()),
@@ -395,7 +428,7 @@ pub fn run(
                     answer_update(&app.runtime(), &updates, call, request);
                 }
                 Request::Presentable => presentable(app, call.data()),
-                Request::Drag | Request::TextScale => {}
+                Request::Drag | Request::TextScale | Request::Speaks => {}
             })?;
             send(&channel, host::WEB_URL, WEB_URL.into());
             send(&channel, host::VERSION, VERSION.into());

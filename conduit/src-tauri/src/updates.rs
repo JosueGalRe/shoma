@@ -98,8 +98,6 @@ pub struct Updates<S: System> {
 #[derive(Default)]
 struct State {
     status: Option<Status>,
-    /// Whether the version on offer is there without the user asking
-    by_itself: bool,
     /// Counts the checks. One that ends after a newer one started offers nothing.
     checks: u64,
     /// The last one the user asked for, which another in the background doesn't make old
@@ -153,14 +151,8 @@ impl<S: System> Updates<S> {
         self.set(&mut self.state(), Some(status));
     }
 
-    fn offer(&self, state: &mut State, release: Release, by_itself: bool) {
+    fn offer(&self, state: &mut State, release: Release) {
         if state.is_free() {
-            // Once the user asks for it, finding it again by itself changes nothing
-            let is_same = state
-                .status
-                .as_ref()
-                .is_some_and(|status| status.release.version == release.version);
-            state.by_itself = by_itself && (state.by_itself || !is_same);
             let stage = Stage::Offered;
             self.set(state, Some(Status { release, stage }));
         }
@@ -181,22 +173,7 @@ impl<S: System> Updates<S> {
         tracing::info!(version = %release.version, "update available");
         let mut state = self.state();
         if state.checks == check && !self.system.is_dismissed(&release.version) {
-            self.offer(&mut state, release, true);
-        }
-    }
-
-    /// Another version may be the dismissed one now: if it's the one on offer, and nobody asked for it, it goes
-    pub fn dismissal_changed(&self) {
-        let mut state = self.state();
-        let is_dismissed = match &state.status {
-            Some(Status {
-                release,
-                stage: Stage::Offered,
-            }) => state.by_itself && self.system.is_dismissed(&release.version),
-            _ => false,
-        };
-        if is_dismissed {
-            self.set(&mut state, None);
+            self.offer(&mut state, release);
         }
     }
 
@@ -218,7 +195,7 @@ impl<S: System> Updates<S> {
         let version = release.version.clone();
         let mut state = self.state();
         if state.asked == check {
-            self.offer(&mut state, release, false);
+            self.offer(&mut state, release);
         }
 
         Ok(Some(version))
@@ -247,8 +224,6 @@ impl<S: System> Updates<S> {
             return None;
         }
         state.asked = state.start_check();
-        // Nor does another version that takes its place come by itself
-        state.by_itself = false;
         let stage = Stage::Downloading { percent: None };
         let status = Status {
             release: release.clone(),
@@ -647,7 +622,6 @@ mod tests {
         test.offer("9.9.9").await;
         test.answer(Ok(Some("9.9.9")));
         test.updates.check().await;
-        test.updates.dismissal_changed();
         assert_eq!(test.seen(), []);
         test.updates.dismiss("9.9.9");
         test.seen();
@@ -667,45 +641,6 @@ mod tests {
                 checked.ok().map(|_| None)
             );
         }
-        assert_eq!(test.seen(), []);
-    }
-
-    /// The version the webview had as dismissed arrives after the first check
-    #[tokio::test]
-    async fn a_dismissal_that_arrives_late_takes_back_only_what_nobody_asked_for() {
-        let mut test = Test::new(&[]);
-        let arrives = |test: &Test, version: &str| {
-            *test.updates.system.dismissed.lock().unwrap() = Some(version.into());
-            test.updates.dismissal_changed();
-        };
-        test.answer(Ok(Some("9.9.9")));
-        test.updates.check().await;
-        test.seen();
-        arrives(&test, "9.9.8");
-        assert_eq!(test.seen(), []);
-        arrives(&test, "9.9.9");
-        assert_eq!(test.seen(), [Seen::Shown(None)]);
-
-        // The user looked for it, before or after it was found by itself
-        test.offer("9.9.9").await;
-        test.updates.dismissal_changed();
-        assert_eq!(test.seen(), []);
-        arrives(&test, "9.9.8");
-        test.answer(Ok(Some("9.9.9")));
-        test.updates.check().await;
-        arrives(&test, "9.9.9");
-        assert_eq!(test.seen(), []);
-
-        // Nor one the user already accepted
-        let mut test = Test::new(&[]);
-        for version in ["9.9.9", "9.9.9"] {
-            test.answer(Ok(Some(version)));
-        }
-        test.updates.check().await;
-        test.updates.system.downloads.store(false, Ordering::SeqCst);
-        test.updates.clone().install("9.9.9").await;
-        test.seen();
-        arrives(&test, "9.9.9");
         assert_eq!(test.seen(), []);
     }
 
@@ -798,7 +733,6 @@ mod tests {
         assert_eq!(test.seen().last(), Some(&shown("10.0.0", Stage::Offered)));
 
         *test.updates.system.dismissed.lock().unwrap() = Some("10.0.0".into());
-        test.updates.dismissal_changed();
         test.answer(Ok(Some("10.0.0")));
         test.updates.check().await;
         assert_eq!(test.seen(), []);

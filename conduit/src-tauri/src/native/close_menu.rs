@@ -1,13 +1,11 @@
-//! "Close Window" for windows without a title bar, which AppKit's own (`performClose:`) leaves open.
+//! "Close Window" for the fixtures' window, which has no title bar: AppKit's own (`performClose:`) leaves it open.
 
-use nsh_platform_macos::{
-    objc2::{sel, MainThreadMarker},
-    objc2_app_kit::NSApplication,
-};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     AppHandle, Builder, Manager, Runtime,
 };
+
+use crate::desktop::menu::perform_close;
 
 const CLOSE: &str = "close-window";
 
@@ -56,19 +54,5 @@ fn close_focused<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.close();
     } else {
         perform_close();
-    }
-}
-
-/// Closes AppKit's own windows, such as the About panel, as before
-pub(crate) fn perform_close() {
-    if let Some(mtm) = MainThreadMarker::new() {
-        // SAFETY: a standard action, sent as its menu item did
-        unsafe {
-            NSApplication::sharedApplication(mtm).sendAction_to_from(
-                sel!(performClose:),
-                None,
-                None,
-            );
-        }
     }
 }

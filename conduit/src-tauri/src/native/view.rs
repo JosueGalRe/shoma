@@ -93,9 +93,17 @@ pub fn ConduitWindow() -> impl IntoElement {
     });
     on_host_event(host::PRESENT, move |data| {
         let revision = data.clone();
+        #[cfg(target_os = "macos")]
+        let minimizes = data.get(super::MINIMIZE).is_some();
         spawn(async move {
             // The main thread takes it after it mounts what changed until now
             let _ = run_on_main_thread(|| {}).await;
+            // What is mounted reaches Core Animation as that turn of the main thread ends, and the screen a frame or two later
+            #[cfg(target_os = "macos")]
+            if minimizes {
+                next_frame().await;
+                next_frame().await;
+            }
             host_post(host::PRESENTABLE, revision);
         });
     });
@@ -119,6 +127,7 @@ pub fn ConduitWindow() -> impl IntoElement {
     let settings = settings::settings();
 
     effect(move || host_post(host::TEXT_SCALE, serde_json::json!(font_scale())));
+    effect(move || host_post(host::SPEAKS, language.get().tag().into()));
 
     // Nothing is drawn with a fallback font first
     let fonts_ready = signal(false);
@@ -280,11 +289,17 @@ pub fn grip(width: f32, height: f32) -> View {
         .w(px(width))
         .h(px(height));
     // On Windows the view is a child window, and only its parent can start the move
-    if cfg!(windows) {
-        grip.on_press_down(|| post(host::DRAG))
-    } else {
-        grip.window_drag(true)
-    }
+    #[cfg(windows)]
+    let grip = grip.on_press_down(|| post(host::DRAG));
+    #[cfg(target_os = "macos")]
+    let grip = grip.window_drag(true).child(
+        native(super::double_click::NAME)
+            .test_id(super::double_click::NAME)
+            .absolute()
+            .inset_0(),
+    );
+
+    grip
 }
 
 fn header(settings: Settings, language: Memo<Language>) -> impl IntoElement {

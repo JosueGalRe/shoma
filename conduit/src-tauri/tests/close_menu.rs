@@ -1,5 +1,5 @@
-//! What `--nsh` has of AppKit's on macOS: the menu bar, and the app hiding or being minimized. It needs the main thread, so this runs
-//! without the test harness.
+//! What `--nsh` has of AppKit's on macOS: the menu bar, and the app hiding or being minimized. It needs the main thread, so
+//! this runs without the test harness.
 //!
 //! It creates an `NSApplication`, with a menu bar and no window: Tauri's windows here are mocks. Run it only in a macOS guest,
 //! with `--in-macos-guest`; without it, it does nothing.
@@ -14,23 +14,25 @@ fn main() {
         println!("close_menu: skipped, no test ran. It only runs in a macOS guest, with --in-macos-guest alone.");
         return;
     }
-    macos::only_close_window_changes();
+    macos::only_close_window_and_minimize_change();
+    macos::the_menu_speaks_the_windows_language_and_does_the_same();
     macos::the_window_follows_the_app_as_it_hides();
     macos::the_code_goes_as_the_window_is_minimized();
     macos::apps_are_told_by_their_process();
     macos::the_app_without_tauri_is_asked_before_it_terminates();
-    println!("test result: ok. 5 passed");
+    println!("test result: ok. 6 passed");
 }
 
 #[cfg(all(native_window, target_os = "macos"))]
 mod macos {
-    use std::sync::mpsc;
+    use std::sync::{mpsc, Arc};
 
     use conduit::{
         approvals::Approvals,
         desktop::{termination, Desktop, Main},
         native::{self, app::App, app_hiding, View},
         preferences::PreferencesFile,
+        tray::Language,
     };
     use nsh_engine::HostChannel;
     use nsh_platform_macos::{
@@ -41,16 +43,17 @@ mod macos {
         objc2_app_kit::{
             NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
             NSApplicationDidHideNotification, NSApplicationDidUnhideNotification,
-            NSApplicationTerminateReply, NSEventModifierFlags, NSMenu,
+            NSApplicationTerminateReply, NSEvent, NSEventModifierFlags, NSEventType, NSMenu,
             NSWindowDidDeminiaturizeNotification, NSWindowDidMiniaturizeNotification,
         },
-        objc2_foundation::{NSNotificationCenter, NSNotificationName},
+        objc2_foundation::{NSNotificationCenter, NSNotificationName, NSPoint, NSString},
     };
     use tauri::{
         test::{mock_app, mock_builder, mock_context, noop_assets},
         window::WindowBuilder,
         Manager,
     };
+    use tray_icon::menu::MenuEvent;
 
     pub fn apps_are_told_by_their_process() {
         assert_eq!(
@@ -115,7 +118,7 @@ mod macos {
             )
         };
 
-        assert!(native::show(app.handle()));
+        native::show(app.handle());
         assert!(shows_code());
         post(hid);
         assert!(!shows_code() && app.state::<View>().presence().is_open());
@@ -149,7 +152,7 @@ mod macos {
             )
         };
 
-        assert!(native::show(app.handle()));
+        native::show(app.handle());
         post(minimized, &other);
         assert!(shows_code(), "another window's");
         post(minimized, &window);
@@ -193,7 +196,7 @@ mod macos {
         assert!(matches!(app.next(), Some(Main::Quit)));
     }
 
-    pub fn only_close_window_changes() {
+    pub fn only_close_window_and_minimize_change() {
         let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
         app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
 
@@ -229,7 +232,7 @@ mod macos {
         assert_eq!(shortcuts, [closes[0].1], "⌘W belongs to one item");
         assert!(closes[1].1.key.is_empty());
 
-        // The one without Tauri has the same, but for the app's name
+        // The one without Tauri has the same, but for the app's name and what "Minimize" does
         let _desktop = conduit::desktop::menu::install().unwrap();
         let named = |items: &[Item]| -> Vec<Item> {
             let first = format!("/{}/", items[0].path.split('/').nth(1).unwrap());
@@ -239,6 +242,85 @@ mod macos {
             };
             items.iter().map(rename).collect()
         };
-        assert_eq!(named(&menu_bar(&app)), named(&after));
+        let (desktop, tauris) = (named(&menu_bar(&app)), named(&after));
+        assert_eq!(desktop.len(), tauris.len());
+        let mut minimizes = 0;
+        for (desktop, tauris) in desktop.iter().zip(&tauris) {
+            if tauris.action == "performMiniaturize:" {
+                minimizes += 1;
+                assert_ne!(desktop.action, tauris.action);
+                let same = Item {
+                    action: tauris.action.clone(),
+                    ..desktop.clone()
+                };
+                assert_eq!(&same, tauris, "only what it does");
+            } else {
+                assert_eq!(desktop, tauris);
+            }
+        }
+        assert_eq!(minimizes, 1);
+    }
+
+    /// Nothing here has a window: only which of Conduit's items the shortcuts and the clicks choose
+    pub fn the_menu_speaks_the_windows_language_and_does_the_same() {
+        let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+        let menu = conduit::desktop::menu::install().unwrap();
+        let (says, said) = mpsc::channel();
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+            let _ = says.send(event.id().0.clone());
+        })));
+        let english = menu_bar(&app);
+        for (language, window, minimize, close) in [
+            (Language::En, "Window", "Minimize", "Close Window"),
+            (Language::Es, "Ventana", "Minimizar", "Cerrar ventana"),
+            (Language::En, "Window", "Minimize", "Close Window"),
+        ] {
+            menu.speak(language);
+            let bar = app.mainMenu().unwrap();
+            let submenu = bar
+                .itemArray()
+                .into_iter()
+                .filter_map(|item| item.submenu())
+                .find(|submenu| submenu.title().to_string() == window)
+                .expect(window);
+            for (title, id) in [(minimize, "minimize-window"), (close, "close-window")] {
+                let position = submenu.indexOfItemWithTitle(&NSString::from_str(title));
+                assert!(position >= 0, "{title}");
+                submenu.performActionForItemAtIndex(position);
+                assert_eq!(said.try_iter().collect::<Vec<_>>(), [id], "{title}");
+            }
+            for (key, code, id) in [("m", 46, "minimize-window"), ("w", 13, "close-window")] {
+                let key = NSString::from_str(key);
+                let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                    NSEventType::KeyDown,
+                    NSPoint::ZERO,
+                    NSEventModifierFlags::Command,
+                    0.0,
+                    0,
+                    None,
+                    &key,
+                    &key,
+                    false,
+                    code,
+                )
+                .unwrap();
+                assert!(bar.performKeyEquivalent(&event), "⌘{key}");
+                assert_eq!(said.try_iter().collect::<Vec<_>>(), [id], "⌘{key}");
+            }
+
+            // The actions, their shortcuts and their order never change
+            let now = menu_bar(&app);
+            assert_eq!(now.len(), english.len());
+            for (now, english) in now.iter().zip(&english) {
+                assert_eq!(
+                    (&now.key, now.modifiers, &now.action),
+                    (&english.key, english.modifiers, &english.action)
+                );
+            }
+            if language == Language::En {
+                assert_eq!(now, english);
+            }
+        }
+        MenuEvent::set_event_handler(None);
     }
 }

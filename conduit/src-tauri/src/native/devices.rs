@@ -198,10 +198,11 @@ impl Devices {
     fn changed(self, next: Option<Vec<DeviceEntry>>) {
         let count = |list: &Option<Vec<DeviceEntry>>| list.as_ref().map(Vec::len);
         if self.open.get_untracked() && self.list.with_untracked(count) != count(&next) {
-            animate_layout(LayoutAnimation::all(LayoutTransition::new(
-                LayoutCurve::EaseInEaseOut,
-                200.0,
-            )));
+            // Not what goes: it's for all that changes with the list, and the code may go then, which has to be at once
+            animate_layout(LayoutAnimation {
+                delete: None,
+                ..LayoutAnimation::all(LayoutTransition::new(LayoutCurve::EaseInEaseOut, 200.0))
+            });
         }
         let gone = self.asked.with_untracked(|asked| {
             asked

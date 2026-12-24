@@ -21,6 +21,7 @@ use conduit::{
         fixtures, host, root,
     },
     preferences::PreferencesFile,
+    tray::Language,
 };
 use nsh_core::{
     platform::{Idiom, Os},
@@ -45,6 +46,7 @@ struct Screen {
     minimized: Cell<bool>,
     focused: Cell<bool>,
     fronted: Cell<usize>,
+    minimizes: Cell<usize>,
 }
 
 struct FakeWindow {
@@ -55,8 +57,9 @@ struct FakeWindow {
 impl FakeWindow {
     /// The view hears that it goes before it does
     fn leaves(&self) {
-        let is_shown = self.app.view().unwrap().presence().on_screen();
-        assert!(!is_shown, "it hides with the view still showing the code");
+        let shows_code = self.app.view().unwrap().presence().shows_code();
+        assert!(!shows_code, "it goes with the view still showing the code");
+        self.screen.focused.set(false);
     }
 }
 
@@ -69,10 +72,10 @@ impl Window for FakeWindow {
         self.screen.visible.set(true);
     }
 
+    /// One in the Dock stays there: AppKit takes it off the screen, where it no longer is
     fn hide(&self) {
         self.leaves();
         self.screen.visible.set(false);
-        self.screen.focused.set(false);
     }
 
     fn close(&self) {
@@ -82,6 +85,7 @@ impl Window for FakeWindow {
     fn minimize(&self) {
         self.leaves();
         self.screen.minimized.set(true);
+        self.screen.minimizes.set(self.screen.minimizes.get() + 1);
     }
 
     fn unminimize(&self) {
@@ -158,6 +162,7 @@ impl Conduit {
                 native::presentable as fn(&Desktop, &Value),
             ),
             (host::APPROVAL_ANSWER, native::answer_approval),
+            (host::SPEAKS, native::speaks),
         ] {
             let app = app.clone();
             view.host()
@@ -265,6 +270,307 @@ async fn close_window_is_for_the_one_with_the_keyboard() {
     conduit.screen.focused.set(true);
     assert!(conduit.app.handle(Main::CloseFocused));
     assert!(!conduit.screen.visible.get());
+}
+
+/// The Dock takes its picture as the window goes, whatever the view has been told by then
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_window_is_minimized_only_once_the_code_isnt_mounted() {
+    let mut conduit = Conduit::start();
+    conduit.app.handle(Main::Show);
+    conduit.view.wait_for(CODE).unwrap();
+    conduit.view.wait_for("id:qr").unwrap();
+
+    conduit.app.handle(Main::MinimizeFocused);
+    // The event loop goes on, but the platform hasn't mounted what the view changed
+    for _ in 0..40 {
+        while let Some(main) = conduit.app.next() {
+            conduit.app.handle(main);
+        }
+        assert!(conduit.shows_code());
+        assert!(!conduit.screen.minimized.get(), "with the code in sight");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    conduit.turn_until(|conduit| conduit.screen.minimized.get());
+    assert!(!conduit.shows_code());
+}
+
+/// ⌘M, which AppKit doesn't do for a window without a title bar
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn minimize_is_for_the_one_with_the_keyboard_and_takes_the_code() {
+    let mut conduit = Conduit::start();
+    conduit.app.handle(Main::Show);
+    conduit.view.wait_for(CODE).unwrap();
+    // About has it
+    conduit.screen.focused.set(false);
+    assert!(conduit.app.handle(Main::MinimizeFocused));
+    assert!(!conduit.screen.minimized.get() && conduit.shows_code());
+
+    conduit.screen.focused.set(true);
+    // Twice in a row, it's once
+    for _ in 0..2 {
+        assert!(conduit.app.handle(Main::MinimizeFocused));
+    }
+    conduit.turn_until(|conduit| conduit.screen.minimized.get());
+    assert!(conduit.turn());
+    assert_eq!(conduit.screen.minimizes.get(), 1);
+    assert!(conduit.screen.visible.get() && !conduit.shows_code());
+    // AppKit tells too
+    native::resized(&conduit.app, true);
+    assert!(conduit.turn() && !conduit.shows_code());
+
+    // From the Dock, which AppKit tells, and from the tray
+    conduit.screen.minimized.set(false);
+    conduit.screen.focused.set(true);
+    native::resized(&conduit.app, false);
+    conduit.view.wait_for(CODE).unwrap();
+    conduit.app.handle(Main::MinimizeFocused);
+    conduit.turn_until(|conduit| conduit.screen.minimized.get());
+    assert!(!conduit.shows_code());
+    conduit.app.handle(Main::Show);
+    assert!(!conduit.screen.minimized.get());
+    conduit.view.wait_for(CODE).unwrap();
+}
+
+/// Between ⌘M and the moment the code is off the screen
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn what_happens_before_the_window_is_minimized_counts() {
+    let minimizing = || {
+        let mut conduit = Conduit::start();
+        conduit.app.handle(Main::Show);
+        conduit.view.wait_for(CODE).unwrap();
+        conduit.app.handle(Main::MinimizeFocused);
+        conduit
+    };
+    let stays = |conduit: &mut Conduit| {
+        assert!(conduit.turn() && conduit.turn());
+        assert_eq!(conduit.screen.minimizes.get(), 0);
+    };
+
+    // About takes the keyboard
+    let mut conduit = minimizing();
+    conduit.screen.focused.set(false);
+    stays(&mut conduit);
+    assert!(conduit.shows_code() && conduit.screen.visible.get());
+
+    // The user asks for the window, and may minimize it again
+    let mut conduit = minimizing();
+    conduit.app.handle(Main::Show);
+    stays(&mut conduit);
+    assert!(conduit.shows_code() && conduit.screen.visible.get());
+    for main in [Main::MinimizeFocused, Main::Show, Main::MinimizeFocused] {
+        conduit.app.handle(main);
+    }
+    conduit.turn_until(|conduit| conduit.screen.minimized.get());
+    assert!(conduit.turn() && !conduit.shows_code());
+    assert_eq!(conduit.screen.minimizes.get(), 1);
+
+    let mut conduit = minimizing();
+    conduit.app.close();
+    stays(&mut conduit);
+    assert!(!conduit.shows_code() && !conduit.screen.visible.get());
+
+    // A phone asks: the window stays for it, and is the user's as before
+    let mut conduit = minimizing();
+    let answer = conduit.ask();
+    conduit.view.wait_for(REQUEST).unwrap();
+    // At once, not when its turn to show comes
+    assert!(conduit.app.view().unwrap().presence().shows_code());
+    stays(&mut conduit);
+    assert!(conduit.shows_code() && conduit.screen.visible.get());
+    answer.abort();
+    let _ = answer.await;
+    conduit.view.wait_for_gone(REQUEST, GONE).unwrap();
+    stays(&mut conduit);
+    assert!(conduit.shows_code() && conduit.screen.visible.get());
+
+    // It asked before ⌘M, and the view says it's drawn after it. The window may go first or not, but the request is seen.
+    let mut conduit = Conduit::start();
+    conduit.app.handle(Main::Show);
+    conduit.view.wait_for(CODE).unwrap();
+    let answer = conduit.ask();
+    conduit.view.wait_for(REQUEST).unwrap();
+    conduit.app.handle(Main::MinimizeFocused);
+    conduit.turn_until(|conduit| conduit.screen.fronted.get() > 1);
+    assert!(conduit.turn() && conduit.turn());
+    assert!(conduit.view.screen().shows(REQUEST));
+    assert!(conduit.screen.visible.get() && !conduit.screen.minimized.get());
+    answer.abort();
+    let _ = answer.await;
+
+    // Conduit ends
+    let mut conduit = minimizing();
+    conduit.app.post(Main::Quit);
+    assert!(!conduit.turn());
+    assert_eq!(conduit.screen.minimizes.get(), 0);
+}
+
+/// The window goes back to the Dock, where the user had it, and never with the code
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn minimizing_on_a_request_leaves_a_minimized_window_in_the_dock() {
+    // Whether it goes to the Dock before the request ends
+    for goes_first in [true, false] {
+        let mut conduit = Conduit::start();
+        conduit.app.handle(Main::Show);
+        conduit.app.handle(Main::MinimizeFocused);
+        conduit.turn_until(|conduit| conduit.screen.minimized.get());
+        let answer = conduit.ask();
+        conduit.turn_until(|conduit| conduit.screen.focused.get());
+        assert!(!conduit.screen.minimized.get() && !conduit.shows_code());
+
+        conduit.app.handle(Main::MinimizeFocused);
+        if goes_first {
+            conduit.turn_until(|conduit| conduit.screen.minimized.get());
+            assert!(conduit.view.screen().shows(REQUEST) && conduit.screen.visible.get());
+        }
+        answer.abort();
+        let _ = answer.await;
+        conduit.view.wait_for_gone(REQUEST, GONE).unwrap();
+        assert!(conduit.turn() && conduit.turn());
+        assert!(!conduit.shows_code());
+        assert!(conduit.screen.visible.get() && conduit.screen.minimized.get());
+
+        // Whatever is left of it, the user gets the window as always
+        conduit.app.handle(Main::Show);
+        conduit.view.wait_for(CODE).unwrap();
+        assert!(conduit.turn() && conduit.shows_code());
+        assert!(conduit.screen.visible.get() && !conduit.screen.minimized.get());
+    }
+
+    // A request that ends just after ⌘M takes nothing from it
+    let mut conduit = Conduit::start();
+    conduit.app.handle(Main::Show);
+    let answer = conduit.ask();
+    conduit.view.wait_for(REQUEST).unwrap();
+    assert!(conduit.turn());
+    conduit.app.handle(Main::MinimizeFocused);
+    answer.abort();
+    let _ = answer.await;
+    conduit.turn_until(|conduit| conduit.screen.minimized.get());
+    assert!(conduit.turn() && !conduit.shows_code());
+}
+
+/// AppKit has no way to take a window out of the Dock without showing it, so one that has to be closed after the request
+/// doesn't get there
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn minimizing_a_window_that_only_a_request_shows_closes_it() {
+    let mut conduit = Conduit::start();
+    let is_closed = |conduit: &Conduit| {
+        assert!(!conduit.screen.minimized.get(), "it's in the Dock");
+        assert!(!conduit.screen.visible.get() && !conduit.shows_code());
+    };
+    let over = |conduit: &mut Conduit| {
+        conduit.view.wait_for_gone(REQUEST, GONE).unwrap();
+        assert!(conduit.turn() && conduit.turn());
+    };
+
+    let answer = conduit.ask();
+    conduit.turn_until(|conduit| conduit.screen.focused.get());
+    conduit.app.handle(Main::MinimizeFocused);
+    conduit.turn_until(|conduit| !conduit.screen.focused.get());
+    answer.abort();
+    let _ = answer.await;
+    over(&mut conduit);
+    is_closed(&conduit);
+
+    // Two phones, and what the user does with the window lasts for both
+    let shown = conduit.screen.fronted.get();
+    let answers = [conduit.ask(), conduit.ask()];
+    conduit.turn_until(|conduit| conduit.screen.fronted.get() == shown + 2);
+    let fronted = conduit.screen.fronted.get();
+    for _ in 0..2 {
+        conduit.app.handle(Main::MinimizeFocused);
+    }
+    conduit.turn_until(|conduit| !conduit.screen.focused.get());
+    for answer in answers {
+        assert!(conduit.turn() && conduit.turn());
+        is_closed(&conduit);
+        assert!(!answer.is_finished(), "minimizing answers nothing");
+        assert!(conduit.view.screen().shows(REQUEST));
+        answer.abort();
+        let _ = answer.await;
+    }
+    over(&mut conduit);
+    is_closed(&conduit);
+    assert_eq!(conduit.screen.fronted.get(), fronted, "it came back");
+
+    // The next one shows it, still without the code
+    let answer = conduit.ask();
+    conduit.turn_until(|conduit| conduit.screen.focused.get());
+    assert!(conduit.screen.visible.get() && !conduit.shows_code());
+    conduit.app.handle(Main::MinimizeFocused);
+    conduit.turn_until(|conduit| !conduit.screen.focused.get());
+
+    // The user opens it before that one ends, which makes it theirs, also to minimize
+    conduit.app.handle(Main::Show);
+    assert!(conduit.turn() && conduit.view.screen().shows(REQUEST));
+    answer.abort();
+    let _ = answer.await;
+    over(&mut conduit);
+    assert!(conduit.screen.visible.get() && !conduit.screen.minimized.get());
+    conduit.view.wait_for(CODE).unwrap();
+    conduit.view.wait_for("id:qr").unwrap();
+    conduit.app.handle(Main::MinimizeFocused);
+    conduit.turn_until(|conduit| conduit.screen.minimized.get());
+    assert!(!conduit.shows_code());
+}
+
+/// What it does is only seen in a macOS guest (`tests/double_click.rs`)
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn each_title_bar_has_what_takes_its_double_click() {
+    let mut conduit = Conduit::start();
+    let title_bars = |conduit: &Conduit| {
+        let name = native::double_click::NAME;
+        (0..3)
+            .filter(|nth| {
+                let title_bar = format!("id:{name} >> nth={nth}");
+                conduit.view.screen().matches(&title_bar).unwrap()
+            })
+            .count()
+    };
+    assert_eq!(title_bars(&conduit), 1);
+    let answer = conduit.ask();
+    conduit.view.wait_for(REQUEST).unwrap();
+    assert!(conduit.turn());
+    assert_eq!(title_bars(&conduit), 2, "over the request too");
+    answer.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_app_speaks_as_the_window_does_and_nothing_else_changes() {
+    let mut conduit = Conduit::start();
+    conduit.app.handle(Main::Show);
+    conduit.view.wait_for("Código de conexión").unwrap();
+    while conduit.app.next().is_some() {}
+    let front = conduit.screen.fronted.get();
+    for (tag, language, title) in [
+        ("en", Language::En, "Connection code"),
+        ("es", Language::Es, "Código de conexión"),
+        ("en", Language::En, "Connection code"),
+    ] {
+        // Chosen twice, it's told once
+        for _ in 0..2 {
+            conduit
+                .view
+                .send_host_event(host::LANGUAGE, json!(tag))
+                .unwrap();
+            conduit.view.wait_for(title).unwrap();
+        }
+        conduit.view.settle();
+        let left: Vec<_> = std::iter::from_fn(|| conduit.app.next()).collect();
+        assert!(
+            matches!(left[..], [Main::Speaks(spoken)] if spoken == language),
+            "{tag}"
+        );
+        assert!(left.into_iter().all(|main| conduit.app.handle(main)));
+        assert!(conduit.shows_code() && conduit.screen.visible.get());
+    }
+    assert_eq!(conduit.screen.fronted.get(), front);
 }
 
 #[tokio::test(flavor = "multi_thread")]

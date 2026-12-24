@@ -149,7 +149,7 @@ mod tests {
         let entry = auto_launch(Path::new(path)).unwrap();
         assert_eq!(entry.get_app_name(), "Shoma Conduit");
         assert_eq!(entry.get_app_path(), path);
-        // Never `--tao`: what the system starts is the app users have
+        // Never `--nsh`: what the system starts is still Tauri's app
         assert_eq!(entry.get_args(), ["--autostart"]);
     }
 
@@ -171,7 +171,7 @@ mod tests {
 
         use super::*;
 
-        const ARGUMENTS: [&str; 3] = ["--tao", "--loom-web-url", "https://loom.example/a b"];
+        const ARGUMENTS: [&str; 3] = ["--nsh", "--loom-web-url", "https://loom.example/a b"];
 
         /// A program, its arguments, and whether it was waited for
         type Ran = (PathBuf, Vec<String>, bool);

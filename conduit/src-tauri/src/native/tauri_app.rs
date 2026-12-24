@@ -1,14 +1,13 @@
-//! The native window in Tauri's app (`--nsh`): a Tauri window, and what the app keeps in Tauri's state.
+//! The native window in Tauri's app, for the fixtures and the tests: a Tauri window, and what it needs in Tauri's state.
+//! It has no connection, no updates of its own and no entry in the system.
 
-use std::{error::Error, ffi::c_void, ptr::NonNull, rc::Rc, sync::Arc};
+use std::{ffi::c_void, ptr::NonNull, rc::Rc, sync::Arc};
 
-use nsh_engine::HostChannel;
-use tauri::{window::WindowBuilder, AppHandle, Listener, Manager, Runtime, WindowEvent};
-use tauri_plugin_autostart::ManagerExt;
+use tauri::{AppHandle, Manager, Runtime};
 
 use super::{
-    app::{App, Change, LogicalSize, PhysicalSize, Window},
-    art, changed, emitted, View, EVENTS,
+    app::{App, LogicalSize, PhysicalSize, Window},
+    View,
 };
 use crate::{
     approvals::Approvals,
@@ -17,7 +16,7 @@ use crate::{
     updates::{self, Updates},
 };
 
-const LABEL: &str = "native";
+pub const LABEL: &str = "native";
 
 impl<R: Runtime> App for AppHandle<R> {
     fn on_main(&self, act: impl FnOnce(&Self) + Send + 'static) {
@@ -46,44 +45,25 @@ impl<R: Runtime> App for AppHandle<R> {
     }
 
     fn manager(&self) -> Option<&ConnectionManager> {
-        self.try_state::<ConnectionManager>()
-            .map(|manager| manager.inner())
+        None
     }
 
     fn updates(&self) -> Option<&Arc<Updates<updates::App<Self>>>> {
-        self.try_state::<Arc<Updates<updates::App<Self>>>>()
-            .map(|updates| updates.inner())
+        None
     }
 
-    fn keep_updates(&self, updates: Arc<Updates<updates::App<Self>>>) {
-        self.manage(updates);
-    }
+    fn keep_updates(&self, _: Arc<Updates<updates::App<Self>>>) {}
 
     fn starts_with_system(&self) -> Result<bool, String> {
-        self.autolaunch()
-            .is_enabled()
-            .map_err(|error| error.to_string())
+        Err("only Conduit starts with the system".into())
     }
 
-    fn start_with_system(&self, enable: bool) -> Result<(), String> {
-        let autolaunch = self.autolaunch();
-        let switched = if enable {
-            autolaunch.enable()
-        } else {
-            autolaunch.disable()
-        };
-
-        switched.map_err(|error| error.to_string())
+    fn start_with_system(&self, _: bool) -> Result<(), String> {
+        self.starts_with_system().map(drop)
     }
 
-    /// With the arguments it has now, `--nsh` among them
     fn end_for_update(&self) {
-        #[cfg(feature = "nsh-fixtures")]
-        crate::desktop::in_tauri::ends(self);
-        #[cfg(target_os = "macos")]
-        self.request_restart();
-        #[cfg(windows)]
-        std::process::exit(0);
+        self.exit(0);
     }
 }
 
@@ -156,52 +136,4 @@ impl<R: Runtime> Window for tauri::Window<R> {
 
         Some(monitor.work_area().size.to_logical(monitor.scale_factor()))
     }
-}
-
-/// The window, hidden and still empty, for `open`. Main thread only.
-pub fn create(app: &AppHandle) -> Result<(), Box<dyn Error>> {
-    let builder = WindowBuilder::new(app, LABEL)
-        .title("Sho'ma Conduit")
-        .inner_size(f64::from(art::WIDTH), f64::from(art::HEIGHT))
-        .resizable(false)
-        .maximizable(false)
-        .decorations(false)
-        .shadow(true)
-        .center()
-        .visible(false);
-    // The view draws the rounded corners there
-    #[cfg(target_os = "macos")]
-    let builder = builder.transparent(true);
-    let window = builder.build()?;
-    app.manage(View::new(HostChannel::new()));
-
-    let handle = app.clone();
-    window.on_window_event(move |event| {
-        let change = match event {
-            WindowEvent::CloseRequested { .. } => Change::Closing,
-            WindowEvent::Resized(size) => Change::Resized(*size),
-            WindowEvent::ScaleFactorChanged { .. } => Change::Rescaled,
-            _ => return,
-        };
-        changed(&handle, change);
-    });
-
-    Ok(())
-}
-
-/// Opens the window on the manager's events. Call it before the manager starts, so it misses none.
-pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
-    create(app)?;
-    super::setup(app, web_url, &app.package_info().version.to_string())?;
-    for event in EVENTS {
-        let handle = app.clone();
-        app.listen(event, move |sent| {
-            match serde_json::from_str(sent.payload()) {
-                Ok(payload) => emitted(&handle, event, &payload),
-                Err(error) => tracing::error!(%error, event, "unexpected payload"),
-            }
-        });
-    }
-
-    Ok(())
 }

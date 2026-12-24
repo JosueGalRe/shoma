@@ -1,4 +1,4 @@
-//! The tray, with the texts and the state of Tauri's (`crate::tray`)
+//! The tray, with the texts and the state of Tauri's (`crate::tray`), in the window's language
 
 use std::error::Error;
 
@@ -13,19 +13,19 @@ use crate::tray::{detect_language, t, tooltip_for_state, Language, TrayState};
 
 pub struct Tray {
     icon: TrayIcon,
+    show: MenuItem,
+    quit: MenuItem,
     state: TrayState,
     language: Language,
 }
 
 impl Tray {
-    /// On the main thread, once the event loop runs
+    /// On the main thread, once the event loop runs. In the environment's language until the window says its own.
     pub fn new() -> Result<Self, Box<dyn Error>> {
         let language = detect_language();
-        let menu = Menu::with_items(&[
-            &MenuItem::with_id(SHOW, t(language, "tray.show"), true, None),
-            &PredefinedMenuItem::separator(),
-            &MenuItem::with_id(QUIT, t(language, "tray.quit"), true, None),
-        ])?;
+        let show = MenuItem::with_id(SHOW, t(language, "tray.show"), true, None);
+        let quit = MenuItem::with_id(QUIT, t(language, "tray.quit"), true, None);
+        let menu = Menu::with_items(&[&show, &PredefinedMenuItem::separator(), &quit])?;
         let state = TrayState::new();
         let builder = TrayIconBuilder::new()
             .with_tooltip(tooltip_for_state(&state, language))
@@ -46,6 +46,8 @@ impl Tray {
 
         Ok(Self {
             icon: builder.build()?,
+            show,
+            quit,
             state,
             language,
         })
@@ -53,10 +55,22 @@ impl Tray {
 
     pub fn hear(&mut self, event: &str, payload: Value) {
         if self.state.hear(event, payload) {
-            let tooltip = tooltip_for_state(&self.state, self.language);
-            if let Err(error) = self.icon.set_tooltip(Some(tooltip)) {
-                tracing::error!(%error, "failed to change what the tray says");
-            }
+            self.show_state();
+        }
+    }
+
+    /// What it knows of the connection stays
+    pub fn speak(&mut self, language: Language) {
+        self.language = language;
+        self.show.set_text(t(language, "tray.show"));
+        self.quit.set_text(t(language, "tray.quit"));
+        self.show_state();
+    }
+
+    fn show_state(&self) {
+        let tooltip = tooltip_for_state(&self.state, self.language);
+        if let Err(error) = self.icon.set_tooltip(Some(tooltip)) {
+            tracing::error!(%error, "failed to change what the tray says");
         }
     }
 }
@@ -130,6 +144,10 @@ mod tests {
         let relay = |relay: &str| json!({ "state": { "relay": relay, "lcu": "connected" } });
         assert!(state.hear("connection-state-changed", relay("connected")));
         assert_eq!(says(&state), "Sho'ma Conduit - Conectado: 726384");
+        assert_eq!(
+            tooltip_for_state(&state, Language::En),
+            "Sho'ma Conduit - Connected: 726384"
+        );
         assert!(state.hear("connection-state-changed", relay("waiting")));
         assert_eq!(says(&state), "Sho'ma Conduit - Esperando");
 
@@ -138,6 +156,17 @@ mod tests {
             ("connection-state-changed", json!({})),
         ] {
             assert!(!state.hear(event, payload));
+        }
+    }
+
+    #[test]
+    fn its_items_are_in_both_languages() {
+        for (language, show, quit) in [
+            (Language::En, "Show Sho'ma Conduit", "Quit"),
+            (Language::Es, "Mostrar Sho'ma Conduit", "Salir"),
+        ] {
+            assert_eq!(t(language, "tray.show"), show);
+            assert_eq!(t(language, "tray.quit"), quit);
         }
     }
 

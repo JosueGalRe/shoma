@@ -129,31 +129,34 @@ tempfile = "3"
 tokio-test = "0.4"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-tauri = { version = "2", features = ["test"] }
+tauri = { version = "2", features = ["test", "unstable"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
-# The main window drawn with NSH instead of the webview (macOS and Windows)
+# `--nsh`: Conduit drawn with NSH, without Tauri or a webview (macOS and Windows)
 nsh = [
+  "dep:auto-launch",
   "dep:block2",
   "dep:flate2",
   "dep:libc",
   "dep:minisign-verify",
+  "dep:notify-rust",
   "dep:nsh-core",
   "dep:nsh-engine",
   "dep:nsh-platform-macos",
   "dep:nsh-platform-windows",
   "dep:osakit",
+  "dep:png",
   "dep:qrcodegen",
   "dep:semver",
+  "dep:tao",
   "dep:tar",
   "dep:tempfile",
   "dep:time",
-  "tauri/unstable",
+  "dep:tray-icon",
 ]
-# Only for QA, never in a release. `--fixture <state>`: the native window with synthetic data and no network. `--tao`: the
-# whole of Conduit without Tauri (`src/desktop/`)
-nsh-fixtures = ["nsh", "dep:auto-launch", "dep:notify-rust", "dep:nsh-testing", "dep:png", "dep:tao", "dep:tray-icon"]
+# Only for QA, never in a release. `--fixture <state>`: the native window with synthetic data and no network, in Tauri
+nsh-fixtures = ["nsh", "dep:nsh-testing", "tauri/unstable"]
 
 # The updater, without the rest of the app or Tauri
 [[test]]
@@ -172,7 +175,7 @@ required-features = ["nsh-fixtures"]
 name = "single_instance"
 required-features = ["nsh-fixtures"]
 
-# These three start AppKit: no `cargo test` selects them by itself, and they do nothing without `--in-macos-guest`
+# These four start AppKit: no `cargo test` selects them by itself, and they do nothing without `--in-macos-guest`
 [[test]]
 name = "keyboard_focus"
 harness = false
@@ -181,6 +184,12 @@ required-features = ["nsh-fixtures"]
 
 [[test]]
 name = "close_menu"
+harness = false
+test = false
+required-features = ["nsh-fixtures"]
+
+[[test]]
+name = "double_click"
 harness = false
 test = false
 required-features = ["nsh-fixtures"]

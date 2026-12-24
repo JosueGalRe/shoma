@@ -1,25 +1,26 @@
 //! The main window drawn with NSH, in this process and on the same `ConnectionManager` (feature `nsh`). It knows its app
-//! only as `app::App`: Tauri's with `--nsh`, or Conduit's own (`desktop/`).
-//!
-//! In Tauri's the webview window stays hidden: it only gives the preferences it has from before `preferences.rs`.
+//! only as `app::App`: Conduit's own (`desktop/`), or Tauri's in the fixtures and the tests.
 
 pub mod app;
 #[cfg(target_os = "macos")]
 pub mod app_hiding;
 mod approval;
 mod art;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "nsh-fixtures"))]
 pub mod close_menu;
 mod controls;
 mod copy;
 mod devices;
 mod dialog;
+#[cfg(target_os = "macos")]
+pub mod double_click;
 pub mod host;
 mod presence;
 mod qr;
 mod settings;
 mod state;
-pub mod tauri_app;
+#[cfg(any(feature = "nsh-fixtures", all(test, target_os = "macos")))]
+mod tauri_app;
 mod update;
 mod view;
 
@@ -49,6 +50,7 @@ use serde_json::{json, Value};
 use crate::{
     approvals, persistence,
     preferences::Preference,
+    tray::Language,
     updates::{self, Status, Updates},
 };
 use app::{bring_to_front, App, Change, LogicalSize, Window};
@@ -59,20 +61,17 @@ const CONNECTION_CHANGED: &str = "connection-state-changed";
 const CODE_CHANGED: &str = "access-code-changed";
 const CODE_GENERATING: &str = "access-code-generating";
 const DEVICES_CHANGED: &str = "approved-devices-changed";
-/// The connection's events that `emitted` takes
-pub const EVENTS: [&str; 4] = [
-    CONNECTION_CHANGED,
-    CODE_CHANGED,
-    CODE_GENERATING,
-    DEVICES_CHANGED,
-];
 /// At the system's usual text size
 pub const WINDOW_SIZE: LogicalSize = LogicalSize::new(art::WIDTH as f64, art::HEIGHT as f64);
-const REQUESTS: [(&str, Request); 14] = [
+/// What `host::PRESENT` is for when it isn't for a request: the user minimizes the window, with which time it is
+#[cfg(target_os = "macos")]
+const MINIMIZE: &str = "minimize";
+const REQUESTS: [(&str, Request); 15] = [
     (host::RETRY, Request::Retry),
     (host::CLOSE, Request::Close),
     (host::DRAG, Request::Drag),
     (host::TEXT_SCALE, Request::TextScale),
+    (host::SPEAKS, Request::Speaks),
     (host::APPROVAL_ANSWER, Request::ApprovalAnswer),
     (host::PRESENTABLE, Request::Presentable),
     (host::LIST_DEVICES, Request::ListDevices),
@@ -92,6 +91,7 @@ pub enum Request {
     Close,
     Drag,
     TextScale,
+    Speaks,
     ApprovalAnswer,
     Presentable,
     ListDevices,
@@ -233,22 +233,22 @@ fn on_main<A: App>(app: &A, act: impl FnOnce(&A, &dyn Window, &View) + Send + 's
     });
 }
 
-/// Brings the native window to the front because the user asks for it; `false` when the app runs without it
-pub fn show<A: App>(app: &A) -> bool {
-    if app.view().is_none() {
-        return false;
-    }
+/// Brings the native window to the front because the user asks for it
+pub fn show<A: App>(app: &A) {
     on_main(app, |_, window, view| {
         view.update(Presence::opened);
         present(window);
     });
-
-    true
 }
 
 /// The view has drawn a device approval: the window comes to the front, until `request_over`. Not before, as a window
 /// that was just closed still has the code; and not for another request, which the view may not have drawn yet.
 pub fn presentable<A: App>(app: &A, drawn: &Value) {
+    #[cfg(target_os = "macos")]
+    if let Some(time) = drawn[MINIMIZE].as_u64() {
+        minimizable(app, time);
+        return;
+    }
     let drawn = match Drawn::deserialize(drawn) {
         Ok(drawn) => drawn,
         Err(error) => {
@@ -302,6 +302,34 @@ pub fn request_over<A: App>(app: &A) {
         #[cfg(target_os = "macos")]
         if view.update(Presence::hides_app) {
             app_hiding::hide();
+        }
+    });
+}
+
+/// The user minimizes the window, which has the keyboard. The Dock may show the window as it was when it went, so the
+/// view first takes the code off the screen, and says so in `minimizable`. One that only a request shows closes instead:
+/// AppKit can't take it out of the Dock after the request without showing it again.
+#[cfg(target_os = "macos")]
+pub fn minimize<A: App>(app: &A) {
+    on_main(app, |_, window, view| {
+        if !view.presence().is_open() {
+            window.close();
+            return;
+        }
+        let time = view.revision.fetch_add(1, Ordering::SeqCst) + 1;
+        if view.update(|presence| presence.minimizes(time)) {
+            send(&view.channel, host::PRESENT, json!({ MINIMIZE: time }));
+        }
+    });
+}
+
+/// The code is off the screen: the window goes, if it still has to
+#[cfg(target_os = "macos")]
+fn minimizable<A: App>(app: &A, time: u64) {
+    on_main(app, move |_, window, view| {
+        let is_focused = window.is_focused();
+        if view.update(|presence| presence.minimizes_now(time, is_focused)) {
+            window.minimize();
         }
     });
 }
@@ -414,9 +442,20 @@ pub fn send_approval<A: App>(app: &A, event: &str, payload: Value) {
         return;
     };
     let id = payload["approvalId"].as_str().map(str::to_string);
+    #[cfg(target_os = "macos")]
+    if event == approvals::REQUESTED {
+        view.update(Presence::stays);
+    }
     view.send_drawn(event, payload);
     if let (approvals::REQUESTED, Some(id)) = (event, id) {
         view.ask_to_present(&id);
+    }
+}
+
+/// The view tells which language it speaks, so the rest of the app speaks the same
+pub fn speaks<A: App>(app: &A, tag: &Value) {
+    if let Some(tag) = tag.as_str() {
+        app.speaks(Language::from_tag(tag));
     }
 }
 
@@ -442,14 +481,6 @@ pub fn send_update<A: App>(app: &A, status: Option<&Status>) {
 pub async fn check_updates<A: App>(app: &A) {
     if let Some(updates) = app.updates() {
         updates.check().await;
-    }
-}
-
-/// The webview gave its copy of the preferences, which may be news to the window
-pub fn preferences_imported<A: App>(app: &A) {
-    send_language(app, None);
-    if let Some(updates) = app.updates() {
-        updates.dismissal_changed();
     }
 }
 
@@ -607,7 +638,7 @@ pub fn setup<A: App>(app: &A, web_url: &str, version: &str) -> Result<(), Box<dy
                 let _ = sender.send(host::REVOKE_ENDED, ended);
             });
         }
-        Request::Drag | Request::TextScale => {}
+        Request::Drag | Request::TextScale | Request::Speaks => {}
     })?;
     send(&channel, host::WEB_URL, web_url.into());
     send(&channel, host::VERSION, version.into());
@@ -618,7 +649,7 @@ pub fn setup<A: App>(app: &A, web_url: &str, version: &str) -> Result<(), Box<dy
     Ok(())
 }
 
-/// Passes one of `EVENTS` on to the view
+/// Passes one of the connection's events on to the view
 pub fn emitted<A: App>(app: &A, event: &str, payload: &Value) {
     let Some(View { channel, .. }) = app.view() else {
         return;
@@ -662,6 +693,7 @@ fn open<A: App>(
                     set_text_scale(window, text_scale)
                 });
             }
+            Request::Speaks => speaks(&handle, call.data()),
             Request::Retry
             | Request::Close
             | Request::ApprovalAnswer
@@ -678,7 +710,19 @@ fn open<A: App>(
         on_request(&handle, call, request);
     });
 
-    let native = embed(&*window, channel.clone())?;
+    let options = AppOptions {
+        host: channel.clone(),
+        // Or it paints a background behind the rounded corners
+        #[cfg(target_os = "macos")]
+        transparent: true,
+        #[cfg(target_os = "macos")]
+        components: {
+            let app = app.clone();
+            double_click::components(move || minimize(&app))
+        },
+        ..AppOptions::default()
+    };
+    let native = embed(&*window, options)?;
     native.view.load(root().into());
     NATIVE.set(Some(ManuallyDrop::new(native)));
     #[cfg(target_os = "macos")]
@@ -772,19 +816,11 @@ fn content_view(
 }
 
 #[cfg(target_os = "macos")]
-fn embed(window: &dyn Window, host: HostChannel) -> Result<Native, Box<dyn Error>> {
+fn embed(window: &dyn Window, options: AppOptions) -> Result<Native, Box<dyn Error>> {
     use nsh_platform_macos::objc2::MainThreadMarker;
 
     let mtm = MainThreadMarker::new().ok_or("the native window opens on the main thread")?;
-    let view = AppView::new(
-        mtm,
-        AppOptions {
-            host,
-            // Or it paints a background behind the rounded corners
-            transparent: true,
-            ..AppOptions::default()
-        },
-    );
+    let view = AppView::new(mtm, options);
     let native = view.view();
     let parent = content_view(window)?;
     native.setFrame(parent.bounds());
@@ -829,18 +865,12 @@ impl Drop for Ole {
 }
 
 #[cfg(windows)]
-fn embed(window: &dyn Window, host: HostChannel) -> Result<Native, Box<dyn Error>> {
+fn embed(window: &dyn Window, options: AppOptions) -> Result<Native, Box<dyn Error>> {
     use nsh_platform_windows::windows::Win32::Foundation::HWND;
 
     let hwnd = HWND(window.handle().ok_or("the native window is gone")?.as_ptr());
     let ole = Ole::start()?;
-    let view = AppView::new(
-        Some(hwnd),
-        AppOptions {
-            host,
-            ..AppOptions::default()
-        },
-    )?;
+    let view = AppView::new(Some(hwnd), options)?;
     let native = Native {
         view,
         text_scale: 1.0,

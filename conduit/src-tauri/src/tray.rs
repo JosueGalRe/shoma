@@ -19,8 +19,8 @@ pub(crate) struct TrayState {
     connection_state: Option<ConduitStatePayload>,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Language {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Language {
     En,
     Es,
 }
@@ -41,11 +41,6 @@ struct ConduitStatePayload {
 }
 
 pub fn show_main_window(app: &AppHandle) {
-    #[cfg(native_window)]
-    if crate::native::show(app) {
-        return;
-    }
-
     if let Some(window) = app.get_webview_window("main") {
         bring_to_front(&window.as_ref().window());
     }
@@ -73,6 +68,7 @@ pub(crate) fn t(language: Language, key: &str) -> &'static str {
         (Language::Es, "status.connected") => "Conectado",
         (Language::Es, "status.waiting") => "Esperando",
         (Language::Es, "tray.show") => "Mostrar Sho'ma Conduit",
+        (Language::Es, "tray.quit") => "Salir",
         (_, "app.name") => "Sho'ma Conduit",
         (_, "status.connected") => "Connected",
         (_, "status.waiting") => "Waiting",
@@ -191,7 +187,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                     show_main_window(app);
                 }
                 "quit" => {
-                    #[cfg(all(native_window, feature = "nsh-fixtures"))]
+                    #[cfg(native_window)]
                     crate::desktop::in_tauri::ends(app);
                     app.exit(0);
                 }

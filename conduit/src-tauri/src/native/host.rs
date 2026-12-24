@@ -7,7 +7,8 @@ pub const CODE: &str = "code";
 pub const CODE_VISIBLE: &str = "code-visible";
 pub const WEB_URL: &str = "web-url";
 pub const LANGUAGE: &str = "language";
-/// Asks for `PRESENTABLE` once what was sent before it is drawn, with the same data
+/// Asks for `PRESENTABLE` once what was sent before it is drawn, with the same data. To minimize the window on macOS, once
+/// it's on the screen.
 pub const PRESENT: &str = "present";
 pub const APPROVAL_REQUESTED: &str = crate::approvals::REQUESTED;
 pub const APPROVAL_EXPIRED: &str = crate::approvals::EXPIRED;
@@ -35,6 +36,8 @@ pub const APPROVAL_ANSWER: &str = "approval-answer";
 pub const PRESENTABLE: &str = "presentable";
 /// The system's text size, relative to its default
 pub const TEXT_SCALE: &str = "text-scale";
+/// The tag of the language the view speaks, chosen or the system's: as it starts, and each time it changes
+pub const SPEAKS: &str = "speaks";
 /// Asks for `DEVICES`
 pub const LIST_DEVICES: &str = "list-devices";
 /// The `identity` of a device to revoke, and the number of the `attempt`, which comes back in `REVOKE_ENDED`

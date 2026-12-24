@@ -6,16 +6,8 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, Runtime, Window};
 
 /// How the app started
-#[derive(Clone, Copy, Default)]
 pub struct Startup {
     pub autostart: bool,
-    /// The main window is the native one, and the webview's never shows
-    pub native: bool,
-}
-
-pub fn is_native<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.try_state::<Startup>()
-        .is_some_and(|startup| startup.native)
 }
 
 pub fn bring_to_front<R: Runtime>(window: &Window<R>) {

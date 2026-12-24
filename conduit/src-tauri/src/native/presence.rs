@@ -12,6 +12,9 @@ pub struct Presence {
     /// The app the requests took the user from, by its process, while the user stays here
     #[cfg(target_os = "macos")]
     interrupted: Option<i32>,
+    /// The user minimizes it, which waits until the code is off the screen. The number tells this time from another.
+    #[cfg(target_os = "macos")]
+    minimizing: Option<u64>,
 }
 
 /// How the window goes back to where the user had it
@@ -45,6 +48,41 @@ impl Presence {
             self.hidden = hidden;
             self.lifted = false;
         }
+        if hidden {
+            self.minimizing = None;
+        }
+    }
+
+    /// The user minimizes the window: the code goes first. `false` if it's already on its way.
+    #[cfg(target_os = "macos")]
+    pub fn minimizes(&mut self, time: u64) -> bool {
+        if self.minimizing.is_some() {
+            return false;
+        }
+        self.minimizing = Some(time);
+
+        true
+    }
+
+    /// The code is off the screen for that `time`. Whether the window goes now: not if something else happened since,
+    /// nor if it doesn't have the keyboard any more, which brings the code back.
+    #[cfg(target_os = "macos")]
+    pub fn minimizes_now(&mut self, time: u64, is_focused: bool) -> bool {
+        if self.minimizing != Some(time) {
+            return false;
+        }
+        self.minimizing = None;
+        if is_focused {
+            self.resized(true);
+        }
+
+        is_focused
+    }
+
+    /// A request needs the window, which stays
+    #[cfg(target_os = "macos")]
+    pub fn stays(&mut self) {
+        self.minimizing = None;
     }
 
     /// The window changed size, which is how it tells it was minimized or restored
@@ -58,6 +96,8 @@ impl Presence {
 
     /// The window is up for a request
     pub fn request_shown(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.stays();
         self.lent = !self.shows_code();
         self.lifted = self.hidden;
     }
@@ -65,10 +105,17 @@ impl Presence {
     /// No request waits any longer; what to do with the window, unless it stays
     pub fn requests_over(&mut self) -> Option<Leave> {
         let lent = std::mem::take(&mut self.lent);
-        match (self.open, self.minimized) {
+        let leave = match (self.open, self.minimized) {
             (false, _) => lent.then_some(Leave::Hide),
             (true, minimized) => (lent && minimized).then_some(Leave::Minimize),
+        };
+        // It goes now, so nothing is left to wait for
+        #[cfg(target_os = "macos")]
+        if leave.is_some() {
+            self.minimizing = None;
         }
+
+        leave
     }
 
     /// Whether the app has to hide again too, once `requests_over`
@@ -89,6 +136,7 @@ impl Presence {
     #[cfg(target_os = "macos")]
     pub fn left(&mut self) {
         self.interrupted = None;
+        self.minimizing = None;
     }
 
     /// The app to give the user back to, once no request waits. `front` is the one in front, this one's being `own`,
@@ -111,12 +159,18 @@ impl Presence {
         self.open
     }
 
+    /// Whether the user or a request has the window up
     pub fn on_screen(self) -> bool {
         (self.lent || self.shows_code()) && (self.lifted || !self.hidden)
     }
 
     /// The code and the QR are drawn only while the user has the window in sight
     pub fn shows_code(self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.minimizing.is_some() {
+            return false;
+        }
+
         self.open && !self.minimized && !self.hidden
     }
 }
@@ -275,6 +329,71 @@ mod tests {
         let mut presence = opened();
         presence.interrupts(None);
         assert_eq!(presence.returns_to(Some(OWN), OWN, false), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn minimizing_waits_for_the_code_to_go_and_only_for_its_own_time() {
+        let minimizing = |time| {
+            let mut presence = opened();
+            assert!(presence.minimizes(time) && !presence.shows_code());
+            presence
+        };
+        let mut presence = minimizing(1);
+        assert!(!presence.minimizes(2), "it's on its way");
+        assert!(!presence.minimizes_now(2, true));
+        assert!(presence.minimizes_now(1, true) && !presence.shows_code());
+        assert!(!presence.minimizes_now(1, true), "once");
+        presence.resized(false);
+        assert_eq!(presence, opened());
+
+        // Another window has the keyboard
+        let mut presence = minimizing(1);
+        assert!(!presence.minimizes_now(1, false));
+        assert_eq!(presence, opened());
+
+        // What happens meanwhile counts, and the answer comes late
+        let hides: fn(&mut Presence) = |presence| {
+            presence.app_hidden(true);
+            presence.app_hidden(false);
+        };
+        for (during, after) in [
+            (Presence::opened as fn(&mut Presence), opened()),
+            (Presence::stays, opened()),
+            (Presence::request_shown, opened()),
+            (Presence::left, opened()),
+            (hides, opened()),
+            (Presence::closed, Presence::default()),
+        ] {
+            let mut presence = minimizing(1);
+            during(&mut presence);
+            assert_eq!(presence, after);
+            assert!(!presence.minimizes_now(1, true));
+            // Nor does it answer for the next time
+            assert!(presence.minimizes(2) && !presence.minimizes_now(1, true));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_minimized_window_that_is_minimized_on_a_request_stays_so() {
+        // Already there as the request ends, or on its way
+        for ends_first in [false, true] {
+            let mut presence = opened();
+            presence.resized(true);
+            presence.request_shown();
+            assert!(presence.minimizes(1));
+            if ends_first {
+                assert_eq!(presence.requests_over(), Some(Leave::Minimize));
+                assert!(!presence.minimizes_now(1, true));
+            } else {
+                assert!(presence.minimizes_now(1, true));
+                assert_eq!(presence.requests_over(), None);
+            }
+            assert!(!presence.shows_code());
+            presence.resized(false);
+            assert_eq!(presence, opened());
+        }
     }
 
     #[test]

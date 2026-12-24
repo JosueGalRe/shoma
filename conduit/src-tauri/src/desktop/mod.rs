@@ -1,5 +1,5 @@
 //! Conduit without Tauri: the native window, the tray, the menu bar and the services on an event loop of its own, with
-//! no webview. Only in QA's builds (`nsh-fixtures`), with `--tao`; the app users have is still Tauri's.
+//! no webview. It's what `--nsh` starts (feature `nsh`); without that flag it's still Tauri's app.
 //!
 //! `Desktop` is the app to everyone else: `native::app::App` for the window, and `host::Host` for the connection.
 
@@ -47,6 +47,7 @@ use crate::{
     },
     persistence,
     preferences::PreferencesFile,
+    tray::Language,
     updates::{self, Updates},
 };
 use instance::{Claim, Instance};
@@ -63,6 +64,8 @@ const ICON: u16 = 32512;
 const SHOW: &str = "show";
 const QUIT: &str = "quit";
 const CLOSE: &str = "close-window";
+#[cfg(target_os = "macos")]
+const MINIMIZE: &str = "minimize-window";
 
 const UPDATES_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// For how long what still runs may hold the end
@@ -94,6 +97,11 @@ pub enum Main {
     Show,
     /// "Close Window", for the one with the keyboard
     CloseFocused,
+    /// "Minimize", for the same one
+    #[cfg(target_os = "macos")]
+    MinimizeFocused,
+    /// The window speaks this language, for the tray and the menu bar
+    Speaks(Language),
     /// Something happened in the connection, for the tray
     Heard(String, Value),
     Quit,
@@ -107,6 +115,8 @@ impl Main {
             SHOW => Some(Self::Show),
             QUIT => Some(Self::Quit),
             CLOSE => Some(Self::CloseFocused),
+            #[cfg(target_os = "macos")]
+            MINIMIZE => Some(Self::MinimizeFocused),
             _ => None,
         }
     }
@@ -319,10 +329,19 @@ impl Desktop {
                     self.close();
                 } else {
                     #[cfg(target_os = "macos")]
-                    native::close_menu::perform_close();
+                    menu::perform_close();
                 }
             }
-            Main::Heard(..) => {}
+            // What isn't the window's, such as About, does what AppKit says
+            #[cfg(target_os = "macos")]
+            Main::MinimizeFocused => {
+                if self.window().is_some_and(|window| window.is_focused()) {
+                    native::minimize(self);
+                } else {
+                    menu::perform_miniaturize();
+                }
+            }
+            Main::Heard(..) | Main::Speaks(_) => {}
             Main::Quit => return false,
             Main::Relaunch => {
                 self.0.relaunches.store(true, Ordering::SeqCst);
@@ -414,6 +433,10 @@ impl App for Desktop {
         system::start_with_system(enable)
     }
 
+    fn speaks(&self, language: Language) {
+        self.post(Main::Speaks(language));
+    }
+
     fn end_for_update(&self) {
         self.post(Main::Relaunch);
     }
@@ -455,7 +478,7 @@ struct Running {
     tray: Option<Tray>,
     /// Its items work while it's here
     #[cfg(target_os = "macos")]
-    _menu: Option<tray_icon::menu::Menu>,
+    menu: Option<menu::MenuBar>,
     is_ending: bool,
 }
 
@@ -512,7 +535,7 @@ pub fn run(start: Start, instance: Instance) -> ! {
         tray: None,
         // The app exists since its event loop does
         #[cfg(target_os = "macos")]
-        _menu: menu::install()
+        menu: menu::install()
             .inspect_err(|error| tracing::error!(%error, "Conduit has no menu bar"))
             .ok(),
         is_ending: false,
@@ -540,10 +563,22 @@ impl Running {
             }
             Event::LoopDestroyed => while_busy(|_| self.end()),
             event if !self.is_ending => {
-                let goes_on = self.app.hear(event, |main| {
-                    if let (Main::Heard(event, payload), Some(tray)) = (main, &mut self.tray) {
-                        tray.hear(event, payload.clone());
+                let goes_on = self.app.hear(event, |main| match main {
+                    Main::Heard(event, payload) => {
+                        if let Some(tray) = &mut self.tray {
+                            tray.hear(event, payload.clone());
+                        }
                     }
+                    Main::Speaks(language) => {
+                        if let Some(tray) = &mut self.tray {
+                            tray.speak(*language);
+                        }
+                        #[cfg(target_os = "macos")]
+                        if let Some(menu) = &self.menu {
+                            menu.speak(*language);
+                        }
+                    }
+                    _ => {}
                 });
                 if !goes_on {
                     self.is_ending = true;
@@ -658,6 +693,11 @@ mod tests {
         assert!(matches!(
             Main::of_menu("close-window"),
             Some(Main::CloseFocused)
+        ));
+        #[cfg(target_os = "macos")]
+        assert!(matches!(
+            Main::of_menu("minimize-window"),
+            Some(Main::MinimizeFocused)
         ));
         assert!(Main::of_menu("other").is_none());
     }

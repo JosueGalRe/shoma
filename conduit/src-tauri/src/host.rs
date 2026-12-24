@@ -40,29 +40,18 @@ impl<R: Runtime> Host for TauriHost<R> {
             .show();
     }
 
-    /// The native window waits until it has drawn the request
     fn approval_coming(&self) {
-        if webview_window::is_native(&self.0) {
-            return;
-        }
         if let Some(window) = self.0.get_webview_window("main") {
             webview_window::bring_to_front(&window.as_ref().window());
         }
     }
 
     fn send_approval(&self, event: &str, payload: Value) {
-        #[cfg(native_window)]
-        if webview_window::is_native(&self.0) {
-            return crate::native::send_approval(&self.0, event, payload);
-        }
-
         webview_window::send(&self.0, event, payload);
     }
 
-    fn approval_over(&self) {
-        #[cfg(native_window)]
-        crate::native::request_over(&self.0);
-    }
+    /// The webview's window stays as it is
+    fn approval_over(&self) {}
 }
 
 #[cfg(test)]

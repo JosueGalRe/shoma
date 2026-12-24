@@ -3,6 +3,7 @@
 use time::OffsetDateTime;
 
 use super::state::{Health, Screen};
+pub use crate::tray::Language;
 use crate::{manager::ConduitErrorCode, updates::Failure};
 
 const MONTHS_EN: [&str; 12] = [
@@ -11,12 +12,6 @@ const MONTHS_EN: [&str; 12] = [
 const MONTHS_ES: [&str; 12] = [
     "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
 ];
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Language {
-    En,
-    Es,
-}
 
 impl Language {
     /// From a language tag (`es-SV`): Spanish, or English for any other

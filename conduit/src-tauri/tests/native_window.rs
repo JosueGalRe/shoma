@@ -2,6 +2,7 @@
 #![cfg(native_window)]
 
 use std::{
+    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicUsize, Ordering},
         mpsc, Arc, Mutex,
@@ -17,13 +18,14 @@ use conduit::{
 };
 use nsh_core::{
     main_thread::MainThreadTask,
-    platform::{Idiom, Os},
+    platform::{Idiom, Locale, Os},
     prelude::{point, px, size, AccessibilityRole},
     time::Clock,
-    ApproxTextEngine, Checked, FontSmoothing, ModalAnimation, MountBatch, MountItem,
+    ApproxTextEngine, Checked, EventKind, EventPayload, FontSmoothing, LayoutAnimation,
+    ModalAnimation, MountBatch, MountItem, NodeId,
 };
 use nsh_engine::{Engine, EngineConfig, MountSink};
-use nsh_testing::Headless;
+use nsh_testing::{Headless, Screen};
 use serde_json::json;
 
 const GONE: Duration = Duration::from_secs(5);
@@ -994,6 +996,42 @@ fn the_settings_open_here_and_close_with_their_button_escape_or_the_window() {
     );
 }
 
+/// So the second click of a double click on the button is on another title bar, which mustn't take it for its own
+#[cfg(target_os = "macos")]
+#[test]
+fn the_title_bar_of_what_opens_is_where_the_headers_buttons_were() {
+    use nsh_core::prelude::{Bounds, Points};
+
+    let mut app = start("connected");
+    let title_bars = |app: &Headless, button: Bounds<Points>| {
+        let name = conduit::native::double_click::NAME;
+        let bars = (0..app.screen().count(&format!("id:{name}")).unwrap()).map(|nth| {
+            let bar = app.screen().layout(&format!("id:{name} >> nth={nth}"));
+            bar.unwrap().unwrap().bounds
+        });
+        bars.filter(|bar| bar.contains(&button.center())).count()
+    };
+    let [settings, close] = [SETTINGS, "role:button[Cerrar] >> nth=0"]
+        .map(|button| app.screen().layout(button).unwrap().unwrap().bounds);
+    assert_eq!(
+        (title_bars(&app, settings), title_bars(&app, close)),
+        (0, 0)
+    );
+    app.press(SETTINGS).unwrap();
+    app.wait_for(LANGUAGE).unwrap();
+    assert_eq!(title_bars(&app, settings), 1);
+    app.send_host_event(host::CLOSED, json!(null)).unwrap();
+    app.wait_for_gone(LANGUAGE, GONE).unwrap();
+    assert_eq!(title_bars(&app, settings), 0);
+
+    ask(&mut app, "a", "Safari");
+    app.wait_for("Safari en iPhone").unwrap();
+    assert_eq!(
+        (title_bars(&app, settings), title_bars(&app, close)),
+        (1, 1)
+    );
+}
+
 #[test]
 fn the_language_changes_once_the_app_has_it() {
     let mut app = start("connected");
@@ -1288,6 +1326,8 @@ fn the_settings_fit_their_panel_in_both_languages() {
 enum Mounted {
     Batch(MountBatch),
     Task(MainThreadTask),
+    /// The view waits for the next one
+    Frame,
 }
 
 struct Platform(mpsc::Sender<Mounted>);
@@ -1299,6 +1339,10 @@ impl MountSink for Platform {
 
     fn run_on_main_thread(&self, task: MainThreadTask) {
         let _ = self.0.send(Mounted::Task(task));
+    }
+
+    fn request_frame(&self) {
+        let _ = self.0.send(Mounted::Frame);
     }
 }
 
@@ -1355,10 +1399,10 @@ fn the_view_says_it_has_drawn_only_after_the_platform_mounts_it() {
     host.handle(host::PRESENTABLE, move |call| {
         let _ = drawn.send(call.data().clone());
     });
-    let _engine = Engine::start(config, || ApproxTextEngine, Platform(sender)).unwrap();
+    let engine = Engine::start(config, || ApproxTextEngine, Platform(sender)).unwrap();
     // Until the task for `word`: whether what came before it takes something away
-    let task = |word: i32| {
-        host.send(host::PRESENT, json!(word)).unwrap();
+    let task = |word: serde_json::Value| {
+        host.send(host::PRESENT, word).unwrap();
         let mut removes = false;
         loop {
             match mounted
@@ -1372,6 +1416,7 @@ fn the_view_says_it_has_drawn_only_after_the_platform_mounts_it() {
                         .any(|item| matches!(item, MountItem::Delete { .. }));
                 }
                 Mounted::Task(task) => return (task, removes),
+                Mounted::Frame => {}
             }
         }
     };
@@ -1389,28 +1434,174 @@ fn the_view_says_it_has_drawn_only_after_the_platform_mounts_it() {
             _ => {}
         }
     }
-    let (shown, _) = task(1);
+    let (shown, _) = task(json!(1));
     shown.run();
     assert_eq!(words.recv_timeout(GONE).unwrap(), json!(1));
 
     host.send(host::CODE_VISIBLE, json!(false)).unwrap();
-    let (concealed, removes) = task(2);
+    let (concealed, removes) = task(json!(2));
     assert!(removes, "the code goes in a batch before the task");
     let early = words.recv_timeout(Duration::from_millis(200));
     assert!(early.is_err(), "it said so before the platform mounted it");
     concealed.run();
     assert_eq!(words.recv_timeout(GONE).unwrap(), json!(2));
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+
+    // To minimize the window, what is mounted must have reached the screen too
+    let minimize = json!({ "minimize": 3 });
+    host.send(host::CODE_VISIBLE, json!(true)).unwrap();
+    task(json!(4)).0.run();
+    assert_eq!(words.recv_timeout(GONE).unwrap(), json!(4));
+    host.send(host::CODE_VISIBLE, json!(false)).unwrap();
+    let (concealed, removes) = task(minimize.clone());
+    assert!(removes, "the code goes in a batch before the task");
+    let early = || words.recv_timeout(Duration::from_millis(200)).is_err();
+    assert!(early(), "it said so before the platform mounted it");
+    concealed.run();
+    for _ in 0..2 {
+        assert!(early(), "it said so before the screen had it");
+        while !matches!(mounted.recv_timeout(GONE).unwrap(), Mounted::Frame) {}
+        engine.control().frame();
+    }
+    assert_eq!(words.recv_timeout(GONE).unwrap(), minimize);
 }
 
-/// Requests from the app to the window and back, in both modes. Tauri's test runtime is only a dependency on macOS.
+/// How `batch` takes `view` away, with the outermost view that goes with it: at once, unless that animation has a `delete`
+fn removal(batch: &MountBatch, view: NodeId, parents: &HashMap<NodeId, NodeId>) -> LayoutAnimation {
+    let gone: HashSet<_> = batch
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            MountItem::Remove { id } | MountItem::Delete { id } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    let root = std::iter::successors(Some(view), |id| parents.get(id).copied())
+        .filter(|id| gone.contains(id))
+        .last()
+        .expect("the batch leaves it");
+    let mut animation = LayoutAnimation::default();
+    for item in &batch.items {
+        match item {
+            MountItem::LayoutAnimation(next) => animation = *next,
+            MountItem::Remove { id } | MountItem::Delete { id } if *id == root => break,
+            _ => {}
+        }
+    }
+
+    animation
+}
+
+/// NSH animates all that a batch takes away, not only the list. A code that fades out would still be there once the
+/// view says it has gone.
+#[test]
+fn the_code_goes_at_once_even_as_the_devices_change() {
+    let (sender, mounted) = mpsc::channel();
+    let config = EngineConfig {
+        viewport: size(px(608.0), px(400.0)),
+        clock: Clock::manual(SystemTime::UNIX_EPOCH),
+        ..EngineConfig::new(root())
+    };
+    let host = config.host.clone();
+    let engine = Engine::start(config, || ApproxTextEngine, Platform(sender)).unwrap();
+    let mut screen = Screen::default();
+    let mut parents = HashMap::new();
+    let mut next = |screen: &mut Screen, found: &dyn Fn(&Screen) -> bool| loop {
+        match mounted.recv_timeout(GONE).expect("nothing came") {
+            Mounted::Batch(batch) => {
+                screen.apply(&batch);
+                for item in &batch.items {
+                    if let MountItem::Insert { parent, child, .. } = item {
+                        parents.insert(*child, *parent);
+                    }
+                }
+                if found(screen) {
+                    return (batch, parents.clone());
+                }
+            }
+            Mounted::Task(task) => task.run(),
+            Mounted::Frame => {}
+        }
+    };
+    let shows_code = |screen: &Screen| screen.shows("726 384") && screen.matches("id:qr").unwrap();
+    let devices = fixtures::devices("devices");
+
+    for (name, data) in [
+        (host::LANGUAGE, json!("es")),
+        (host::CODE, json!("726384")),
+        (host::WEB_URL, json!("https://loom.example")),
+        (host::CONNECTION, fixtures::connection("connected").unwrap()),
+        (host::CODE_VISIBLE, json!(true)),
+        (host::DEVICES, json!(devices[..2])),
+    ] {
+        host.send(name, data).unwrap();
+    }
+    next(&mut screen, &shows_code);
+    let code = ["text:726 384", "id:qr"].map(|view| screen.id(view).unwrap());
+    let link = screen.press_target(DEVICES).unwrap().unwrap();
+    engine
+        .control()
+        .dispatch_event(link, EventKind::Press, EventPayload::None);
+    next(&mut screen, &|screen| {
+        screen.matches(REVOKE_ANDROID).unwrap()
+    });
+
+    // On the engine's thread, which takes both only after this and in one turn: it handles all there is before `flush`
+    // lets it commit
+    let (control, changing) = (engine.control().clone(), host.clone());
+    host.handle(host::PRESENTABLE, move |_| {
+        control.flush(|_| {});
+        changing
+            .send(host::DEVICES, json!(fixtures::devices("devices")[..1]))
+            .unwrap();
+        changing.send(host::CODE_VISIBLE, json!(false)).unwrap();
+    });
+    host.send(host::PRESENT, json!(1)).unwrap();
+    let (batch, parents) = next(&mut screen, &|screen| !shows_code(screen));
+
+    assert!(
+        !screen.matches(REVOKE_ANDROID).unwrap(),
+        "both in one batch"
+    );
+    for view in code {
+        let animation = removal(&batch, view, &parents);
+        assert!(animation.update.is_some(), "the list still animates");
+        assert_eq!(animation.delete, None, "the code fades out");
+    }
+}
+
+/// Without a choice the app is told the system's language, which the window speaks
+#[test]
+fn the_app_hears_the_language_the_window_speaks() {
+    for (system, tag, other) in [
+        ("es-SV", "es", "en"),
+        ("en-US", "en", "es"),
+        ("fr-FR", "en", "es"),
+    ] {
+        let mut config = EngineConfig::new(root());
+        config.environment.locale = Locale::parse(system).unwrap();
+        let mut app = Headless::start(config).unwrap();
+        let spoken = posted(&app, host::SPEAKS);
+        for choice in [json!(other), json!(null)] {
+            app.send_host_event(host::LANGUAGE, choice).unwrap();
+            app.settle();
+        }
+        let spoken = spoken.lock().unwrap();
+        assert_eq!(spoken[spoken.len() - 2..], [other, tag], "{system}");
+    }
+}
+
+/// Requests from the app to the window and back, and the webview's. Tauri's test runtime is only a dependency on macOS.
 #[cfg(target_os = "macos")]
 mod delivery {
     use conduit::{
         approvals::{self, Approvals},
-        host::TauriHost,
+        host::{self as app_host, Host, TauriHost},
         native::{self, answer_approval, app_hiding},
         preferences::{Choice, Preference, Preferences, PreferencesFile},
-        webview_window::{self, Requests, Startup},
+        webview_window::{self, Requests},
     };
     use nsh_platform_macos::{
         objc2_app_kit::{NSApplicationDidHideNotification, NSApplicationDidUnhideNotification},
@@ -1424,12 +1615,25 @@ mod delivery {
 
     use super::*;
 
-    fn app(native: bool, view: &Headless) -> App<MockRuntime> {
+    /// Gives the native window the requests, as `desktop::Desktop` does
+    struct NativeHost(AppHandle<MockRuntime>);
+
+    impl Host for NativeHost {
+        fn emit(&self, _: &str, _: serde_json::Value) -> app_host::Result {
+            Ok(())
+        }
+        fn notify(&self, _: &str, _: &str) {}
+        fn approval_coming(&self) {}
+        fn send_approval(&self, event: &str, payload: serde_json::Value) {
+            native::send_approval(&self.0, event, payload);
+        }
+        fn approval_over(&self) {
+            native::request_over(&self.0);
+        }
+    }
+
+    fn app(view: &Headless) -> App<MockRuntime> {
         let app = mock_app();
-        app.manage(Startup {
-            native,
-            ..Startup::default()
-        });
         app.manage(Requests::default());
         app.manage(Approvals::default());
         app.manage(native::View::new(view.host().clone()));
@@ -1455,7 +1659,7 @@ mod delivery {
 
     /// As the manager asks for a device, with `notify` in place of its notification
     async fn request(app: &AppHandle<MockRuntime>, notify: impl FnOnce()) -> bool {
-        let host = TauriHost(app.clone());
+        let host = NativeHost(app.clone());
         let approvals = app.state::<Approvals>();
         approvals::request(&host, &approvals, "iPhone", "Safari", notify).await
     }
@@ -1466,13 +1670,9 @@ mod delivery {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn with_the_native_window_only_it_asks() {
+    async fn the_window_asks_and_answers() {
         let mut view = start("connected");
-        let app = app(true, &view);
-        let (requested, expired) = (
-            heard(&app, approvals::REQUESTED),
-            heard(&app, approvals::EXPIRED),
-        );
+        let app = app(&view);
         let handle = app.handle().clone();
         view.host().handle(host::APPROVAL_ANSWER, move |call| {
             answer_approval(&handle, call.data());
@@ -1495,9 +1695,6 @@ mod delivery {
         view.wait_for_gone("Safari en iPhone", GONE).unwrap();
 
         assert!(!app.state::<Approvals>().is_waiting());
-        for events in [requested, expired] {
-            assert!(events.lock().unwrap().is_empty());
-        }
     }
 
     fn on_screen(app: &App<MockRuntime>) -> bool {
@@ -1518,7 +1715,7 @@ mod delivery {
         view.send_host_event(host::CODE_VISIBLE, json!(false))
             .unwrap();
         view.wait_for_gone("726 384", GONE).unwrap();
-        let app = app(true, &view);
+        let app = app(&view);
         WindowBuilder::new(&app, "native").build().unwrap();
         let handle = app.handle().clone();
         view.host().handle(host::APPROVAL_ANSWER, move |call| {
@@ -1556,7 +1753,7 @@ mod delivery {
             assert!(!shows_code(&view));
         }
 
-        assert!(native::show(app.handle()));
+        native::show(app.handle());
         view.wait_for("726 384").unwrap();
         view.wait_for("id:qr").unwrap();
     }
@@ -1571,7 +1768,7 @@ mod delivery {
             view.settle();
             assert!(!on_screen(&app));
         }
-        assert!(native::show(app.handle()));
+        native::show(app.handle());
         view.wait_for("40\u{a0}%").unwrap();
         native::closed(app.handle());
         view.wait_for_gone(BAR, GONE).unwrap();
@@ -1581,7 +1778,7 @@ mod delivery {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_window_closed_with_the_devices_open_comes_up_for_a_request_without_them() {
         let (mut view, app) = hidden();
-        assert!(native::show(app.handle()));
+        native::show(app.handle());
         view.press(DEVICES).unwrap();
         send_devices(&mut view, &fixtures::devices("devices"));
         ask_to_revoke(&mut view, REVOKE_IPHONE);
@@ -1610,7 +1807,7 @@ mod delivery {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_window_just_closed_comes_up_only_once_the_code_is_gone() {
         let (mut view, app) = hidden();
-        assert!(native::show(app.handle()));
+        native::show(app.handle());
         view.wait_for("726 384").unwrap();
         let revisions = held_back(&view);
         let mut drawn = || {
@@ -1632,7 +1829,7 @@ mod delivery {
         assert!(!on_screen(&app));
 
         // It closes between the request and the view's word, which no longer counts
-        assert!(native::show(app.handle()));
+        native::show(app.handle());
         let answer = asked(&app);
         let (open, code) = drawn();
         assert!(code);
@@ -1705,7 +1902,7 @@ mod delivery {
         };
 
         // From the tray or the Dock
-        let answer = request(&|| assert!(native::show(app.handle())));
+        let answer = request(&|| native::show(app.handle()));
         assert!(!answer.await.unwrap());
         assert!(on_screen(&app) && is_open(&app));
 
@@ -1718,7 +1915,7 @@ mod delivery {
         assert!(!answer.await.unwrap());
         assert!(!on_screen(&app));
 
-        assert!(native::show(app.handle()));
+        native::show(app.handle());
         native::resized(app.handle(), true);
         let answer = request(&|| native::resized(app.handle(), false));
         assert!(!answer.await.unwrap());
@@ -1758,7 +1955,7 @@ mod delivery {
     async fn a_request_leaves_an_app_hidden_with_command_h_as_it_was() {
         let (mut view, app) = hidden();
         app_hiding::follow(app.handle());
-        assert!(native::show(app.handle()));
+        native::show(app.handle());
         view.wait_for("726 384").unwrap();
 
         // Hidden before the request, whose window brings the app back
@@ -1798,7 +1995,7 @@ mod delivery {
         let answer = asked(&app);
         brought_back(&app).await;
         view.wait_for("Safari en iPhone").unwrap();
-        assert!(native::show(app.handle()));
+        native::show(app.handle());
         view.run_for(ARMED).unwrap();
         view.press(REJECT).unwrap();
         assert!(!answer.await.unwrap());
@@ -1807,51 +2004,37 @@ mod delivery {
     }
 
     #[test]
-    fn the_window_keeps_its_language_without_the_webview_and_takes_the_one_it_brings() {
+    fn the_window_reads_what_the_webview_exported_and_does_without_it() {
         let dir = std::env::temp_dir().join(format!("conduit-test-{}", uuid::Uuid::new_v4()));
         let path = dir.join("preferences.json");
         let open = || {
             let view = start("connected");
-            let app = app(true, &view);
+            let app = app(&view);
             app.manage(PreferencesFile::new(Some(path.clone())));
             native::send_language(app.handle(), None);
             (view, app)
         };
-        // From before anyone wrote down when it was chosen
-        let import = |app: &App<MockRuntime>, language: &str, version: Option<&str>| {
-            let choice = |value: &str| Choice {
-                value: value.into(),
-                at: 0,
-            };
-            app.state::<PreferencesFile>().import(Preferences {
-                language: Some(choice(language)),
-                dismissed_version: version.map(choice),
-            });
-            native::preferences_imported(app.handle());
-        };
 
-        // Nothing is chosen yet, until the webview brings what it has from before
-        let (mut view, app) = open();
+        // Straight from 0.3.0: it speaks the system's, and writes nothing down
+        let (mut view, _app) = open();
         view.settle();
         assert!(view.screen().shows("Código de conexión"));
         assert!(!path.exists());
-        import(&app, "en", None);
-        view.wait_for("Connection code").unwrap();
-        native::send_language(app.handle(), Some("es"));
-        view.wait_for("Código de conexión").unwrap();
-        native::send_language(app.handle(), Some("en"));
-        native::send_language(app.handle(), Some("es"));
 
-        // Conduit starts again, and the webview still has the old one
+        // From a version whose webview gave the app its copy
+        let choice = |value: &str| Choice {
+            value: value.into(),
+            at: 0,
+        };
+        PreferencesFile::new(Some(path.clone())).import(Preferences {
+            language: Some(choice("en")),
+            dismissed_version: Some(choice("9.9.9")),
+        });
         let (mut view, app) = open();
-        native::send_language(app.handle(), Some("en"));
-        import(&app, "en", None);
         view.wait_for("Connection code").unwrap();
+        let preferences = app.state::<PreferencesFile>();
+        assert_eq!(preferences.read().dismissed_version.unwrap().value, "9.9.9");
         native::send_language(app.handle(), Some("es"));
-        let (mut view, app) = open();
-        view.send_host_event(host::LANGUAGE, json!("en")).unwrap();
-        view.wait_for("Connection code").unwrap();
-        import(&app, "en", None);
         view.wait_for("Código de conexión").unwrap();
 
         // It can't be stored, and the window speaks it anyway
@@ -1861,18 +2044,6 @@ mod delivery {
         view.wait_for("Connection code").unwrap();
         let stored = PreferencesFile::new(Some(path.clone())).read();
         assert_eq!(stored.language.unwrap().value, "es");
-
-        // Also when the webview brings the old one, along with a version that is news
-        import(&app, "es", Some("9.9.9"));
-        view.settle();
-        assert!(view.screen().shows("Connection code"));
-        let preferences = app.state::<PreferencesFile>();
-        assert_eq!(preferences.read().dismissed_version.unwrap().value, "9.9.9");
-        native::send_language(app.handle(), Some("es"));
-        view.wait_for("Código de conexión").unwrap();
-        native::send_language(app.handle(), Some("en"));
-        import(&app, "es", None);
-        view.wait_for("Connection code").unwrap();
 
         // The next that can be stored takes it along
         std::fs::remove_dir_all(next).unwrap();
@@ -1885,9 +2056,9 @@ mod delivery {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn without_it_only_the_webview_asks() {
+    async fn in_tauris_app_only_the_webview_asks() {
         let mut view = start("connected");
-        let app = app(false, &view);
+        let app = app(&view);
         let (requested, expired) = (
             heard(&app, approvals::REQUESTED),
             heard(&app, approvals::EXPIRED),
@@ -1897,7 +2068,15 @@ mod delivery {
         let before = requested.clone();
         let answer = tokio::spawn(async move {
             let notify = || assert!(before.lock().unwrap().is_empty(), "asked before notifying");
-            request(&handle, notify).await
+            let host = TauriHost(handle.clone());
+            approvals::request(
+                &host,
+                &handle.state::<Approvals>(),
+                "iPhone",
+                "Safari",
+                notify,
+            )
+            .await
         });
         tokio::time::timeout(GONE, async {
             while requested.lock().unwrap().is_empty() {

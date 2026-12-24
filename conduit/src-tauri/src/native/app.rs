@@ -1,4 +1,4 @@
-//! What the native window needs from the app it's in. `tauri_app.rs` has Tauri's, and `desktop/` the one without Tauri.
+//! What the native window needs from the app it's in: `desktop/`, or Tauri's (`tauri_app.rs`) for the fixtures and tests.
 
 use std::{ffi::c_void, ptr::NonNull, rc::Rc, sync::Arc};
 
@@ -7,6 +7,7 @@ use crate::{
     approvals::Approvals,
     manager::ConnectionManager,
     preferences::PreferencesFile,
+    tray::Language,
     updates::{self, Updates},
 };
 
@@ -30,7 +31,7 @@ pub trait App: Clone + Send + Sync + 'static {
     fn runtime(&self) -> tokio::runtime::Handle;
     /// The native window, while there's one. On the main thread.
     fn window(&self) -> Option<Rc<dyn Window>>;
-    /// `None` when the app runs without the native window
+    /// `None` before there's a window
     fn view(&self) -> Option<&View>;
     fn approvals(&self) -> &Approvals;
     fn preferences(&self) -> &PreferencesFile;
@@ -40,6 +41,8 @@ pub trait App: Clone + Send + Sync + 'static {
     fn keep_updates(&self, updates: Arc<Updates<updates::App<Self>>>);
     fn starts_with_system(&self) -> Result<bool, String>;
     fn start_with_system(&self, enable: bool) -> Result<(), String>;
+    /// The language the window speaks: as it starts, and each time it changes
+    fn speaks(&self, _: Language) {}
     /// Ends the process for the update that is installed, or whose installer is open. On macOS it opens the new version,
     /// with the arguments this one has; on Windows the installer does.
     fn end_for_update(&self);
