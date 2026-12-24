@@ -42,6 +42,12 @@ export interface ExpectedRelease {
 
 export const releaseRepo = 'JosueGalRe/shoma'
 
+/** The jobs that publish, as GitHub names them: the job's id and its matrix values, in the order the workflow has them */
+export const releaseJobs = [
+  'release (macos-latest, --target aarch64-apple-darwin)',
+  'release (windows-latest, --target x86_64-pc-windows-msvc --bundles nsis)',
+]
+
 /** Each client takes the name with its kind of package first, and the other one without it: both must be the same */
 const updaterPlatforms = [
   { name: 'darwin-aarch64', system: 'macos' },

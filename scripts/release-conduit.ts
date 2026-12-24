@@ -12,6 +12,7 @@ import {
   insertChangelogEntry,
   parseConduitTag,
   planVersionFileUpdates,
+  releaseJobs,
   releaseRepo,
   validateLatestJson,
   type CommitInfo,
@@ -119,6 +120,11 @@ const localChecks = [
   'cargo check --manifest-path conduit/src-tauri/Cargo.toml',
   'cargo test --manifest-path conduit/src-tauri/Cargo.toml',
 ]
+
+const releaseRepoUrlPattern = new RegExp(
+  String.raw`^(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)${releaseRepo}(?:\.git)?$`,
+  'i',
+)
 
 const releaseJobPollDelayMs = 10_000
 
@@ -241,9 +247,9 @@ export const runReleaseCli = (args: string[], deps: ReleaseCliDeps = defaultDeps
 }
 
 const createReleasePlan = (bump: VersionBump, deps: ReleaseCliDeps): ReleasePlan => {
+  ensureOriginRemote(deps)
   runRequired(deps, 'git', ['fetch', '--tags', 'origin'], 'git fetch --tags origin')
   ensureCurrentBranchMain(deps)
-  ensureOriginRemote(deps)
   ensureMainUpToDate(deps)
   ensureCleanWorktree(deps)
   runRequired(deps, 'gh', ['auth', 'status'], 'gh auth status')
@@ -325,17 +331,45 @@ export const verifyRelease = (tag: string, deps: ReleaseCliDeps): void => {
 }
 
 const findReleaseRun = (tag: string, deps: ReleaseCliDeps): GitHubRunSummary => {
+  const sha = runRequired(
+    deps,
+    'git',
+    ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`],
+    `git rev-parse --verify refs/tags/${tag}^{commit}`,
+  ).stdout.trim()
+
   for (let attempt = 1; attempt <= 12; attempt += 1) {
     const result = runRequired(
       deps,
       'gh',
-      ['run', 'list', '--workflow', 'conduit.yml', '--json', 'databaseId,headBranch,headSha,event,status,conclusion,displayTitle,createdAt'],
+      [
+        'run',
+        'list',
+        '--repo',
+        releaseRepo,
+        '--workflow',
+        'conduit.yml',
+        '--event',
+        'push',
+        '--branch',
+        tag,
+        '--commit',
+        sha,
+        '--json',
+        'databaseId,headBranch,headSha,event,status,conclusion,displayTitle,createdAt',
+      ],
       'gh run list --workflow conduit.yml',
     )
     const runs = parseGitHubRunSummaries(result.stdout)
-    const run = runs.find((entry) => {
-      return entry.event === 'push' && (entry.headBranch === tag || entry.displayTitle.includes(tag))
+    const matching = runs.filter((entry) => {
+      return entry.event === 'push' && entry.headBranch === tag && entry.headSha === sha
     })
+
+    if (matching.length > 1) {
+      throw new CliError(`More than one conduit.yml run for ${tag}: ${matching.map((entry) => entry.databaseId).join(', ')}`)
+    }
+
+    const run = matching.at(0)
 
     if (run !== undefined) {
       console.log(`Found GitHub Actions run ${run.databaseId} for ${tag}`)
@@ -348,28 +382,39 @@ const findReleaseRun = (tag: string, deps: ReleaseCliDeps): GitHubRunSummary => 
     }
   }
 
-  throw new CliError(`Could not find tag-triggered conduit.yml run for ${tag}`)
+  throw new CliError(`Could not find tag-triggered conduit.yml run for ${tag} at ${sha}`)
 }
 
 const waitForReleaseJobs = (runId: number, deps: ReleaseCliDeps): void => {
   for (let attempt = 1; attempt <= releaseJobPollMaxAttempts; attempt += 1) {
-    const jobs = readReleaseJobs(runId, deps)
+    const { jobs, status } = readReleaseJobs(runId, deps)
     const requiredJobs = selectRequiredReleaseJobs(jobs)
     const failedJobs = requiredJobs.filter((job) => {
       return job.conclusion !== null && job.conclusion !== 'success'
     })
 
     if (failedJobs.length > 0) {
-      const failedLog = deps.run('gh', ['run', 'view', String(runId), '--log-failed'])
+      const failedLog = deps.run('gh', ['run', 'view', String(runId), '--repo', releaseRepo, '--log-failed'])
       const evidence = [failedLog.stdout.trim(), failedLog.stderr.trim()].filter((line) => {
         return line.length > 0
       }).join('\n')
       throw new CliError(`GitHub Actions release run ${runId} failed: ${failedJobs.map((job) => job.name).join(', ')}\nFailed log excerpt:\n${formatExcerpt(evidence)}`)
     }
 
-    if (requiredJobs.every((job) => job.status === 'completed' && job.conclusion === 'success')) {
+    const unfinished = releaseJobs.filter((name) => {
+      return !requiredJobs.some((job) => {
+        return job.name === name && job.status === 'completed' && job.conclusion === 'success'
+      })
+    })
+
+    if (unfinished.length === 0) {
       console.log(`GitHub Actions release jobs passed for run ${runId}`)
       return
+    }
+
+    // The run is read before its jobs, so no more are coming
+    if (status === 'completed') {
+      throw new CliError(`GitHub Actions release run ${runId} ended without: ${unfinished.join(', ')}`)
     }
 
     if (attempt < releaseJobPollMaxAttempts) {
@@ -384,26 +429,35 @@ const sleep = (milliseconds: number): void => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
 }
 
-const readReleaseJobs = (runId: number, deps: ReleaseCliDeps): GitHubJobSummary[] => {
-  const result = runRequired(deps, 'gh', ['run', 'view', String(runId), '--json', 'jobs'], `gh run view ${runId} --json jobs`)
+const readReleaseJobs = (runId: number, deps: ReleaseCliDeps): { jobs: GitHubJobSummary[]; status: string } => {
+  const result = runRequired(
+    deps,
+    'gh',
+    ['run', 'view', String(runId), '--repo', releaseRepo, '--json', 'jobs,status'],
+    `gh run view ${runId} --json jobs,status`,
+  )
   const parsed: unknown = JSON.parse(result.stdout)
 
   if (!isRecord(parsed) || !Array.isArray(parsed.jobs)) {
     throw new CliError(`gh run view ${runId} returned malformed jobs JSON`)
   }
 
-  return parsed.jobs.map(parseGitHubJobSummary)
+  return { jobs: parsed.jobs.map(parseGitHubJobSummary), status: readString(parsed, 'status') }
 }
 
+/** Those there are so far: GitHub may take a while to list them all */
 const selectRequiredReleaseJobs = (jobs: GitHubJobSummary[]): GitHubJobSummary[] => {
-  const macJob = jobs.find((job) => /macos|darwin|apple|aarch64/i.test(job.name))
-  const windowsJob = jobs.find((job) => /windows|x64|x86_64|nsis/i.test(job.name))
+  return releaseJobs.flatMap((name) => {
+    const matching = jobs.filter((job) => {
+      return job.name === name
+    })
 
-  if (macJob === undefined || windowsJob === undefined) {
-    throw new CliError('GitHub Actions run must include macOS arm64 and Windows x64 release jobs')
-  }
+    if (matching.length > 1) {
+      throw new CliError(`GitHub Actions run must have exactly one job called "${name}"; found ${matching.length}`)
+    }
 
-  return [macJob, windowsJob]
+    return matching
+  })
 }
 
 const verifyReleaseAssets = (tag: string, version: string, deps: ReleaseCliDeps): void => {
@@ -642,8 +696,19 @@ const ensureCurrentBranchMain = (deps: ReleaseCliDeps): void => {
   }
 }
 
+/** Where git would really fetch from and push to, with its `pushurl` and `insteadOf`. Doesn't show them: they may have a token. */
 const ensureOriginRemote = (deps: ReleaseCliDeps): void => {
-  runRequired(deps, 'git', ['remote', 'get-url', 'origin'], 'git remote get-url origin')
+  for (const options of [[], ['--push', '--all']]) {
+    const args = ['remote', 'get-url', ...options, 'origin']
+    const { stdout } = runRequired(deps, 'git', args, `git ${args.join(' ')}`)
+    const urls = stdout.trim().split('\n')
+
+    if (urls.length !== 1 || !releaseRepoUrlPattern.test(urls[0])) {
+      throw new CliError(
+        `origin must ${options.length > 0 ? 'push to' : 'fetch from'} github.com/${releaseRepo} and nowhere else, by SSH or by HTTPS without credentials`,
+      )
+    }
+  }
 }
 
 const ensureMainUpToDate = (deps: ReleaseCliDeps): void => {
@@ -690,28 +755,41 @@ const ensureWorkflow = (deps: ReleaseCliDeps): void => {
     throw new CliError(`${path} is required`)
   }
 
-  const workflow = deps.readText(path)
+  const workflow: unknown = Bun.YAML.parse(deps.readText(path))
+  const tags = readPath(workflow, ['on', 'push', 'tags'])
 
-  if (!workflow.includes("'conduit-v*'") && !workflow.includes('conduit-v*')) {
+  if (!Array.isArray(tags) || !tags.includes('conduit-v*')) {
     throw new CliError(`${path} must trigger on conduit-v* tags`)
   }
 
-  const releaseMatrix = workflow.match(/matrix:\n(?<matrix>[\s\S]*?)\n\s*steps:/)?.groups?.matrix ?? ''
-  const includeEntries = releaseMatrix.match(/\n\s*- platform:/g) ?? []
+  const job = readPath(workflow, ['jobs', 'release'])
+  const matrix = readPath(job, ['strategy', 'matrix'])
+  const include = readPath(matrix, ['include'])
 
-  if (includeEntries.length !== 2) {
-    throw new CliError('Conduit release matrix must contain only macOS arm64 and Windows x64 NSIS targets')
-  }
-
-  const hasMacArm64 = releaseMatrix.includes("platform: 'macos-latest'") && releaseMatrix.includes('--target aarch64-apple-darwin')
-  const hasWindowsNsis =
-    releaseMatrix.includes("platform: 'windows-latest'") &&
-    releaseMatrix.includes('--target x86_64-pc-windows-msvc --bundles nsis')
-  const forbiddenTarget = /ubuntu-latest|x86_64-apple-darwin|universal-apple-darwin|universal/.test(releaseMatrix)
-
-  if (!hasMacArm64 || !hasWindowsNsis || forbiddenTarget) {
+  // `name`, another matrix key or another order of them would change the names the release's jobs are found by
+  if (
+    !isRecord(job) ||
+    job.name !== undefined ||
+    job['runs-on'] !== `\${{ matrix.platform }}` ||
+    !isRecord(matrix) ||
+    Object.keys(matrix).length !== 1 ||
+    !Array.isArray(include) ||
+    include.map(releaseJobName).toSorted().join('\n') !== releaseJobs.join('\n')
+  ) {
     throw new CliError('Conduit release matrix must be exactly macOS arm64 plus Windows x64 NSIS')
   }
+}
+
+const releaseJobName = (entry: unknown): string => {
+  return isRecord(entry) && Object.keys(entry).join(',') === 'platform,args'
+    ? `release (${Object.values(entry).join(', ')})`
+    : ''
+}
+
+const readPath = (value: unknown, keys: string[]): unknown => {
+  return keys.reduce((current, key) => {
+    return isRecord(current) ? current[key] : undefined
+  }, value)
 }
 
 const ensureUpdaterArtifacts = (deps: ReleaseCliDeps): void => {

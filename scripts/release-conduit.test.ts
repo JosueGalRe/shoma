@@ -1,4 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { describe, expect, spyOn, test } from 'bun:test'
+
 import { runReleaseCli, verifyRelease, type ReleaseCliDeps } from './release-conduit.ts'
 
 import {
@@ -13,6 +17,7 @@ import {
   insertChangelogEntry,
   parseConduitTag,
   planVersionFileUpdates,
+  releaseJobs,
   validateLatestJson,
 } from './release-conduit-utils.ts'
 
@@ -40,6 +45,7 @@ const workflow = [
   "      - 'conduit-v*'",
   'jobs:',
   '  release:',
+  `    runs-on: \${{ matrix.platform }}`,
   '    strategy:',
   '      matrix:',
   '        include:',
@@ -47,31 +53,50 @@ const workflow = [
   "            args: '--target aarch64-apple-darwin'",
   "          - platform: 'windows-latest'",
   "            args: '--target x86_64-pc-windows-msvc --bundles nsis'",
-  '    steps:',
+  '    steps: []',
 ].join('\n')
 
 const commandKey = (command: string, args: string[]): string => `${command} ${args.join(' ')}`
 
 
-const successfulRunListJson = JSON.stringify([
-  {
-    conclusion: null,
-    createdAt: '2026-05-30T00:00:00Z',
-    databaseId: 12345,
-    displayTitle: 'conduit-v0.1.17',
-    event: 'push',
-    headBranch: 'conduit-v0.1.17',
-    headSha: 'abcdef1234567890',
-    status: 'in_progress',
-  },
-])
+const releaseSha = 'abcdef1234567890'
+const [macosJob, windowsJob] = releaseJobs
 
-const successfulJobsJson = JSON.stringify({
-  jobs: [
-    { conclusion: 'success', name: 'release (macos-latest, aarch64-apple-darwin)', status: 'completed' },
-    { conclusion: 'success', name: 'release (windows-latest, x86_64-pc-windows-msvc)', status: 'completed' },
-  ],
-})
+const releaseRun = {
+  conclusion: null,
+  createdAt: '2026-05-30T00:00:00Z',
+  databaseId: 12345,
+  displayTitle: 'chore(conduit): release v0.1.17',
+  event: 'push',
+  headBranch: 'conduit-v0.1.17',
+  headSha: releaseSha,
+  status: 'in_progress',
+}
+
+interface JobChange {
+  conclusion?: string | null
+  name: string
+  status?: string
+}
+
+const runJson = (status: string, ...jobs: JobChange[]): string => {
+  return JSON.stringify({
+    jobs: jobs.map((job) => {
+      return { conclusion: 'success', status: 'completed', ...job }
+    }),
+    status,
+  })
+}
+
+const jobsJson = (...jobs: JobChange[]): string => {
+  return runJson('completed', ...jobs)
+}
+
+const successfulJobsJson = jobsJson({ name: macosJob }, { name: windowsJob })
+const shaCommand = 'git rev-parse --verify refs/tags/conduit-v0.1.17^{commit}'
+const runListCommand = `gh run list --repo JosueGalRe/shoma --workflow conduit.yml --event push --branch conduit-v0.1.17 --commit ${releaseSha} --json databaseId,headBranch,headSha,event,status,conclusion,displayTitle,createdAt`
+const jobsCommand = 'gh run view 12345 --repo JosueGalRe/shoma --json jobs,status'
+const failedLogCommand = 'gh run view 12345 --repo JosueGalRe/shoma --log-failed'
 
 // As tauri-action published 0.3.0, where GitHub turned the space of "Shoma Conduit" into a dot
 const macosPackage = 'Shoma.Conduit_aarch64.app.tar.gz'
@@ -137,6 +162,7 @@ const downloadCommands = ['latest.json', `${macosPackage}.sig`, `${windowsPackag
 const createFakeCliDeps = (overrides?: {
   env?: Record<string, string | undefined>
   outputs?: Record<string, CannedOutput | CannedOutput[]>
+  workflow?: string
 }): FakeCliDeps => {
   const calls: CommandCall[] = []
   const events: string[] = []
@@ -145,6 +171,7 @@ const createFakeCliDeps = (overrides?: {
     ['git fetch --tags origin', { exitCode: 0 }],
     ['git branch --show-current', { exitCode: 0, stdout: 'main\n' }],
     ['git remote get-url origin', { exitCode: 0, stdout: 'git@github.com:JosueGalRe/shoma.git\n' }],
+    ['git remote get-url --push --all origin', { exitCode: 0, stdout: 'git@github.com:JosueGalRe/shoma.git\n' }],
     ['git rev-parse main', { exitCode: 0, stdout: 'abc123\n' }],
     ['git rev-parse origin/main', { exitCode: 0, stdout: 'abc123\n' }],
     ['git status --porcelain=v1', { exitCode: 0, stdout: '' }],
@@ -158,11 +185,9 @@ const createFakeCliDeps = (overrides?: {
       'git log conduit-v0.1.16..HEAD --format=%x1e%H%x1f%s%x1f%b --name-only',
       { exitCode: 0, stdout: '\x1eabcdef1234567890\x1ffeat(conduit): add release dry-run\x1f\nconduit/src/main.ts\n' },
     ],
-    [
-      'gh run list --workflow conduit.yml --json databaseId,headBranch,headSha,event,status,conclusion,displayTitle,createdAt',
-      { exitCode: 0, stdout: successfulRunListJson },
-    ],
-    ['gh run view 12345 --json jobs', { exitCode: 0, stdout: successfulJobsJson }],
+    [shaCommand, { exitCode: 0, stdout: `${releaseSha}\n` }],
+    [runListCommand, { exitCode: 0, stdout: JSON.stringify([releaseRun]) }],
+    [jobsCommand, { exitCode: 0, stdout: successfulJobsJson }],
     [viewCommand, { exitCode: 0, stdout: releaseViewOf(releaseAssets) }],
     [downloadCommand('latest.json'), { exitCode: 0, stdout: JSON.stringify(latestJson) }],
     [downloadCommand(`${macosPackage}.sig`), { exitCode: 0, stdout: release.signatures.macos }],
@@ -188,7 +213,7 @@ const createFakeCliDeps = (overrides?: {
         }
 
         if (path === '.github/workflows/conduit.yml') {
-          return workflow
+          return overrides?.workflow ?? workflow
         }
 
         if (path === 'conduit/src-tauri/tauri.conf.json') {
@@ -681,9 +706,10 @@ describe('release CLI dry-run', () => {
           return commandKey(call.command, call.args)
         }),
       ).toEqual([
+        'git remote get-url origin',
+        'git remote get-url --push --all origin',
         'git fetch --tags origin',
         'git branch --show-current',
-        'git remote get-url origin',
         'git rev-parse main',
         'git rev-parse origin/main',
         'git status --porcelain=v1',
@@ -782,12 +808,7 @@ describe('release verification', () => {
         return commandKey(call.command, call.args)
       })
 
-      expect(commands).toEqual([
-        'gh run list --workflow conduit.yml --json databaseId,headBranch,headSha,event,status,conclusion,displayTitle,createdAt',
-        'gh run view 12345 --json jobs',
-        viewCommand,
-        ...downloadCommands,
-      ])
+      expect(commands).toEqual([shaCommand, runListCommand, jobsCommand, viewCommand, ...downloadCommands])
       expect(consoleCapture.logs.join('\n')).toContain('Verified GitHub release assets and latest.json for conduit-v0.1.17')
     } finally {
       consoleCapture.restore()
@@ -827,16 +848,8 @@ describe('release verification', () => {
   test('collects failed Actions log evidence', () => {
     const fake = createFakeCliDeps({
       outputs: {
-        'gh run view 12345 --json jobs': {
-          exitCode: 0,
-          stdout: JSON.stringify({
-            jobs: [
-              { conclusion: 'failure', name: 'release (macos-latest, aarch64-apple-darwin)', status: 'completed' },
-              { conclusion: 'success', name: 'release (windows-latest, x86_64-pc-windows-msvc)', status: 'completed' },
-            ],
-          }),
-        },
-        'gh run view 12345 --log-failed': { exitCode: 0, stdout: 'macOS signer failed\nstack trace line\n' },
+        [failedLogCommand]: { exitCode: 0, stdout: 'macOS signer failed\nstack trace line\n' },
+        [jobsCommand]: { exitCode: 0, stdout: jobsJson({ conclusion: 'failure', name: macosJob }, { name: windowsJob }) },
       },
     })
     const consoleCapture = captureConsole()
@@ -848,7 +861,7 @@ describe('release verification', () => {
       expect(errors).toContain('GitHub Actions release run 12345 failed')
       expect(errors).toContain('Failed log excerpt:')
       expect(errors).toContain('macOS signer failed')
-      expect(fake.calls.map((call) => commandKey(call.command, call.args))).toContain('gh run view 12345 --log-failed')
+      expect(fake.calls.map((call) => commandKey(call.command, call.args))).toContain(failedLogCommand)
     } finally {
       consoleCapture.restore()
     }
@@ -857,21 +870,21 @@ describe('release verification', () => {
   test('treats in-progress jobs with empty conclusion as pending, not failed', () => {
     const fake = createFakeCliDeps({
       outputs: {
-        'gh run view 12345 --json jobs': [
+        [jobsCommand]: [
           {
             exitCode: 0,
-            stdout: JSON.stringify({
-              jobs: [
-                { conclusion: '', name: 'release (macos-latest, aarch64-apple-darwin)', status: 'in_progress' },
-                { conclusion: '', name: 'release (windows-latest, x86_64-pc-windows-msvc)', status: 'in_progress' },
-              ],
-            }),
+            stdout: runJson(
+              'in_progress',
+              { conclusion: '', name: macosJob, status: 'in_progress' },
+              { conclusion: '', name: windowsJob, status: 'in_progress' },
+            ),
           },
           { exitCode: 0, stdout: successfulJobsJson },
         ],
       },
     })
     const consoleCapture = captureConsole()
+    const waitSpy = spyOn(Atomics, 'wait').mockReturnValue('timed-out')
 
     try {
       verifyRelease('conduit-v0.1.17', fake.deps)
@@ -880,10 +893,13 @@ describe('release verification', () => {
 
       expect(logs).toContain('GitHub Actions release jobs passed for run 12345')
       expect(errors).not.toContain('GitHub Actions release run 12345 failed')
+      expect(waitSpy).toHaveBeenCalledTimes(1)
+      expect(waitSpy.mock.calls[0][3]).toBe(10_000)
     } finally {
+      waitSpy.mockRestore()
       consoleCapture.restore()
     }
-  }, 15_000)
+  })
 
   test('rejects broken latest.json after download', () => {
     const platforms = { ...latestJson.platforms, 'darwin-aarch64': { ...macosEntry, url: downloadUrl(dmg) } }
@@ -1020,6 +1036,376 @@ describe('release CLI real mode', () => {
       expect(commands).not.toContain('git push origin conduit-v0.1.17')
     } finally {
       consoleCapture.restore()
+    }
+  })
+})
+
+/** What the CLI says, and how it ends, without waiting between one try and the next */
+const runCli = (args: string[], fake: FakeCliDeps): { exitCode: number; output: string } => {
+  const consoleCapture = captureConsole()
+  const waitSpy = spyOn(Atomics, 'wait').mockReturnValue('timed-out')
+
+  try {
+    const exitCode = runReleaseCli(args, fake.deps)
+
+    return { exitCode, output: [...consoleCapture.logs, ...consoleCapture.errors].join('\n') }
+  } finally {
+    waitSpy.mockRestore()
+    consoleCapture.restore()
+  }
+}
+
+const repoFile = (path: string): string => {
+  return readFileSync(join(import.meta.dir, '..', path), 'utf8')
+}
+
+const realWorkflow = repoFile('.github/workflows/conduit.yml')
+
+const verifyWith = (outputs: Record<string, CannedOutput | CannedOutput[]>): { exitCode: number; output: string } => {
+  return runCli(['--bump', 'patch'], createFakeCliDeps({ outputs }))
+}
+
+const verifyRuns = (...runs: unknown[]): { exitCode: number; output: string } => {
+  return verifyWith({ [runListCommand]: { exitCode: 0, stdout: JSON.stringify(runs) } })
+}
+
+describe('release run', () => {
+  const otherRuns = [
+    ['the tag of a version that starts alike', { headBranch: 'conduit-v0.1.170' }],
+    ['a title with the tag, from main', { displayTitle: 'conduit-v0.1.17', headBranch: 'main' }],
+    ['no branch', { displayTitle: 'conduit-v0.1.17', headBranch: '' }],
+    ['another commit', { headSha: '1234567890abcdef' }],
+    ['the start of the commit', { headSha: releaseSha.slice(0, 7) }],
+    ['another event', { event: 'workflow_dispatch' }],
+  ] as const
+
+  test.each(otherRuns)('does not take a run with %s', (_, change) => {
+    const { exitCode, output } = verifyRuns({ ...releaseRun, ...change })
+
+    expect(exitCode).toBe(1)
+    expect(output).toContain(`Could not find tag-triggered conduit.yml run for conduit-v0.1.17 at ${releaseSha}`)
+  })
+
+  test('takes the right one wherever it is among the others', () => {
+    const others = otherRuns.map(([, change], index) => {
+      return { ...releaseRun, ...change, databaseId: index }
+    })
+
+    expect(verifyRuns(...others, releaseRun).exitCode).toBe(0)
+    expect(verifyRuns(releaseRun, ...others).exitCode).toBe(0)
+  })
+
+  test('waits for it to appear', () => {
+    const runs = [[], [releaseRun]].map((list) => {
+      return { exitCode: 0, stdout: JSON.stringify(list) }
+    })
+    const { exitCode, output } = verifyWith({ [runListCommand]: runs })
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain('Waiting for GitHub Actions run to appear... (1/12)')
+  })
+
+  test('refuses to choose between two', () => {
+    const { exitCode, output } = verifyRuns(releaseRun, { ...releaseRun, databaseId: 6 })
+
+    expect(exitCode).toBe(1)
+    expect(output).toContain('More than one conduit.yml run for conduit-v0.1.17: 12345, 6')
+  })
+
+  test('stops without the commit of the tag', () => {
+    const { exitCode, output } = verifyWith({ [shaCommand]: { exitCode: 128, stderr: 'synthetic: no tag' } })
+
+    expect(exitCode).toBe(1)
+    expect(output).toContain('synthetic: no tag')
+  })
+})
+
+const verifyJobs = (...jobs: JobChange[]): string => {
+  const outputs = { [jobsCommand]: { exitCode: 0, stdout: jobsJson(...jobs) } }
+  const { exitCode, output } = runCli(['--bump', 'patch'], createFakeCliDeps({ outputs }))
+
+  expect(output.includes('Verified GitHub release assets')).toBe(exitCode === 0)
+
+  return exitCode === 0 ? 'ok' : output
+}
+
+describe('release jobs', () => {
+  const macos = { name: macosJob }
+  const windows = { name: windowsJob }
+  // What another matrix of the same run could have
+  const extras = [
+    { name: 'ci' },
+    { name: 'native (macos-latest, --target aarch64-apple-darwin)' },
+    { name: 'native (windows-latest, --target x86_64-pc-windows-msvc --bundles nsis)' },
+    { name: 'native / release (macos-latest, --target aarch64-apple-darwin)' },
+    { name: 'release-tests (windows-latest)' },
+  ]
+
+  test('takes them in any order, next to any others', () => {
+    expect(verifyJobs(macos, windows)).toBe('ok')
+    expect(verifyJobs(windows, macos)).toBe('ok')
+    expect(verifyJobs(...extras, windows, macos)).toBe('ok')
+    expect(verifyJobs(macos, ...extras, windows)).toBe('ok')
+  })
+
+  test('does not mind how the others end', () => {
+    const failed = extras.map((job) => {
+      return { ...job, conclusion: 'failure' }
+    })
+
+    expect(verifyJobs(...failed, macos, windows)).toBe('ok')
+  })
+
+  test.each([
+    ['macOS', macosJob, windows],
+    ['Windows', windowsJob, macos],
+  ])('needs the one of %s, whatever the others are', (_, name, other) => {
+    const missing = `GitHub Actions release run 12345 ended without: ${name}`
+
+    expect(verifyJobs(...extras, other)).toContain(missing)
+    expect(verifyJobs(other, other)).toContain('exactly one job called')
+    expect(verifyJobs(other, { name }, { name })).toContain(`exactly one job called "${name}"; found 2`)
+    expect(verifyJobs(other, { name }, { conclusion: 'skipped', name })).toContain('found 2')
+    expect(verifyJobs(other, { name: name.replace('latest', '26') })).toContain(missing)
+    // GitHub doesn't expand the matrix of a skipped job
+    expect(verifyJobs(other, { conclusion: 'skipped', name: 'release' })).toContain(missing)
+  })
+
+  test.each(['skipped', 'cancelled', 'neutral', 'failure'])('does not take one that ended as %s', (conclusion) => {
+    expect(verifyJobs(...extras, macos, { conclusion, name: windowsJob })).toContain(
+      `GitHub Actions release run 12345 failed: ${windowsJob}`,
+    )
+
+    expect(verifyJobs(...extras, windows, { conclusion, name: macosJob })).toContain(
+      `GitHub Actions release run 12345 failed: ${macosJob}`,
+    )
+  })
+})
+
+/** What comes of the run as GitHub tells it each time, and how many times it was asked */
+const followRun = (...answers: string[]): { asked: number; result: string } => {
+  const outputs = {
+    [jobsCommand]: answers.map((stdout) => {
+      return { exitCode: 0, stdout }
+    }),
+  }
+  const fake = createFakeCliDeps({ outputs })
+  const { exitCode, output } = runCli(['--bump', 'patch'], fake)
+  const asked = fake.calls.filter((call) => {
+    return commandKey(call.command, call.args) === jobsCommand
+  }).length
+
+  return { asked, result: exitCode === 0 ? 'ok' : output }
+}
+
+describe('release jobs that take a while', () => {
+  const macos = { name: macosJob }
+  const windows = { name: windowsJob }
+  const running = { conclusion: '', status: 'in_progress' }
+  const none = runJson('queued')
+  const one = runJson('in_progress', macos)
+  const both = runJson('in_progress', macos, windows)
+
+  test('waits for those that are not there yet', () => {
+    expect(followRun(none, one, both)).toEqual({ asked: 3, result: 'ok' })
+
+    expect(followRun(none, runJson('in_progress', { ...windows, ...running }), runJson('in_progress', windows), both)).toEqual({
+      asked: 4,
+      result: 'ok',
+    })
+
+    expect(followRun(runJson('in_progress', { name: 'ci' }), jobsJson(macos, windows)).asked).toBe(2)
+  })
+
+  test.each([
+    ['none', none],
+    ['one', one],
+    ['the other', runJson('in_progress', windows)],
+    ['others', runJson('in_progress', { name: 'ci' }, { name: 'native (macos-latest)' })],
+    ['one that does not end', runJson('in_progress', macos, { ...windows, ...running })],
+  ])('gives up at the limit with %s', (_, answer) => {
+    const { asked, result } = followRun(answer)
+
+    expect(asked).toBe(180)
+    expect(result).toContain('Timed out waiting for GitHub Actions release jobs to complete')
+  })
+
+  test('stops as the run ends without them', () => {
+    const without =
+      'Found GitHub Actions run 12345 for conduit-v0.1.17\nError: GitHub Actions release run 12345 ended without: '
+
+    expect(followRun(jobsJson())).toEqual({ asked: 1, result: `${without}${macosJob}, ${windowsJob}` })
+    expect(followRun(jobsJson(macos))).toEqual({ asked: 1, result: `${without}${windowsJob}` })
+    expect(followRun(none, one, jobsJson(windows))).toEqual({ asked: 3, result: `${without}${macosJob}` })
+
+    expect(followRun(jobsJson(macos, { ...windows, ...running }))).toEqual({
+      asked: 1,
+      result: `${without}${windowsJob}`,
+    })
+  })
+
+  test('does not wait for the other when one is there twice or went wrong', () => {
+    const twice = followRun(runJson('in_progress', macos, macos), both)
+
+    expect(twice.asked).toBe(1)
+    expect(twice.result).toContain('found 2')
+
+    for (const conclusion of ['failure', 'cancelled', 'skipped', 'timed_out']) {
+      const wrong = followRun(runJson('in_progress', { ...macos, conclusion }), both)
+
+      expect(wrong.asked).toBe(1)
+      expect(wrong.result).toContain(`GitHub Actions release run 12345 failed: ${macosJob}`)
+    }
+  })
+
+  test('needs to know how the run is', () => {
+    expect(followRun(JSON.stringify({ jobs: [] })).result).toContain('status')
+  })
+})
+
+const preflight = (text: string): string => {
+  const { exitCode, output } = runCli(['--bump', 'patch', '--dry-run'], createFakeCliDeps({ workflow: text }))
+
+  return exitCode === 0 ? 'ok' : output
+}
+
+type MatrixEntry = Record<string, string>
+
+/** GitHub names the jobs by the values in this order */
+const entry = (platform: string, args: string): MatrixEntry => {
+  return Object.fromEntries([
+    ['platform', platform],
+    ['args', args],
+  ])
+}
+
+const macosBuild = entry('macos-latest', '--target aarch64-apple-darwin')
+const windowsBuild = entry('windows-latest', '--target x86_64-pc-windows-msvc --bundles nsis')
+const { jobs: realJobs, ...realRest } = Object(Bun.YAML.parse(realWorkflow))
+const { release: realReleaseJob, ...realOtherJobs } = realJobs
+
+/** The job that publishes, as it is but for its matrix and the `changes` */
+const releaseJobWith = (include: MatrixEntry[], changes: Record<string, unknown> = {}): Record<string, unknown> => {
+  return { ...realReleaseJob, strategy: { ...realReleaseJob.strategy, matrix: { include } }, ...changes }
+}
+
+/** The workflow of this repo with these jobs in that order, next to any others it has. YAML takes JSON. */
+const workflowWith = (jobs: Record<string, unknown>, changes: Record<string, unknown> = {}): string => {
+  return JSON.stringify({ ...realRest, ...changes, jobs: { ...realOtherJobs, ...jobs } })
+}
+
+describe('release workflow', () => {
+  const refusal = 'Conduit release matrix must be exactly macOS arm64 plus Windows x64 NSIS'
+  const right = releaseJobWith([macosBuild, windowsBuild])
+  // The matrix of a CI that builds the same targets, which are the right ones, and one more
+  const native = releaseJobWith([windowsBuild, macosBuild, { platform: 'ubuntu-latest' }])
+
+  test('takes the one of this repo', () => {
+    expect(preflight(realWorkflow)).toBe('ok')
+  })
+
+  test('takes another matrix before or after the one that publishes', () => {
+    for (const other of [native, right]) {
+      expect(preflight(workflowWith({ native: other, release: right }))).toBe('ok')
+      expect(preflight(workflowWith({ release: right, verify: other }))).toBe('ok')
+    }
+  })
+
+  test('takes the two platforms in any order', () => {
+    expect(preflight(workflowWith({ release: releaseJobWith([windowsBuild, macosBuild]) }))).toBe('ok')
+  })
+
+  test.each([
+    ['no macOS', releaseJobWith([windowsBuild])],
+    ['no Windows', releaseJobWith([macosBuild])],
+    ['nothing in it', releaseJobWith([])],
+    ['macOS twice', releaseJobWith([macosBuild, macosBuild])],
+    ['a third one', releaseJobWith([macosBuild, windowsBuild, entry('ubuntu-latest', '')])],
+    ['another target', releaseJobWith([entry('macos-latest', '--target x86_64-apple-darwin'), windowsBuild])],
+    ['another bundle', releaseJobWith([macosBuild, entry('windows-latest', '--target x86_64-pc-windows-msvc --bundles msi')])],
+    ['the keys the other way round', releaseJobWith([{ args: macosBuild.args, platform: macosBuild.platform }, windowsBuild])],
+    ['another key', releaseJobWith([{ ...macosBuild, arch: 'arm64' }, windowsBuild])],
+    [
+      'another axis',
+      releaseJobWith([], { strategy: { matrix: { channel: ['stable', 'beta'], include: [macosBuild, windowsBuild] } } }),
+    ],
+    ['a name', releaseJobWith([macosBuild, windowsBuild], { name: 'Release' })],
+    ['a fixed runner', releaseJobWith([macosBuild, windowsBuild], { 'runs-on': 'macos-latest' })],
+    ['no job of that name', undefined],
+  ])('refuses %s, even with the right matrix in another job', (_, job) => {
+    expect(preflight(workflowWith({ release: job }))).toContain(refusal)
+    expect(preflight(workflowWith({ native: right, release: job }))).toContain(refusal)
+    expect(preflight(workflowWith({ release: job, verify: right }))).toContain(refusal)
+  })
+
+  test('needs the tags to start it, not only to name them', () => {
+    const on = { push: { branches: ['conduit-v*'], tags: ['v*'] } }
+
+    expect(preflight(workflowWith({ release: right }, { on }))).toContain('must trigger on conduit-v* tags')
+  })
+})
+
+describe('origin', () => {
+  const fetchCommand = 'git remote get-url origin'
+  const pushCommand = 'git remote get-url --push --all origin'
+
+  /** What the preflight says, and whether it did anything but ask for the two places */
+  const withOrigin = (fetches: string, pushes: string): { acts: boolean; result: string } => {
+    const fake = createFakeCliDeps({
+      outputs: { [fetchCommand]: { exitCode: 0, stdout: fetches }, [pushCommand]: { exitCode: 0, stdout: pushes } },
+    })
+    const { exitCode, output } = runCli(['--bump', 'patch', '--dry-run'], fake)
+    const acts = fake.calls.some((call) => {
+      return ![fetchCommand, pushCommand].includes(commandKey(call.command, call.args))
+    })
+
+    return { acts, result: exitCode === 0 ? 'ok' : output }
+  }
+
+  const ssh = 'git@github.com:JosueGalRe/shoma.git'
+
+  test.each([
+    ssh,
+    'git@github.com:JosueGalRe/shoma',
+    'ssh://git@github.com/JosueGalRe/shoma.git',
+    'ssh://git@github.com/JosueGalRe/shoma',
+    'https://github.com/JosueGalRe/shoma.git',
+    'https://github.com/JosueGalRe/shoma',
+    'https://github.com/josuegalre/Shoma.git',
+  ])('takes %s', (url) => {
+    expect(withOrigin(`${url}\n`, `${url}\n`).result).toBe('ok')
+    expect(withOrigin(`${ssh}\n`, `${url}\n`).result).toBe('ok')
+  })
+
+  test.each([
+    'git@github.com:synthetic/shoma.git',
+    'git@github.com:JosueGalRe/shoma-synthetic.git',
+    'git@github.com:synthetic/JosueGalRe/shoma.git',
+    'git@gitlab.com:JosueGalRe/shoma.git',
+    'git@github.com.synthetic.test:JosueGalRe/shoma.git',
+    'git@githubxcom:JosueGalRe/shoma.git',
+    'https://github.com.synthetic.test/JosueGalRe/shoma.git',
+    'https://synthetic.test/github.com/JosueGalRe/shoma.git',
+    'https://github.com@synthetic.test/JosueGalRe/shoma.git',
+    'https://synthetic.test/https://github.com/JosueGalRe/shoma.git',
+    'http://github.com/JosueGalRe/shoma.git',
+    'https://user:synthetic-token@github.com/JosueGalRe/shoma.git',
+    'https://synthetic-token@github.com/JosueGalRe/shoma.git',
+    '/synthetic/JosueGalRe/shoma.git',
+    '',
+    `${ssh}\n${ssh}`,
+    `${ssh}\ngit@github.com:synthetic/shoma.git`,
+    `git@github.com:synthetic/shoma.git\n${ssh}`,
+  ])('refuses %j before anything else, without showing it', (url) => {
+    for (const [origin, does] of [
+      [withOrigin(`${ssh}\n`, `${url}\n`), 'push to'],
+      [withOrigin(`${url}\n`, `${ssh}\n`), 'fetch from'],
+    ] as const) {
+      expect(origin.result).toBe(
+        `Error: origin must ${does} github.com/JosueGalRe/shoma and nowhere else, by SSH or by HTTPS without credentials`,
+      )
+
+      expect(origin.acts).toBe(false)
     }
   })
 })
