@@ -1269,7 +1269,7 @@ const preflight = (text: string): string => {
   return exitCode === 0 ? 'ok' : output
 }
 
-type MatrixEntry = Record<string, string>
+type MatrixEntry = Record<string, unknown>
 
 /** GitHub names the jobs by the values in this order */
 const entry = (platform: string, args: string): MatrixEntry => {
@@ -1324,6 +1324,10 @@ describe('release workflow', () => {
     ['another target', releaseJobWith([entry('macos-latest', '--target x86_64-apple-darwin'), windowsBuild])],
     ['another bundle', releaseJobWith([macosBuild, entry('windows-latest', '--target x86_64-pc-windows-msvc --bundles msi')])],
     ['the keys the other way round', releaseJobWith([{ args: macosBuild.args, platform: macosBuild.platform }, windowsBuild])],
+    ['the arguments in a list', releaseJobWith([{ ...macosBuild, args: [macosBuild.args] }, windowsBuild])],
+    ['the platform in a list', releaseJobWith([macosBuild, { ...windowsBuild, platform: [windowsBuild.platform] }])],
+    // Joined, it's the text of the two
+    ['both in one', releaseJobWith([entry('macos-latest', `--target aarch64-apple-darwin)\n${windowsJob.slice(0, -1)}`)])],
     ['another key', releaseJobWith([{ ...macosBuild, arch: 'arm64' }, windowsBuild])],
     [
       'another axis',

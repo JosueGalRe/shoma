@@ -774,6 +774,7 @@ const ensureWorkflow = (deps: ReleaseCliDeps): void => {
     !isRecord(matrix) ||
     Object.keys(matrix).length !== 1 ||
     !Array.isArray(include) ||
+    include.length !== releaseJobs.length ||
     include.map(releaseJobName).toSorted().join('\n') !== releaseJobs.join('\n')
   ) {
     throw new CliError('Conduit release matrix must be exactly macOS arm64 plus Windows x64 NSIS')
@@ -781,8 +782,11 @@ const ensureWorkflow = (deps: ReleaseCliDeps): void => {
 }
 
 const releaseJobName = (entry: unknown): string => {
-  return isRecord(entry) && Object.keys(entry).join(',') === 'platform,args'
-    ? `release (${Object.values(entry).join(', ')})`
+  return isRecord(entry) &&
+    Object.keys(entry).join(',') === 'platform,args' &&
+    typeof entry.platform === 'string' &&
+    typeof entry.args === 'string'
+    ? `release (${entry.platform}, ${entry.args})`
     : ''
 }
 
