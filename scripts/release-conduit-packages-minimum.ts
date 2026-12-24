@@ -78,12 +78,17 @@ export function checkNoWebview(log: string): void {
     check(change === undefined, `the section for WebView2 does more than look for it: ${change ?? ''}`)
   }
 
-  const brought = lines.find((line) => {
-    // `makensis` lists each plugin there is, as `- NSISdl::download`
-    return /go\.microsoft\.com|MicrosoftEdge\w*\.exe|^(?!- ).*NSISdl::|^File: .*(?:NSISdl|WebView2)|^Exec\w*: .*(?:webview2|EdgeUpdate)/i.test(
-      line,
-    )
-  })
+  // `makensis` starts with a list of every plugin there is, as `+ NSISdl::download`. A call is said without its plugin.
+  const catalog = /^Processing default plugins: ".+"\n(?:\+ \w+::\w+\n)*/m
+  const brought = lines
+    .join('\n')
+    .replace(catalog, '')
+    .split('\n')
+    .find((line) => {
+      return /go\.microsoft\.com|MicrosoftEdge\w*\.exe|NSISdl::|^Plugin command: download|^File: .*(?:NSISdl|WebView2)|^Exec\w*: .*(?:webview2|EdgeUpdate)/i.test(
+        line,
+      )
+    })
 
   check(brought === undefined, `the installer brings WebView2: ${brought ?? ''}`)
 }

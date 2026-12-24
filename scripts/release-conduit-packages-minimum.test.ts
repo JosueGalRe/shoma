@@ -322,8 +322,27 @@ StrCmp "$Webview2Version" "" equal=, nonequal=_LogicLib_Else_1
 IntCmp $UpdateMode:1 equal=_LogicLib_Else_2, < , >
 SectionEnd
 `
-  const plugins = 'Processing plugin dlls: "Plugins/x86-unicode/*.dll"\n - NSISdl::download\n'
-  const template = log.replace(banner, `${banner}${plugins}`).replace(install, looks + install)
+  // As the first installer's log has them, with fewer plugins and other paths
+  const catalog = String.raw`Processing default plugins: "C:\NSIS\Plugins\x86-unicode\*.dll"
+ + Math::Script
+ + NSISdl::download
+ + NSISdl::download_quiet
+ + nsDialogs::Create
+`
+  const plugins = String.raw`${catalog}
+!define: "MUI_INSERT_NSISCONF"=""
+
+Processing script file: "C:\conduit\installer.nsi" (UTF8)
+Processing default plugins: "C:\NSIS\Plugins\x86-unicode\*.dll"
+
+!addplugindir: "C:\nsis_tauri_utils\x86-unicode"
+ + nsis_tauri_utils::RunAsUser
+`
+  const template = log
+    .replace(banner, () => {
+      return `${banner}${plugins}`
+    })
+    .replace(install, looks + install)
 
   test('is only looked for in the registry', () => {
     expect(webviewErrorsOf(template)).toEqual(['', ''])
@@ -338,6 +357,10 @@ SectionEnd
       `Delete: "${setup}"`,
       `File: "MicrosoftEdgeWebview2Setup.exe"->"${setup}"`,
       String.raw`File: "NSISdl.dll"->"$PLUGINSDIR\NSISdl.dll"`,
+      String.raw`File: "NSISdl.dll"->"$PLUGINSDIR\NSISdl.dll" 15360 bytes`,
+      // How a call is said, without its plugin
+      'Plugin command: download https://example.com/setup.exe setup.exe',
+      'Plugin command: download_quiet https://example.com/setup.exe setup.exe',
       `Plugin command: NSISdl::download https://go.microsoft.com/fwlink/p/?LinkId=2124703 ${setup}`,
       'ExecWait: "$Webview2InstallerPath /silent /install" (->$Webview2InstallExitCode)',
       'ExecWait: ""$EdgeUpdatePath" /install appguid={F3017226}&needsadmin=true" (->$Webview2InstallExitCode)',
@@ -354,6 +377,27 @@ SectionEnd
         for (const error of webviewErrorsOf(wrong)) {
           expect(error).toContain('WebView2')
         }
+      }
+    }
+
+    // Only the first list, whole and as it's written, says what there is instead of what's used
+    for (const [from, to] of [
+      [' + NSISdl::download\n', ' - NSISdl::download\n'],
+      [' + NSISdl::download\n', ' + NSISdl::download https://example.com/setup.exe\n'],
+      [' + NSISdl::download\n', '\n + NSISdl::download\n'],
+      [catalog, catalog.replace(/^.*\n/, '')],
+      [catalog, catalog + catalog],
+      [' + nsis_tauri_utils::RunAsUser\n', ' + NSISdl::download\n'],
+      ['SetOutPath: "$INSTDIR"\n', 'SetOutPath: "$INSTDIR"\n + NSISdl::download\n'],
+    ] as const) {
+      const wrong = template.replace(from, () => {
+        return to
+      })
+
+      expect(wrong).not.toBe(template)
+
+      for (const error of webviewErrorsOf(wrong)) {
+        expect(error).toContain('the installer brings WebView2: ')
       }
     }
 
