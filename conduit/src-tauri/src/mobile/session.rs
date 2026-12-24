@@ -539,7 +539,7 @@ fn machine_name() -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::rift::hub::{LifecycleEvent, PeerHandlerFactory, RiftHubClient};
     use futures::{FutureExt, SinkExt, StreamExt};
@@ -572,7 +572,7 @@ mod tests {
     }
 
     /// Runs `test` as `tokio::test` does, with the devices file for itself
-    fn with_test_devices(test: impl Future<Output = ()>) {
+    pub(crate) fn with_test_devices(test: impl Future<Output = ()>) {
         let _guard = persistence::device_path_test_guard();
         tokio::runtime::Builder::new_current_thread()
             .enable_all()

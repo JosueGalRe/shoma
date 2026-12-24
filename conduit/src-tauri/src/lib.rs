@@ -1,5 +1,6 @@
 pub mod approvals;
 pub mod crypto;
+pub mod host;
 pub mod installation;
 pub mod lcu;
 pub mod live_client;

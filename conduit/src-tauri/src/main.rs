@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use conduit::{approvals, installation, manager, persistence, webview_window};
+use conduit::{
+    approvals, host::TauriHost, installation, manager, persistence, webview_window,
+};
 use tauri::Manager;
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
@@ -383,7 +385,8 @@ fn main() {
 
             tray::setup_tray(app.handle())?;
             let connection_manager = manager::ConnectionManager::with_urls(
-                app.handle().clone(),
+                TauriHost(app.handle().clone()),
+                app.state::<approvals::Approvals>().inner().clone(),
                 hub_http_url.clone(),
                 hub_ws_url.clone(),
                 loom_web_url.clone(),
@@ -402,7 +405,7 @@ fn main() {
                     tracing::error!("failed to register Rift access code on startup: {error}");
                 }
             });
-            connection_manager.spawn();
+            tauri::async_runtime::spawn(connection_manager.run());
             #[cfg(desktop)]
             spawn_daily_update_check(app.handle().clone());
             Ok(())

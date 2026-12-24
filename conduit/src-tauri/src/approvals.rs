@@ -6,63 +6,46 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{json, Value};
-use tauri::{AppHandle, Manager, Runtime};
+use serde_json::json;
 use tokio::sync::{oneshot, Notify};
 
-use crate::webview_window;
+use crate::host::Host;
 
 pub const REQUESTED: &str = "device-approval-requested";
 pub const EXPIRED: &str = "device-approval-expired";
 const TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Asks the user in the main window, the native one or the webview's, and waits for the answer. `notify` announces it
-/// outside the window.
-pub async fn request<R: Runtime>(
-    app: &AppHandle<R>,
+/// Asks the user in the main window, which `host` has, and waits for the answer. `notify` announces it outside the
+/// window.
+pub async fn request(
+    host: &dyn Host,
+    approvals: &Approvals,
     device: &str,
     browser: &str,
     notify: impl FnOnce(),
 ) -> bool {
     let requested = |id: &str| {
         let request = json!({ "approvalId": id, "device": device, "browser": browser });
-        // Before the notification, which could otherwise come between the window and the focus
-        if !webview_window::is_native(app) {
-            if let Some(window) = app.get_webview_window("main") {
-                webview_window::bring_to_front(&window.as_ref().window());
-            }
-        }
+        host.approval_coming();
         notify();
-        tell(app, REQUESTED, request);
+        host.send_approval(REQUESTED, request);
     };
-    let approvals = app.state::<Approvals>();
-    let _leaves_the_window = LeavesTheWindow(app);
+    let _tells_its_end = TellsItsEnd(host);
 
     approvals
-        .ask(TIMEOUT, requested, |id| tell(app, EXPIRED, json!(id)))
+        .ask(TIMEOUT, requested, |id| {
+            host.send_approval(EXPIRED, json!(id))
+        })
         .await
 }
 
-/// Once a request is over, however it ends, the native window goes back to how it was
-struct LeavesTheWindow<'a, R: Runtime>(&'a AppHandle<R>);
+/// The host hears that a request is over however it ends, a cancelled one included
+struct TellsItsEnd<'a>(&'a dyn Host);
 
-impl<R: Runtime> Drop for LeavesTheWindow<'_, R> {
+impl Drop for TellsItsEnd<'_> {
     fn drop(&mut self) {
-        #[cfg(native_window)]
-        crate::native::request_over(self.0);
-        #[cfg(not(native_window))]
-        let _ = self.0;
+        self.0.approval_over();
     }
-}
-
-/// Only the main window hears of a request, so it's drawn and answered in one place
-fn tell<R: Runtime>(app: &AppHandle<R>, event: &str, payload: Value) {
-    #[cfg(native_window)]
-    if webview_window::is_native(app) {
-        return crate::native::send_approval(app, event, payload);
-    }
-
-    webview_window::send(app, event, payload);
 }
 
 #[derive(Clone, Default)]

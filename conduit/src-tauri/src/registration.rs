@@ -101,7 +101,7 @@ impl Registration {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{
         sync::{
             atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -119,17 +119,17 @@ mod tests {
     use super::*;
 
     /// The stored files are one per process
-    static STORAGE: Mutex<()> = Mutex::const_new(());
+    pub(crate) static STORAGE: Mutex<()> = Mutex::const_new(());
 
     /// A relay that gives a different code each time, the first one late
-    struct Relay {
-        url: String,
+    pub(crate) struct Relay {
+        pub(crate) url: String,
         registered: Arc<AtomicUsize>,
         accepts_tokens: Arc<AtomicBool>,
     }
 
     impl Relay {
-        async fn start() -> Self {
+        pub(crate) async fn start() -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
             let registered = Arc::new(AtomicUsize::new(0));
@@ -169,10 +169,10 @@ mod tests {
         }
     }
 
-    struct CleanInstall(std::path::PathBuf);
+    pub(crate) struct CleanInstall(std::path::PathBuf);
 
     impl CleanInstall {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let dir = std::env::temp_dir().join(format!("conduit-test-{}", uuid::Uuid::new_v4()));
             persistence::set_config_dir_override(Some(dir.clone()));
             Self(dir)

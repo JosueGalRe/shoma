@@ -4,17 +4,16 @@ use reqwest::Client;
 use rsa::PrivateKey;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_notification::NotificationExt;
 use thiserror::Error;
 use tokio::{
     sync::{mpsc, watch, Mutex},
-    task::JoinHandle,
+    task::{JoinHandle, JoinSet},
 };
 
 use crate::{
     approvals::{self, Approvals},
     crypto::CryptoError,
+    host::Host,
     lcu::{
         http::LcuHttpClient,
         lockfile::{self, LockfileEvent, LockfileInfo},
@@ -41,7 +40,8 @@ pub struct ConnectionManager {
 }
 
 struct ConnectionManagerInner {
-    app: AppHandle,
+    host: Arc<dyn Host>,
+    approvals: Approvals,
     registration: Registration,
     hub_http_url: String,
     hub_ws_url: String,
@@ -68,6 +68,8 @@ struct ConnectionState {
     lcu_websocket: Option<LcuWebSocketClient>,
     rift_hub: Option<RiftHubClient>,
     rift_events_task: Option<JoinHandle<()>>,
+    /// Passes the sessions' replies on to the hub. It has both ends of them, so it only ends when it's dropped.
+    rift_replies: JoinSet<()>,
     /// The reconnection scheduled
     reconnect: Option<u64>,
     last_reconnect: u64,
@@ -174,12 +176,19 @@ struct RegisterResponse {
 }
 
 impl ConnectionManager {
-    pub fn new(app: AppHandle) -> Self {
-        Self::with_urls(app, default_hub_http_url(), default_hub_ws_url(), default_loom_web_url())
+    pub fn new(host: impl Host, approvals: Approvals) -> Self {
+        Self::with_urls(
+            host,
+            approvals,
+            default_hub_http_url(),
+            default_hub_ws_url(),
+            default_loom_web_url(),
+        )
     }
 
     pub fn with_urls(
-        app: AppHandle,
+        host: impl Host,
+        approvals: Approvals,
         hub_http_url: impl Into<String>,
         hub_ws_url: impl Into<String>,
         loom_web_url: impl Into<String>,
@@ -192,7 +201,8 @@ impl ConnectionManager {
 
         Self {
             inner: Arc::new(ConnectionManagerInner {
-                app,
+                host: Arc::new(host),
+                approvals,
                 registration: Registration::new(http_client, hub_http_url.clone()),
                 hub_http_url,
                 hub_ws_url: hub_ws_url.into(),
@@ -204,10 +214,6 @@ impl ConnectionManager {
                 events_tx: Mutex::new(None),
             }),
         }
-    }
-
-    pub fn spawn(self) -> tauri::async_runtime::JoinHandle<()> {
-        tauri::async_runtime::spawn(async move { self.run().await })
     }
 
     pub async fn connection_snapshot(&self) -> ConnectionSnapshot {
@@ -232,7 +238,8 @@ impl ConnectionManager {
             .await
     }
 
-    async fn run(self) {
+    /// Follows the League client until the process ends
+    pub async fn run(self) {
         let (events_tx, mut events_rx) = mpsc::unbounded_channel();
         *self.inner.events_tx.lock().await = Some(events_tx.clone());
         let watcher_tx = events_tx.clone();
@@ -372,7 +379,8 @@ impl ConnectionManager {
         tracing::info!("connected to Rift hub");
 
         let hub_for_replies = hub.clone();
-        tokio::spawn(async move {
+        let mut replies = JoinSet::new();
+        replies.spawn(async move {
             while let Some((peer_id, payload)) = reply_rx.recv().await {
                 tracing::info!(
                     peer_id,
@@ -391,6 +399,7 @@ impl ConnectionManager {
         state.rift_events_task = Some(tokio::spawn(async move {
             events_manager.handle_rift_events(connection, events_rx).await;
         }));
+        state.rift_replies = replies;
         state.rift_hub = Some(hub.clone());
         state.reconnect_attempt = 0;
         state.conduit.reconnect_attempt = 0;
@@ -399,7 +408,7 @@ impl ConnectionManager {
         state.conduit.error = None;
 
         if state.is_new_launch {
-            show_connected_notification(&self.inner.app);
+            show_connected_notification(&*self.inner.host);
             state.is_new_launch = false;
         }
         drop(state);
@@ -443,7 +452,7 @@ impl ConnectionManager {
                 }) as std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
             };
 
-            let devices_app = manager.inner.app.clone();
+            let devices_host = manager.inner.host.clone();
             let live_client: Arc<dyn MobileHttpClient> = live_client.clone();
             let session = Arc::new(
                 MobileSession::with_approval_callback(
@@ -453,9 +462,9 @@ impl ConnectionManager {
                     send,
                     approval,
                 )
-                .with_approvals(manager.inner.app.state::<Approvals>().inner().clone())
+                .with_approvals(manager.inner.approvals.clone())
                 .on_device_approved(move || {
-                    announce_devices(&devices_app);
+                    announce_devices(&*devices_host);
                 }),
             );
             let events_session = Arc::clone(&session);
@@ -620,7 +629,7 @@ impl ConnectionManager {
         };
         let _ = self
             .inner
-            .app
+            .host
             .emit("connection-state-changed", json!({ "state": state }));
     }
 
@@ -636,36 +645,37 @@ impl ConnectionManager {
     fn emit_access_code_changed(&self, code: &str) {
         let _ = self
             .inner
-            .app
+            .host
             .emit("access-code-changed", json!({ "code": code }));
     }
 
     fn emit_access_code_generating(&self) {
         let _ = self
             .inner
-            .app
+            .host
             .emit("access-code-generating", json!({ "generating": true }));
     }
 
     async fn request_device_approval(&self, device: &str, browser: &str) -> bool {
-        let app = &self.inner.app;
+        let ConnectionManagerInner {
+            host, approvals, ..
+        } = &*self.inner;
+
         let notify = || {
-            let _ = app
-                .notification()
-                .builder()
-                .title("Sho'ma - Device Connection")
-                .body(format!("Device '{device}' ({browser}) wants to connect."))
-                .show();
+            host.notify(
+                "Sho'ma - Device Connection",
+                &format!("Device '{device}' ({browser}) wants to connect."),
+            );
         };
 
-        approvals::request(app, device, browser, notify).await
+        approvals::request(&**host, approvals, device, browser, notify).await
     }
 
     /// Forgets the device, which has to ask again, and ends its sessions
     pub async fn revoke_device(&self, identity: &str) -> persistence::Result<()> {
         persistence::revoke_device(identity)?;
         self.disconnect_device(identity).await;
-        announce_devices(&self.inner.app);
+        announce_devices(&*self.inner.host);
 
         Ok(())
     }
@@ -686,8 +696,8 @@ impl ConnectionManager {
 }
 
 /// The open device lists read them again
-fn announce_devices(app: &AppHandle) {
-    if let Err(error) = app.emit("approved-devices-changed", ()) {
+fn announce_devices(host: &dyn Host) {
+    if let Err(error) = host.emit("approved-devices-changed", Value::Null) {
         tracing::error!(%error, "failed to announce the approved devices");
     }
 }
@@ -709,6 +719,7 @@ impl ConnectionState {
         self.connection = None;
         self.rift_hub = None;
         self.rift_events_task = None;
+        self.rift_replies = JoinSet::new();
         self.lcu_websocket = None;
         self.lcu_http = None;
         self.live_client = None;
@@ -872,22 +883,175 @@ fn default_loom_web_url() -> String {
     std::env::var(LOOM_WEB_URL_ENV).unwrap_or_else(|_| DEFAULT_LOOM_WEB_URL.to_string())
 }
 
-fn show_connected_notification(app: &AppHandle) {
-    let _ = app
-        .notification()
-        .builder()
-        .title("Sho'ma Conduit")
-        .body("Connected to League. Click here for instructions on how to control your League client from your phone.")
-        .show();
+fn show_connected_notification(host: &dyn Host) {
+    host.notify(
+        "Sho'ma Conduit",
+        "Connected to League. Click here for instructions on how to control your League client from your phone.",
+    );
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use futures::StreamExt;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+    use tokio_tungstenite::accept_async;
+
+    use super::*;
+    use crate::{
+        host::tests::{Recorder, Seen},
+        mobile::session::tests::with_test_devices,
+        registration::tests::{CleanInstall, Relay, STORAGE},
+    };
+
+    const SOON: Duration = Duration::from_secs(5);
+
+    async fn next(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Option<Seen> {
+        tokio::time::timeout(SOON, seen.recv())
+            .await
+            .expect("nothing happened")
+    }
+
+    fn emitted(event: &str, payload: Value) -> Option<Seen> {
+        Some(Seen::Emitted(event.into(), payload))
+    }
+
+    fn connection(relay: &str, error: Option<&str>) -> Option<Seen> {
+        let state =
+            json!({ "relay": relay, "lcu": "connected", "error": error, "reconnect_attempt": 0 });
+        emitted("connection-state-changed", json!({ "state": state }))
+    }
+
+    /// A relay's socket for one connection after another, each until `hang_up`
+    async fn hub(hang_up: Arc<tokio::sync::Notify>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/conduit", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let mut socket = accept_async(stream).await.unwrap();
+                tokio::select! {
+                    () = hang_up.notified() => {}
+                    () = async { while socket.next().await.is_some() {} } => {}
+                }
+            }
+        });
+
+        url
+    }
+
+    /// All it does with no app: only what it tells the host counts
+    #[test]
+    fn it_connects_without_an_app_and_tells_its_host_in_order() {
+        with_test_devices(async {
+            let _storage = STORAGE.lock().await;
+            let _install = CleanInstall::new();
+            let relay = Relay::start().await;
+            let hang_up = Arc::new(tokio::sync::Notify::new());
+            let (host, mut seen) = Recorder::new();
+            let manager = ConnectionManager::with_urls(
+                host,
+                Approvals::default(),
+                relay.url.clone(),
+                hub(hang_up.clone()).await,
+                "https://loom.example",
+            );
+            let code = |code| emitted("access-code-changed", json!({ "code": code }));
+
+            manager.ensure_registered_access_code().await.unwrap();
+            assert_eq!(
+                next(&mut seen).await,
+                emitted("access-code-generating", json!({ "generating": true }))
+            );
+            assert_eq!(next(&mut seen).await, code("000001"));
+
+            // The notification comes with the first connection to a client, and not with the ones after it drops
+            for is_first in [true, false] {
+                let http = Arc::new(LcuHttpClient::new(lockfile_info()).unwrap());
+                let live = Arc::new(LiveClientHttpClient::new().unwrap());
+                manager.connect_to_rift(http, live).await.unwrap();
+                assert_eq!(next(&mut seen).await, code("000001"));
+                if is_first {
+                    let Some(Seen::Notified(title, body)) = next(&mut seen).await else {
+                        panic!("it connected without a notification");
+                    };
+                    assert_eq!(title, "Sho'ma Conduit");
+                    assert!(body.starts_with("Connected to League."), "{body}");
+                }
+                assert_eq!(next(&mut seen).await, connection("connected", None));
+
+                hang_up.notify_one();
+                assert_eq!(
+                    next(&mut seen).await,
+                    connection("waiting", Some("relay_unreachable"))
+                );
+            }
+
+            manager.revoke_device("phone").await.unwrap();
+            assert_eq!(
+                next(&mut seen).await,
+                emitted("approved-devices-changed", Value::Null)
+            );
+
+            // Once its connections are gone nothing keeps the host
+            drop(manager);
+            assert_eq!(next(&mut seen).await, None);
+        });
+    }
+
+    /// The window before the notification, and the notification before the request, whatever its end
+    #[tokio::test(start_paused = true)]
+    async fn a_device_asks_through_the_host_until_its_request_is_over() {
+        let (host, mut seen) = Recorder::new();
+        let approvals = Approvals::default();
+        let url = "http://127.0.0.1:0";
+        let manager = ConnectionManager::with_urls(host, approvals.clone(), url, url, url);
+        let requested = |seen: &mut mpsc::UnboundedReceiver<Seen>| {
+            assert_eq!(seen.try_recv(), Ok(Seen::Coming));
+            let title = "Sho'ma - Device Connection".to_string();
+            let body = "Device 'iPhone' (Safari) wants to connect.".to_string();
+            assert_eq!(seen.try_recv(), Ok(Seen::Notified(title, body)));
+            let Ok(Seen::Approval(event, request)) = seen.try_recv() else {
+                panic!("nobody was asked");
+            };
+            assert_eq!(event, approvals::REQUESTED);
+            assert_eq!(
+                (&request["device"], &request["browser"]),
+                (&json!("iPhone"), &json!("Safari"))
+            );
+            request["approvalId"].as_str().unwrap().to_string()
+        };
+        let expired = |id: String| Ok(Seen::Approval(approvals::EXPIRED.into(), id.into()));
+
+        for approved in [true, false] {
+            let mut request = Box::pin(manager.request_device_approval("iPhone", "Safari"));
+            assert!(futures::poll!(&mut request).is_pending());
+            assert!(approvals.resolve(&requested(&mut seen), approved));
+            assert_eq!(request.await, approved);
+            assert_eq!(seen.try_recv(), Ok(Seen::Over));
+        }
+
+        // Nobody answers
+        assert!(!manager.request_device_approval("iPhone", "Safari").await);
+        let id = requested(&mut seen);
+        assert_eq!(seen.try_recv(), expired(id));
+        assert_eq!(seen.try_recv(), Ok(Seen::Over));
+
+        // The phone goes
+        let mut request = Box::pin(manager.request_device_approval("iPhone", "Safari"));
+        assert!(futures::poll!(&mut request).is_pending());
+        drop(request);
+        let id = requested(&mut seen);
+        assert_eq!(seen.try_recv(), expired(id));
+        assert_eq!(seen.try_recv(), Ok(Seen::Over));
+
+        // An update is being installed: the user hears of nothing
+        let _closed = approvals.close().await;
+        assert!(!manager.request_device_approval("iPhone", "Safari").await);
+        assert_eq!(seen.try_recv(), Ok(Seen::Over));
+        assert!(seen.try_recv().is_err());
+    }
 
     #[test]
     fn reconnect_delay_exponential_backoff() {

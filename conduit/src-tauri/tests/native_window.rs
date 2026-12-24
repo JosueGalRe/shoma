@@ -1407,6 +1407,7 @@ fn the_view_says_it_has_drawn_only_after_the_platform_mounts_it() {
 mod delivery {
     use conduit::{
         approvals::{self, Approvals},
+        host::TauriHost,
         native::{self, answer_approval, app_hiding},
         webview_window::{self, Requests, Startup},
     };
@@ -1417,7 +1418,7 @@ mod delivery {
     use tauri::{
         test::{mock_app, MockRuntime},
         window::WindowBuilder,
-        App, Listener, Manager,
+        App, AppHandle, Listener, Manager,
     };
 
     use super::*;
@@ -1451,9 +1452,16 @@ mod delivery {
         heard
     }
 
+    /// As the manager asks for a device, with `notify` in place of its notification
+    async fn request(app: &AppHandle<MockRuntime>, notify: impl FnOnce()) -> bool {
+        let host = TauriHost(app.clone());
+        let approvals = app.state::<Approvals>();
+        approvals::request(&host, &approvals, "iPhone", "Safari", notify).await
+    }
+
     fn asked(app: &App<MockRuntime>) -> tokio::task::JoinHandle<bool> {
         let handle = app.handle().clone();
-        tokio::spawn(async move { approvals::request(&handle, "iPhone", "Safari", || {}).await })
+        tokio::spawn(async move { request(&handle, || {}).await })
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1655,7 +1663,7 @@ mod delivery {
 
         // Nor does its word, or one asked for after it, bring the next one's, registered but not drawn yet
         let view = std::cell::RefCell::new(view);
-        let request = approvals::request(app.handle(), "iPhone", "Safari", || {
+        let request = request(app.handle(), || {
             assert!(app.state::<Approvals>().is_waiting());
             native::presentable(app.handle(), &revision);
             view.borrow_mut().settle();
@@ -1675,7 +1683,7 @@ mod delivery {
     #[tokio::test(start_paused = true)]
     async fn a_hidden_window_hides_again_when_nobody_answers() {
         let (view, app) = hidden();
-        let request = approvals::request(app.handle(), "iPhone", "Safari", || {
+        let request = request(app.handle(), || {
             assert!(!on_screen(&app));
         });
         assert!(!request.await);
@@ -1810,7 +1818,7 @@ mod delivery {
         let before = requested.clone();
         let answer = tokio::spawn(async move {
             let notify = || assert!(before.lock().unwrap().is_empty(), "asked before notifying");
-            approvals::request(&handle, "iPhone", "Safari", notify).await
+            request(&handle, notify).await
         });
         tokio::time::timeout(GONE, async {
             while requested.lock().unwrap().is_empty() {

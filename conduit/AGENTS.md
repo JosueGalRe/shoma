@@ -15,6 +15,7 @@ conduit/
 │   │   ├── main.rs           # Entry: Tauri builder + plugin registration
 │   │   ├── lib.rs            # App library exports
 │   │   ├── manager.rs        # Connection lifecycle orchestrator
+│   │   ├── host.rs           # What the manager needs from the app, and Tauri's
 │   │   ├── crypto.rs         # RSA keypair generation
 │   │   ├── protocol.rs       # Mobile frame protocol
 │   │   ├── persistence.rs    # Settings + approved-devices storage
@@ -70,6 +71,7 @@ conduit/
 
 - **LCU runtime:** use `LcuHttpClient` and `LcuWebSocketClient` from `lcu/http.rs` and `lcu/websocket.rs` for production LCU traffic. These use lockfile credentials directly.
 - **Lockfile watcher:** `lcu/lockfile.rs` is active and drives the connect/reconnect lifecycle.
+- **The connection knows no Tauri:** `manager.rs`, `approvals.rs` and what they use reach the app only through `host::Host` (events, notifications, the approval's window) and get their `Approvals` as an argument; `TauriHost` is the only implementation outside the tests. It's how Conduit leaves Tauri for a host of its own, so keep it that way. Commands and `native/` still take the manager from Tauri's state.
 - **Verification:** run `cargo test` from `conduit/src-tauri` after Rust changes.
 - **Tests and storage:** in unit tests `persistence` panics unless the test sets its own directory (`set_config_dir_override`). `tests/` links the library without that guard, so nothing there may store: it would write to the user's own `Shoma` directory (`dirs` ignores `XDG_CONFIG_HOME` on macOS and Windows).
 - **Antivirus:** Conduit is unsigned, autostarts and takes remote commands, so Defender's ML watches it closely. Never spawn processes (PowerShell, `cmd`, `wmic`) from the lockfile poll: a hidden PowerShell every 2s got 0.2.1 quarantined as `Behavior:Win32/DefenseEvasion.A!ml`. Don't use `sysinfo` on Windows either: it opens every process, LSASS included, with `PROCESS_VM_READ`. `running_process_exe` in `lcu/lockfile.rs` uses a Toolhelp32 snapshot instead. To see what Defender saw, check the `Microsoft-Windows-Windows Defender/Operational` events (1116/1117) and `C:\ProgramData\Microsoft\Windows Defender\Support\MPLog-*.log` (UTF-16, timestamps in UTC; look for `tainted` and `DETECTIONEVENT`).
