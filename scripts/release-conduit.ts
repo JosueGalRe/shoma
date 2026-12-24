@@ -6,11 +6,13 @@ import {
   bumpVersion,
   filterConduitCommits,
   findLatestValidTag,
+  findUpdaterPackages,
   generateChangelogEntry,
   groupChangelogCommits,
   insertChangelogEntry,
   parseConduitTag,
   planVersionFileUpdates,
+  releaseRepo,
   validateLatestJson,
   type CommitInfo,
   type VersionBump,
@@ -408,7 +410,7 @@ const verifyReleaseAssets = (tag: string, version: string, deps: ReleaseCliDeps)
   const result = runRequired(
     deps,
     'gh',
-    ['release', 'view', tag, '--json', 'tagName,isDraft,isPrerelease,assets,url'],
+    ['release', 'view', tag, '--repo', releaseRepo, '--json', 'tagName,isDraft,isPrerelease,assets,url'],
     `gh release view ${tag}` ,
   )
   const release = parseGitHubReleaseSummary(JSON.parse(result.stdout))
@@ -425,24 +427,33 @@ const verifyReleaseAssets = (tag: string, version: string, deps: ReleaseCliDeps)
     throw new CliError(`GitHub release ${tag} must not be a prerelease`)
   }
 
-  const assetNames = release.assets.map((asset) => asset.name)
-  const missingSuffixes = ['_aarch64.dmg', '_aarch64.app.tar.gz.sig', '_x64-setup.exe', '_x64-setup.exe.sig', 'latest.json'].filter((suffix) => {
-    return !assetNames.some((name) => name.endsWith(suffix))
-  })
+  const { errors, packages } = findUpdaterPackages(
+    release.assets.map((asset) => {
+      return asset.name
+    }),
+    version,
+  )
 
-  if (missingSuffixes.length > 0) {
-    throw new CliError(`GitHub release ${tag} is missing required assets: ${missingSuffixes.join(', ')}`)
+  if (errors.length > 0) {
+    throw new CliError(`GitHub release ${tag} doesn't have the required assets: ${errors.join('; ')}`)
   }
 
-  const latestJsonDir = `/tmp/shoma-conduit-release-${version}`
-  runReleaseCommand(
-    deps,
-    'gh',
-    ['release', 'download', tag, '--pattern', 'latest.json', '--dir', latestJsonDir],
-    `gh release download ${tag} --pattern latest.json`,
-  )
-  const latestJson: unknown = JSON.parse(deps.readText(`${latestJsonDir}/latest.json`))
-  const validation = validateLatestJson(latestJson, version)
+  // To its output, so that no file is left in the way of the next time
+  const download = (name: string): string => {
+    return runReleaseCommand(
+      deps,
+      'gh',
+      ['release', 'download', tag, '--repo', releaseRepo, '--pattern', name, '--output', '-'],
+      `gh release download ${tag} --pattern ${name}`,
+    ).stdout
+  }
+
+  const latestJson: unknown = JSON.parse(download('latest.json'))
+  const signatures = {
+    macos: download(`${packages.macos}.sig`).trim(),
+    windows: download(`${packages.windows}.sig`).trim(),
+  }
+  const validation = validateLatestJson(latestJson, { packages, signatures, tag, version })
 
   if (!validation.ok) {
     throw new CliError(`latest.json validation failed: ${validation.errors.join('; ')}`)

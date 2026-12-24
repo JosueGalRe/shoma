@@ -26,10 +26,32 @@ interface Semver {
   patch: number
 }
 
-interface LatestJsonPlatform {
-  url?: unknown
-  signature?: unknown
+/** The packages Conduit updates with. The DMG is only for installing by hand. */
+export interface UpdaterPackages {
+  readonly macos: string
+  readonly windows: string
 }
+
+export interface ExpectedRelease {
+  readonly tag: string
+  readonly version: string
+  readonly packages: UpdaterPackages
+  /** What each package's `.sig` says */
+  readonly signatures: UpdaterPackages
+}
+
+export const releaseRepo = 'JosueGalRe/shoma'
+
+/** Each client takes the name with its kind of package first, and the other one without it: both must be the same */
+const updaterPlatforms = [
+  { name: 'darwin-aarch64', system: 'macos' },
+  { name: 'darwin-aarch64-app', system: 'macos' },
+  { name: 'windows-x86_64', system: 'windows' },
+  { name: 'windows-x86_64-nsis', system: 'windows' },
+] as const
+
+/** As the producer writes it: `2026-11-17T17:39:01.880Z` */
+const utcDatePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/
 
 const semverPartPattern = String.raw`(0|[1-9]\d*)`
 const conduitTagPattern = new RegExp(String.raw`^conduit-v${semverPartPattern}\.${semverPartPattern}\.${semverPartPattern}$`)
@@ -166,36 +188,81 @@ export function planVersionFileUpdates(nextVersion: string): FileUpdate[] {
   ]
 }
 
-export function validateLatestJson(json: unknown, expectedVersion: string): { ok: boolean; errors: string[] } {
+/** The names GitHub gives the assets: a dot where Tauri's have a space, and no version in the macOS package's */
+export function findUpdaterPackages(assetNames: string[], version: string): { errors: string[]; packages: UpdaterPackages } {
+  const packages = {
+    macos: 'Shoma.Conduit_aarch64.app.tar.gz',
+    windows: `Shoma.Conduit_${version}_x64-setup.exe`,
+  }
+  const installables = [packages.macos, packages.windows, `Shoma.Conduit_${version}_aarch64.dmg`]
+  const errors: string[] = []
+
+  for (const name of [...installables, `${packages.macos}.sig`, `${packages.windows}.sig`, 'latest.json']) {
+    if (!assetNames.includes(name)) {
+      errors.push(`${name} is missing`)
+    }
+  }
+
+  for (const name of assetNames) {
+    if (/\.(?:app\.tar\.gz|dmg|exe)$/i.test(name) && !installables.includes(name)) {
+      errors.push(`${name} is not one of Conduit ${version}`)
+    }
+  }
+
+  return { errors, packages }
+}
+
+export function validateLatestJson(json: unknown, expected: ExpectedRelease): { ok: boolean; errors: string[] } {
   const errors: string[] = []
 
   if (!isRecord(json)) {
     return { errors: ['latest.json must be an object'], ok: false }
   }
 
-  if (json.version !== expectedVersion) {
-    errors.push(`version must be ${expectedVersion}`)
+  // The clients read either name, and refuse a manifest with both
+  if (json.version !== undefined && json.name !== undefined) {
+    errors.push('version and its alias name must not come together')
+  } else if ((json.version ?? json.name) !== expected.version) {
+    errors.push(`version must be ${expected.version}`)
+  }
+
+  // The clients do without them, but one of another type makes them refuse the whole manifest
+  if (!isAbsent(json.notes) && typeof json.notes !== 'string') {
+    errors.push('notes must be a string')
+  }
+
+  if (!isAbsent(json.pub_date) && !isUtcDate(json.pub_date)) {
+    errors.push('pub_date must be a real date like 2026-11-17T17:39:01.880Z')
+  }
+
+  // Tauri's updater reads them even with platforms
+  for (const field of ['url', 'signature']) {
+    if (Object.hasOwn(json, field)) {
+      errors.push(`${field} must only be in each platform`)
+    }
   }
 
   if (!isRecord(json.platforms)) {
     errors.push('platforms must be an object')
 
-    return { errors, ok: errors.length === 0 }
+    return { errors, ok: false }
   }
 
-  validatePlatform(json.platforms, 'darwin-aarch64', errors)
+  const published: string[] = updaterPlatforms.map(({ name }) => {
+    return name
+  })
 
-  const hasWindowsKey = isRecord(json.platforms['windows-x86_64']) || isRecord(json.platforms['windows-x86_64-nsis'])
-
-  if (!hasWindowsKey) {
-    errors.push('platforms.windows-x86_64 or platforms.windows-x86_64-nsis is required')
-  } else {
-    if (isRecord(json.platforms['windows-x86_64'])) {
-      validatePlatform(json.platforms, 'windows-x86_64', errors)
+  for (const platform of Object.keys(json.platforms)) {
+    if (!published.includes(platform)) {
+      errors.push(`platforms.${platform} is not one Conduit is published for`)
     }
+  }
 
-    if (isRecord(json.platforms['windows-x86_64-nsis'])) {
-      validatePlatform(json.platforms, 'windows-x86_64-nsis', errors)
+  for (const { name, system } of updaterPlatforms) {
+    const url = `https://github.com/${releaseRepo}/releases/download/${expected.tag}/${encodeURIComponent(expected.packages[system])}`
+
+    for (const error of validatePlatform(json.platforms[name], url, expected.signatures[system])) {
+      errors.push(`platforms.${name}${error}`)
     }
   }
 
@@ -332,26 +399,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function validatePlatform(platforms: Record<string, unknown>, platform: string, errors: string[]): void {
-  const value = platforms[platform]
+/** The clients take `null` for one that isn't there */
+function isAbsent(value: unknown): boolean {
+  return value === undefined || value === null
+}
 
-  if (!isRecord(value)) {
-    errors.push(`platforms.${platform} is required`)
-
-    return
+function isUtcDate(value: unknown): boolean {
+  if (typeof value !== 'string' || !utcDatePattern.test(value)) {
+    return false
   }
 
-  const entry: LatestJsonPlatform = value
+  const date = new Date(value)
 
-  if (typeof entry.url !== 'string' || entry.url.length === 0) {
-    errors.push(`platforms.${platform}.url is required`)
-  } else if (platform === 'darwin-aarch64' && !entry.url.endsWith('_aarch64.dmg')) {
-    errors.push('platforms.darwin-aarch64.url must end with _aarch64.dmg')
-  } else if ((platform === 'windows-x86_64' || platform === 'windows-x86_64-nsis') && !entry.url.endsWith('_x64-setup.exe')) {
-    errors.push(`platforms.${platform}.url must end with _x64-setup.exe`)
+  // `Date` turns February 30 into March 2, and 24:00 into the next day
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 19) === value.slice(0, 19)
+}
+
+function validatePlatform(platform: unknown, url: string, signature: string): string[] {
+  if (!isRecord(platform)) {
+    return [' is required']
   }
 
-  if (typeof entry.signature !== 'string' || entry.signature.length === 0) {
-    errors.push(`platforms.${platform}.signature is required`)
+  const errors: string[] = []
+
+  // Parsed as the clients do, which take a space and `%20` for the same
+  if (typeof platform.url !== 'string' || !URL.canParse(platform.url) || new URL(platform.url).href !== url) {
+    errors.push(`.url must be ${url}`)
   }
+
+  if (typeof platform.signature !== 'string' || platform.signature.length === 0) {
+    errors.push('.signature is required')
+  } else if (platform.signature !== signature) {
+    errors.push(".signature must be the one in its package's .sig")
+  }
+
+  return errors
 }

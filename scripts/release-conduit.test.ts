@@ -7,6 +7,7 @@ import {
   EmptyChangelogError,
   filterConduitCommits,
   findLatestValidTag,
+  findUpdaterPackages,
   generateChangelogEntry,
   groupChangelogCommits,
   insertChangelogEntry,
@@ -72,33 +73,66 @@ const successfulJobsJson = JSON.stringify({
   ],
 })
 
-const releaseViewJson = JSON.stringify({
-  assets: [
-    { name: 'Shoma_0.1.17_aarch64.dmg' },
-    { name: 'Shoma_aarch64.app.tar.gz.sig' },
-    { name: 'Shoma_0.1.17_x64-setup.exe' },
-    { name: 'Shoma_0.1.17_x64-setup.exe.sig' },
-    { name: 'latest.json' },
-  ],
-  isDraft: false,
-  isPrerelease: false,
-  tagName: 'conduit-v0.1.17',
-  url: 'https://github.com/JosueGalRe/shoma/releases/tag/conduit-v0.1.17',
-})
+// As tauri-action published 0.3.0, where GitHub turned the space of "Shoma Conduit" into a dot
+const macosPackage = 'Shoma.Conduit_aarch64.app.tar.gz'
+const windowsPackage = 'Shoma.Conduit_0.1.17_x64-setup.exe'
+const dmg = 'Shoma.Conduit_0.1.17_aarch64.dmg'
+const releaseAssets = ['latest.json', dmg, windowsPackage, `${windowsPackage}.sig`, macosPackage, `${macosPackage}.sig`]
 
-const validLatestJson = JSON.stringify({
-  platforms: {
-    'darwin-aarch64': {
-      signature: 'darwin-signature',
-      url: 'https://github.com/JosueGalRe/shoma/releases/download/conduit-v0.1.17/Shoma_0.1.17_aarch64.dmg',
-    },
-    'windows-x86_64-nsis': {
-      signature: 'windows-signature',
-      url: 'https://github.com/JosueGalRe/shoma/releases/download/conduit-v0.1.17/Shoma_0.1.17_x64-setup.exe',
-    },
-  },
+const signatureOf = (file: string): string => {
+  return btoa(
+    `untrusted comment: synthetic\nRUTsynthetic\ntrusted comment: timestamp:1\tfile:${file}\tversion:0.1.17\nsynthetic\n`,
+  )
+}
+
+const release = {
+  packages: { macos: macosPackage, windows: windowsPackage },
+  signatures: { macos: signatureOf('Shoma Conduit.app.tar.gz'), windows: signatureOf('Shoma Conduit_0.1.17_x64-setup.exe') },
+  tag: 'conduit-v0.1.17',
   version: '0.1.17',
-})
+}
+
+const downloadUrl = (name: string): string => {
+  return `https://github.com/JosueGalRe/shoma/releases/download/conduit-v0.1.17/${name}`
+}
+
+const macosEntry = { signature: release.signatures.macos, url: downloadUrl(macosPackage) }
+const windowsEntry = { signature: release.signatures.windows, url: downloadUrl(windowsPackage) }
+
+const latestJson = {
+  notes: '### Fixed\n- fix(conduit): synthetic (abcdef1)',
+  platforms: {
+    'darwin-aarch64': macosEntry,
+    'darwin-aarch64-app': macosEntry,
+    'windows-x86_64': windowsEntry,
+    'windows-x86_64-nsis': windowsEntry,
+  },
+  pub_date: '2026-05-30T00:00:00.000Z',
+  version: '0.1.17',
+}
+
+const withPlatform = (name: string, platform: unknown): unknown => {
+  return { ...latestJson, platforms: { ...latestJson.platforms, [name]: platform } }
+}
+
+const releaseViewOf = (assets: string[]): string => {
+  return JSON.stringify({
+    assets: assets.map((name) => {
+      return { name }
+    }),
+    isDraft: false,
+    isPrerelease: false,
+    tagName: 'conduit-v0.1.17',
+    url: 'https://github.com/JosueGalRe/shoma/releases/tag/conduit-v0.1.17',
+  })
+}
+
+const viewCommand = 'gh release view conduit-v0.1.17 --repo JosueGalRe/shoma --json tagName,isDraft,isPrerelease,assets,url'
+const downloadCommand = (name: string): string => {
+  return `gh release download conduit-v0.1.17 --repo JosueGalRe/shoma --pattern ${name} --output -`
+}
+
+const downloadCommands = ['latest.json', `${macosPackage}.sig`, `${windowsPackage}.sig`].map(downloadCommand)
 
 const createFakeCliDeps = (overrides?: {
   env?: Record<string, string | undefined>
@@ -129,8 +163,10 @@ const createFakeCliDeps = (overrides?: {
       { exitCode: 0, stdout: successfulRunListJson },
     ],
     ['gh run view 12345 --json jobs', { exitCode: 0, stdout: successfulJobsJson }],
-    ['gh release view conduit-v0.1.17 --json tagName,isDraft,isPrerelease,assets,url', { exitCode: 0, stdout: releaseViewJson }],
-    ['gh release download conduit-v0.1.17 --pattern latest.json --dir /tmp/shoma-conduit-release-0.1.17', { exitCode: 0 }],
+    [viewCommand, { exitCode: 0, stdout: releaseViewOf(releaseAssets) }],
+    [downloadCommand('latest.json'), { exitCode: 0, stdout: JSON.stringify(latestJson) }],
+    [downloadCommand(`${macosPackage}.sig`), { exitCode: 0, stdout: release.signatures.macos }],
+    [downloadCommand(`${windowsPackage}.sig`), { exitCode: 0, stdout: `${release.signatures.windows}\n` }],
   ])
 
   for (const [key, value] of Object.entries(overrides?.outputs ?? {})) {
@@ -171,26 +207,19 @@ const createFakeCliDeps = (overrides?: {
           return '# Changelog\n\n## [Unreleased]\n\n## [0.1.16] — 2026-05-29\n'
         }
 
-        if (path === '/tmp/shoma-conduit-release-0.1.17/latest.json') {
-          return validLatestJson
-        }
-
         throw new Error(`Unexpected read: ${path}`)
       },
       run: (command, args, options) => {
         calls.push({ args, command, cwd: options?.cwd })
         events.push(`run:${commandKey(command, args)}${options?.cwd === undefined ? '' : ` cwd=${options.cwd}`}`)
         const canned = outputs.get(commandKey(command, args))
+        const output = Array.isArray(canned) ? canned[0] : canned
 
-        let output = canned
-
-        if (Array.isArray(canned) && canned.length > 0) {
-          output = canned[0]
-
-          if (canned.length > 1) {
-            outputs.set(commandKey(command, args), canned.slice(1))
-          }
+        // The last one stays for the calls that follow
+        if (Array.isArray(canned) && canned.length > 1) {
+          outputs.set(commandKey(command, args), canned.slice(1))
         }
+
         return {
           exitCode: output?.exitCode ?? 0,
           stderr: output?.stderr ?? '',
@@ -438,86 +467,188 @@ describe('version update planning', () => {
   })
 })
 
+describe('release assets', () => {
+  test('finds the packages the updater installs, not the DMG', () => {
+    expect(findUpdaterPackages(releaseAssets, '0.1.17')).toEqual({ errors: [], packages: release.packages })
+  })
+
+  test.each(releaseAssets)('requires %s', (missing) => {
+    const names = releaseAssets.filter((name) => {
+      return name !== missing
+    })
+
+    expect(findUpdaterPackages(names, '0.1.17').errors).toHaveLength(1)
+  })
+
+  test.each([
+    ['the DMG of another version', dmg, 'Shoma.Conduit_0.1.16_aarch64.dmg'],
+    ['the installer of a version that ends alike', windowsPackage, 'Shoma.Conduit_10.1.17_x64-setup.exe'],
+    ['the installer of another product', windowsPackage, 'Other_0.1.17_x64-setup.exe'],
+    ['the macOS package of another product', macosPackage, 'Other.Conduit_aarch64.app.tar.gz'],
+    ['the DMG of another product', dmg, 'Other_0.1.17_aarch64.dmg'],
+    ['a prefix', macosPackage, 'Old.Shoma.Conduit_aarch64.app.tar.gz'],
+    ['the name before GitHub changed it', macosPackage, 'Shoma Conduit_aarch64.app.tar.gz'],
+    ['the package of another Mac', macosPackage, 'Shoma.Conduit_x64.app.tar.gz'],
+    ['the signature of another package', `${macosPackage}.sig`, 'Other_aarch64.app.tar.gz.sig'],
+    ['a signature of the DMG, which Tauri never makes', `${macosPackage}.sig`, `${dmg}.sig`],
+  ])('refuses %s', (_, name, other) => {
+    // A package takes its signature along
+    const names = releaseAssets.map((asset) => {
+      return asset.replace(name, other)
+    })
+
+    expect(findUpdaterPackages(names, '0.1.17').errors).not.toEqual([])
+  })
+
+  test.each([
+    'Other_aarch64.app.tar.gz',
+    'Shoma.Conduit_0.1.17_aarch64.app.tar.gz',
+    'Shoma.Conduit_0.1.16_x64-setup.exe',
+    'Shoma.Conduit_0.1.17_aarch64-1.dmg',
+  ])('refuses %s next to the right ones', (other) => {
+    expect(findUpdaterPackages([...releaseAssets, other], '0.1.17').errors).toEqual([`${other} is not one of Conduit 0.1.17`])
+  })
+
+  test('lets a release have something else, which nobody installs', () => {
+    expect(findUpdaterPackages([...releaseAssets, 'SHA256SUMS'], '0.1.17').errors).toEqual([])
+  })
+})
+
 describe('latest.json validation', () => {
-  test('accepts valid darwin and windows updater entries', () => {
-    expect(
-      validateLatestJson(
-        {
-          platforms: {
-            'darwin-aarch64': {
-              signature: 'darwin-signature',
-              url: 'https://github.com/JosueGalRe/shoma/releases/download/conduit-v0.1.17/Shoma_0.1.17_aarch64.dmg',
-            },
-            'windows-x86_64-nsis': {
-              signature: 'windows-signature',
-              url: 'https://github.com/JosueGalRe/shoma/releases/download/conduit-v0.1.17/Shoma_0.1.17_x64-setup.exe',
-            },
-          },
-          version: '0.1.17',
-        },
-        '0.1.17',
-      ),
-    ).toEqual({ errors: [], ok: true })
+  test('accepts what tauri-action publishes', () => {
+    expect(validateLatestJson(latestJson, release)).toEqual({ errors: [], ok: true })
   })
 
-  test('reports missing signatures', () => {
-    expect(
-      validateLatestJson(
-        {
-          platforms: {
-            'darwin-aarch64': { url: 'https://example.com/conduit_aarch64.dmg' },
-            'windows-x86_64': { signature: 'windows-signature', url: 'https://example.com/conduit_x64-setup.exe' },
-          },
-          version: '0.1.17',
-        },
-        '0.1.17',
-      ),
-    ).toEqual({ errors: ['platforms.darwin-aarch64.signature is required'], ok: false })
+  test('takes the version from its alias, but not from both', () => {
+    const { version, ...rest } = latestJson
+
+    expect(validateLatestJson({ ...rest, name: version }, release).ok).toBe(true)
+    expect(validateLatestJson({ ...rest, name: '0.1.16' }, release).errors).toEqual(['version must be 0.1.17'])
+    expect(validateLatestJson({ ...latestJson, name: version }, release).ok).toBe(false)
   })
 
-  test('reports wrong version', () => {
-    expect(
-      validateLatestJson(
-        {
-          platforms: {
-            'darwin-aarch64': { signature: 'darwin-signature', url: 'https://example.com/conduit_aarch64.dmg' },
-            'windows-x86_64': { signature: 'windows-signature', url: 'https://example.com/conduit_x64-setup.exe' },
-          },
-          version: '0.1.16',
-        },
-        '0.1.17',
-      ),
-    ).toEqual({ errors: ['version must be 0.1.17'], ok: false })
+  test.each(['0.1.16', '0.1.17-beta.1', 'conduit-v0.1.17', undefined])('refuses the version %p', (version) => {
+    expect(validateLatestJson({ ...latestJson, version }, release).errors).toEqual(['version must be 0.1.17'])
   })
 
-  test('reports darwin updater URL with wrong asset suffix', () => {
-    expect(
-      validateLatestJson(
-        {
-          platforms: {
-            'darwin-aarch64': { signature: 'darwin-signature', url: 'https://example.com/conduit.exe' },
-            'windows-x86_64-nsis': { signature: 'windows-signature', url: 'https://example.com/conduit_x64-setup.exe' },
-          },
-          version: '0.1.17',
-        },
-        '0.1.17',
-      ),
-    ).toEqual({ errors: ['platforms.darwin-aarch64.url must end with _aarch64.dmg'], ok: false })
+  test.each([undefined, null])('accepts the notes and the date as %p', (absent) => {
+    expect(validateLatestJson({ ...latestJson, notes: absent, pub_date: absent }, release).ok).toBe(true)
   })
 
-  test('reports windows updater URL with wrong asset suffix', () => {
-    expect(
-      validateLatestJson(
-        {
-          platforms: {
-            'darwin-aarch64': { signature: 'darwin-signature', url: 'https://example.com/conduit_aarch64.dmg' },
-            'windows-x86_64-nsis': { signature: 'windows-signature', url: 'https://example.com/conduit.dmg' },
-          },
-          version: '0.1.17',
-        },
-        '0.1.17',
-      ),
-    ).toEqual({ errors: ['platforms.windows-x86_64-nsis.url must end with _x64-setup.exe'], ok: false })
+  test.each([[[]], [{}], [1], [false]])('refuses the notes as %j', (notes) => {
+    expect(validateLatestJson({ ...latestJson, notes }, release).errors).toEqual(['notes must be a string'])
+  })
+
+  test.each(['2026-11-17T17:39:01.880Z', '2026-12-22T22:24:00Z', '2028-02-29T23:59:59.999Z'])('accepts the date %s', (date) => {
+    expect(validateLatestJson({ ...latestJson, pub_date: date }, release).ok).toBe(true)
+  })
+
+  test.each([
+    123,
+    '',
+    'ayer',
+    '2026-11-17',
+    '2026-11-17T17:39:01',
+    '2026-11-17 17:39:01Z',
+    ' 2026-11-17T17:39:01Z',
+    '2026-02-30T17:39:01.880Z',
+    '2026-02-29T17:39:01Z',
+    '2026-13-01T17:39:01Z',
+    '2026-11-17T24:00:00Z',
+    '2026-11-17T17:60:00Z',
+  ])('refuses the date %j', (date) => {
+    expect(validateLatestJson({ ...latestJson, pub_date: date }, release).errors).toEqual([
+      'pub_date must be a real date like 2026-11-17T17:39:01.880Z',
+    ])
+  })
+
+  test.each([
+    ['url', macosEntry.url],
+    ['url', null],
+    ['signature', macosEntry.signature],
+    ['signature', 1],
+  ])('refuses %s out of the platforms, as %j', (field, value) => {
+    expect(validateLatestJson({ ...latestJson, [field]: value }, release).errors).toEqual([
+      `${field} must only be in each platform`,
+    ])
+  })
+
+  test.each([
+    ['linux-x86_64', {}],
+    ['darwin-x86_64', macosEntry],
+    ['windows-x86_64-msi', windowsEntry],
+    ['toString', null],
+  ])('refuses the platform %s', (name, platform) => {
+    expect(validateLatestJson(withPlatform(name, platform), release).errors).toEqual([
+      `platforms.${name} is not one Conduit is published for`,
+    ])
+  })
+
+  const systems = [
+    { entry: macosEntry, name: 'darwin-aarch64', other: windowsEntry },
+    { entry: macosEntry, name: 'darwin-aarch64-app', other: windowsEntry },
+    { entry: windowsEntry, name: 'windows-x86_64', other: macosEntry },
+    { entry: windowsEntry, name: 'windows-x86_64-nsis', other: macosEntry },
+  ]
+
+  // Only one of the two names a client may read is wrong, so they contradict each other
+  test.each(systems)('requires $name to be its package', ({ entry, name, other }) => {
+    const url = `platforms.${name}.url must be ${entry.url}`
+    const signature = `platforms.${name}.signature must be the one in its package's .sig`
+
+    for (const [platform, errors] of [
+      [undefined, [`platforms.${name} is required`]],
+      [other, [url, signature]],
+      [{ ...entry, signature: other.signature }, [signature]],
+      [{ ...entry, signature: `${entry.signature}\n` }, [signature]],
+      [{ ...entry, signature: '' }, [`platforms.${name}.signature is required`]],
+      [{ url: entry.url }, [`platforms.${name}.signature is required`]],
+      [{ signature: entry.signature }, [url]],
+    ] as const) {
+      expect(validateLatestJson(withPlatform(name, platform), release).errors).toEqual([...errors])
+    }
+  })
+
+  test('refuses an empty .sig even if the manifest says the same', () => {
+    const platforms = { ...latestJson.platforms, 'darwin-aarch64': { ...macosEntry, signature: '' } }
+    const signatures = { ...release.signatures, macos: '' }
+
+    expect(validateLatestJson({ ...latestJson, platforms }, { ...release, signatures }).errors).toContain(
+      'platforms.darwin-aarch64.signature is required',
+    )
+  })
+
+  test.each([
+    ['the DMG', downloadUrl(dmg)],
+    ['the signature', downloadUrl(`${macosPackage}.sig`)],
+    ['the name before GitHub changed it', downloadUrl('Shoma%20Conduit_aarch64.app.tar.gz')],
+    ['HTTP', macosEntry.url.replace('https:', 'http:')],
+    ['another server', macosEntry.url.replace('github.com', 'github.com.example.com')],
+    ['a user before another server', macosEntry.url.replace('github.com', 'github.com@example.com')],
+    ['another repo', macosEntry.url.replace('JosueGalRe', 'Someone')],
+    ['another tag', macosEntry.url.replace('conduit-v0.1.17', 'conduit-v0.1.16')],
+    ['the latest release', macosEntry.url.replace('download/conduit-v0.1.17', 'latest/download')],
+    ['a query', `${macosEntry.url}?x=1`],
+    ['no URL', macosPackage],
+  ])('refuses %s as the macOS package', (_, url) => {
+    expect(validateLatestJson(withPlatform('darwin-aarch64-app', { ...macosEntry, url }), release).errors).toEqual([
+      `platforms.darwin-aarch64-app.url must be ${macosEntry.url}`,
+    ])
+  })
+
+  test('takes a name with a space as the clients do, encoded or not, but only once', () => {
+    const packages = { ...release.packages, macos: 'Shoma Conduit_aarch64.app.tar.gz' }
+    const validate = (name: string): boolean => {
+      const macos = { ...macosEntry, url: downloadUrl(name) }
+      const platforms = { ...latestJson.platforms, 'darwin-aarch64': macos, 'darwin-aarch64-app': macos }
+
+      return validateLatestJson({ ...latestJson, platforms }, { ...release, packages }).ok
+    }
+
+    expect(validate('Shoma%20Conduit_aarch64.app.tar.gz')).toBe(true)
+    expect(validate('Shoma Conduit_aarch64.app.tar.gz')).toBe(true)
+    expect(validate('Shoma%2520Conduit_aarch64.app.tar.gz')).toBe(false)
+    expect(validate('Shoma+Conduit_aarch64.app.tar.gz')).toBe(false)
   })
 })
 
@@ -541,11 +672,28 @@ describe('release CLI dry-run', () => {
 
     try {
       expect(runReleaseCli(['--bump', 'patch', '--dry-run'], fake.deps)).toBe(0)
-      expect(fake.outputs.get('git status --porcelain=v1')?.stdout).toBe('')
+      expect([...fake.writes.keys()]).toEqual([])
       expect(fake.calls.map((call) => commandKey(call.command, call.args))).not.toContain('cargo update -w')
-      expect(fake.calls.map((call) => call.command)).not.toContain('git commit')
-      expect(fake.calls.map((call) => call.command)).not.toContain('git tag')
-      expect(fake.calls.map((call) => call.command)).not.toContain('git push')
+      // All of them, so nothing that commits, tags or pushes goes unseen, whatever its options
+
+      expect(
+        fake.calls.map((call) => {
+          return commandKey(call.command, call.args)
+        }),
+      ).toEqual([
+        'git fetch --tags origin',
+        'git branch --show-current',
+        'git remote get-url origin',
+        'git rev-parse main',
+        'git rev-parse origin/main',
+        'git status --porcelain=v1',
+        'gh auth status',
+        'git tag --list conduit-v*',
+        'git rev-parse --verify --quiet refs/tags/conduit-v0.1.17',
+        'git ls-remote --exit-code --tags origin refs/tags/conduit-v0.1.17',
+        'git log conduit-v0.1.16..HEAD --format=%x1e%H%x1f%s%x1f%b --name-only',
+      ])
+
       expect(consoleCapture.logs.join('\n')).toContain('Dry-run mode: no files edited')
     } finally {
       consoleCapture.restore()
@@ -609,6 +757,20 @@ describe('release CLI dry-run', () => {
 })
 
 
+/** What the release says when it has these assets and `gh` answers this */
+const errorWith = (assets: string[], outputs: Record<string, CannedOutput>): string => {
+  const fake = createFakeCliDeps({ outputs: { [viewCommand]: { exitCode: 0, stdout: releaseViewOf(assets) }, ...outputs } })
+  const consoleCapture = captureConsole()
+
+  try {
+    expect(runReleaseCli(['--bump', 'patch'], fake.deps)).toBe(1)
+
+    return consoleCapture.errors.join('\n')
+  } finally {
+    consoleCapture.restore()
+  }
+}
+
 describe('release verification', () => {
   test('verifies successful Actions run, release assets, and latest.json', () => {
     const fake = createFakeCliDeps()
@@ -623,13 +785,43 @@ describe('release verification', () => {
       expect(commands).toEqual([
         'gh run list --workflow conduit.yml --json databaseId,headBranch,headSha,event,status,conclusion,displayTitle,createdAt',
         'gh run view 12345 --json jobs',
-        'gh release view conduit-v0.1.17 --json tagName,isDraft,isPrerelease,assets,url',
-        'gh release download conduit-v0.1.17 --pattern latest.json --dir /tmp/shoma-conduit-release-0.1.17',
+        viewCommand,
+        ...downloadCommands,
       ])
       expect(consoleCapture.logs.join('\n')).toContain('Verified GitHub release assets and latest.json for conduit-v0.1.17')
     } finally {
       consoleCapture.restore()
     }
+  })
+
+  test('verifies the same tag again, without files of the time before', () => {
+    const fake = createFakeCliDeps()
+    const consoleCapture = captureConsole()
+
+    try {
+      verifyRelease('conduit-v0.1.17', fake.deps)
+
+      const first = fake.events.splice(0)
+
+      verifyRelease('conduit-v0.1.17', fake.deps)
+
+      expect(fake.events).toEqual(first)
+
+      expect(
+        first.filter((event) => {
+          return !event.startsWith('run:') || event.includes(' --dir ')
+        }),
+      ).toEqual([])
+    } finally {
+      consoleCapture.restore()
+    }
+  })
+
+  test.each(['latest.json', `${macosPackage}.sig`, `${windowsPackage}.sig`])('stops when %s fails to download', (name) => {
+    const errors = errorWith(releaseAssets, { [downloadCommand(name)]: { exitCode: 1, stderr: 'synthetic: no network' } })
+
+    expect(errors).toContain(`gh release download conduit-v0.1.17 --pattern ${name} failed with exit code 1`)
+    expect(errors).toContain('synthetic: no network')
   })
 
   test('collects failed Actions log evidence', () => {
@@ -694,32 +886,36 @@ describe('release verification', () => {
   }, 15_000)
 
   test('rejects broken latest.json after download', () => {
-    const fake = createFakeCliDeps()
-    const originalReadText = fake.deps.readText
-    fake.deps.readText = (path) => {
-      if (path === '/tmp/shoma-conduit-release-0.1.17/latest.json') {
-        return JSON.stringify({
-          platforms: {
-            'darwin-aarch64': { signature: 'darwin-signature', url: 'https://example.com/conduit.dmg' },
-          },
-          version: '0.1.16',
-        })
-      }
+    const platforms = { ...latestJson.platforms, 'darwin-aarch64': { ...macosEntry, url: downloadUrl(dmg) } }
+    const errors = errorWith(releaseAssets, {
+      [downloadCommand('latest.json')]: {
+        exitCode: 0,
+        stdout: JSON.stringify({ ...latestJson, platforms, version: '0.1.16' }),
+      },
+    })
 
-      return originalReadText(path)
-    }
-    const consoleCapture = captureConsole()
+    expect(errors).toContain('latest.json validation failed')
+    expect(errors).toContain('version must be 0.1.17')
+    expect(errors).toContain(`platforms.darwin-aarch64.url must be ${macosEntry.url}`)
+  })
 
-    try {
-      expect(runReleaseCli(['--bump', 'patch'], fake.deps)).toBe(1)
-      const errors = consoleCapture.errors.join('\n')
+  test.each([
+    ['macOS', macosPackage, 'darwin-aarch64-app'],
+    ['Windows', windowsPackage, 'windows-x86_64-nsis'],
+  ])('rejects a signature that is not the one in the %s .sig', (_, name, platform) => {
+    const errors = errorWith(releaseAssets, {
+      [downloadCommand(`${name}.sig`)]: { exitCode: 0, stdout: signatureOf('another') },
+    })
 
-      expect(errors).toContain('latest.json validation failed')
-      expect(errors).toContain('version must be 0.1.17')
-      expect(errors).toContain('platforms.windows-x86_64 or platforms.windows-x86_64-nsis is required')
-    } finally {
-      consoleCapture.restore()
-    }
+    expect(errors).toContain(`platforms.${platform}.signature must be the one in its package's .sig`)
+  })
+
+  test('rejects a release without the macOS updater package', () => {
+    const assets = releaseAssets.filter((name) => {
+      return name !== macosPackage
+    })
+
+    expect(errorWith(assets, {})).toContain(`${macosPackage} is missing`)
   })
 })
 
@@ -754,7 +950,9 @@ describe('release CLI real mode', () => {
         'run:git tag -a conduit-v0.1.17 -m Conduit v0.1.17',
         'run:git push origin main',
         'run:git push origin conduit-v0.1.17',
-        'run:gh release download conduit-v0.1.17 --pattern latest.json --dir /tmp/shoma-conduit-release-0.1.17',
+        ...downloadCommands.map((command) => {
+          return `run:${command}`
+        }),
       ])
       expect(fake.writes.get('conduit/package.json')).toContain('"version": "0.1.17"')
       expect(fake.writes.get('conduit/src-tauri/Cargo.toml')).toContain('version = "0.1.17"')
