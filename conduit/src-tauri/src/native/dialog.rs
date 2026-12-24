@@ -30,6 +30,16 @@ fn top(open: Signal<Vec<u32>>) -> u32 {
     open.with(|open| open.last().copied().unwrap_or_default())
 }
 
+/// Takes `view` out of the accessibility tree while a dialog is open. NSH does it by itself only on Windows: on macOS what
+/// a dialog covers takes no press, but AppKit still exposes it.
+pub fn unread_under_dialogs(view: View) -> View {
+    let Some(Dialogs(open)) = use_context() else {
+        return view;
+    };
+
+    view.accessibility_elements_hidden(move || top(open) != 0)
+}
+
 /// Puts `handle` on a control that lets go of the keyboard's focus while a dialog covers it. macOS leaves it there, or
 /// gives it back there as another dialog closes. What had it as the dialog opened gets it back from the system.
 pub fn yields_focus(control: View, handle: ElementRef) -> View {
@@ -63,14 +73,17 @@ pub fn yields_focus(control: View, handle: ElementRef) -> View {
 
 /// The dialog, over the whole window. Escape only reports `on_cancel`. What goes in it is made after it.
 pub fn shell(code_visible: Signal<bool>) -> Dialog {
+    let mut dialog = modal();
     if let Some(Dialogs(open)) = use_context() {
         let id = untracked(|| top(open)) + 1;
         open.update(|open| open.push(id));
         cleanup(move || open.update(|open| open.retain(|other| *other != id)));
         provide_context(Within(id));
+        // As `unread_under_dialogs`, for the one under another
+        dialog = dialog.accessibility_elements_hidden(move || top(open) != id);
     }
 
-    modal()
+    dialog
         // A window that comes up for a request has it from its first frame, not an empty one it fades over
         .animation(move || {
             if cfg!(target_os = "macos") && !code_visible.get() {

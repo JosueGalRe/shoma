@@ -404,6 +404,91 @@ fn a_request_says_who_asks_and_takes_one_answer() {
     assert_eq!(answers.lock().unwrap()[1..], [answered("b", false)]);
 }
 
+/// Whether the accessibility tree has what `selector` names. A selector that can't be read or matches several is an error.
+fn is_read(app: &Headless, selector: &str) -> bool {
+    let found = app.screen().accessibility(Some(selector));
+    found.unwrap().is_some()
+}
+
+/// Of the window and the dialogs, only `dialog` is read, by something that no other has. Without it, only the window is.
+fn reads_only(app: &Headless, dialog: Option<&str>) {
+    for name in [AUTOSTART, REVOKE_IPHONE, CANCEL, INSTALL, AUTHORIZE] {
+        assert_eq!(
+            is_read(app, name),
+            dialog == Some(name),
+            "{name}, {dialog:?}"
+        );
+    }
+    for name in [
+        "text:Sho’ma",
+        SETTINGS,
+        "text:Código de conexión",
+        "text:726 384",
+        "role:button[Copiar código]",
+        "role:image[Código QR para conectar tu teléfono]",
+        "text:Relay conectado",
+        DEVICES,
+    ] {
+        assert_eq!(is_read(app, name), dialog.is_none(), "{name}, {dialog:?}");
+    }
+}
+
+#[test]
+fn only_the_dialog_on_top_is_read() {
+    let mut app = start("connected");
+    send_devices(&mut app, &fixtures::devices("devices")[..2]);
+    app.wait_for("role:button[Copiar código]").unwrap();
+    app.settle();
+    reads_only(&app, None);
+
+    let request = |app: &mut Headless, under: Option<&str>| {
+        ask(app, "a", "Safari");
+        app.settle();
+        reads_only(app, Some(AUTHORIZE));
+        app.send_host_event(host::APPROVAL_EXPIRED, json!("a"))
+            .unwrap();
+        app.settle();
+        reads_only(app, under);
+    };
+    request(&mut app, None);
+
+    app.press(SETTINGS).unwrap();
+    app.settle();
+    reads_only(&app, Some(AUTOSTART));
+    request(&mut app, Some(AUTOSTART));
+    show(&mut app, "update-flow");
+    app.settle();
+    reads_only(&app, Some(INSTALL));
+    request(&mut app, Some(INSTALL));
+    app.send_host_event(host::UPDATE, json!(null)).unwrap();
+    app.settle();
+    reads_only(&app, Some(AUTOSTART));
+    app.press_key("escape").unwrap();
+    app.settle();
+    reads_only(&app, None);
+
+    app.press(DEVICES).unwrap();
+    app.settle();
+    reads_only(&app, Some(REVOKE_IPHONE));
+    ask_to_revoke(&mut app, REVOKE_IPHONE);
+    app.settle();
+    reads_only(&app, Some(CANCEL));
+    request(&mut app, Some(CANCEL));
+    app.press_key("escape").unwrap();
+    app.settle();
+    reads_only(&app, Some(REVOKE_IPHONE));
+    app.press_key("escape").unwrap();
+    app.settle();
+    reads_only(&app, None);
+
+    // A window that is up only for the request
+    app.send_host_event(host::CODE_VISIBLE, json!(false))
+        .unwrap();
+    ask(&mut app, "a", "Safari");
+    app.settle();
+    reads_only(&app, Some(AUTHORIZE));
+}
+
 #[test]
 fn a_key_or_click_meant_for_something_else_answers_nothing() {
     let mut app = start("connected");

@@ -14,7 +14,7 @@ use super::{
     controls::{design_text, icon_button, link, secondary_button},
     copy::Language,
     devices::{self, Devices},
-    dialog::Dialogs,
+    dialog::{unread_under_dialogs, Dialogs},
     host,
     settings::{self, Settings},
     state::{spaced_code, AttemptHold, Health, Screen, WindowState},
@@ -156,7 +156,11 @@ pub fn ConduitWindow() -> impl IntoElement {
         .child(when(
             move || fonts_ready.get(),
             move || {
-                content(state, code_visible, devices, settings, language)
+                let content = content(state, code_visible, devices, settings, language);
+                view()
+                    .absolute()
+                    .inset_0()
+                    .child(unread_under_dialogs(content))
                     .child(devices::list(devices, waits, code_visible, language))
                     .child(settings::dialog(settings, waits, code_visible, language))
                     .child(devices::question(devices, waits, code_visible, language))

@@ -36,6 +36,8 @@ const CLOSE: &str = "role:button[Cerrar]";
 const RETRY: &str = "role:button[Reintentar]";
 const DEVICES: &str = "role:button[Dispositivos vinculados]";
 const REVOKE_IPHONE: &str = "role:button[Revocar iPhone · Safari]";
+/// What every state draws of the window, under a request too, where its buttons can't be found
+const LINK: &str = "Dispositivos vinculados";
 const SETTINGS: &str = "role:button[Ajustes]";
 const AUTOSTART: &str = "role:switch[Iniciar Conduit con el sistema]";
 const CHECK: &str = "role:button[Buscar actualizaciones]";
@@ -319,7 +321,7 @@ fn each_state_speaks_the_language_it_was_asked() {
     for name in fixtures::NAMES {
         alone(async {
             let mut running = Running::start(name, Some("es")).await;
-            running.shows("role:button[Cerrar]").await;
+            running.shows(LINK).await;
         });
     }
 }
@@ -342,7 +344,7 @@ fn closing_the_window_ends_the_ones_without_an_update() {
             }
             alone(async {
                 let mut running = Running::start(name, Some("es")).await;
-                running.shows(CLOSE).await;
+                running.shows(LINK).await;
                 close(&mut running);
                 let goes_on = running.turn().await;
                 assert_eq!(goes_on, COME_BACK.contains(&name), "{name} with {way}");

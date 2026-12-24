@@ -1,6 +1,6 @@
-//! The keyboard's focus as macOS moves it. NSH's headless driver takes the elements in the order they were written and
-//! the focus off what a dialog covers; AppKit sorts them by where they are, and leaves it there. It needs the main
-//! thread, so this runs without the test harness.
+//! The keyboard's focus as macOS moves it, and the accessibility tree AppKit exposes of the window, without VoiceOver.
+//! NSH's headless driver takes the elements in the order they were written and the focus off what a dialog covers; AppKit
+//! sorts them by where they are, and leaves it there. It needs the main thread, so this runs without the test harness.
 //!
 //! It creates an `NSApplication` and an `NSWindow`, which exists in the window server though it's never shown. Run it only
 //! in a macOS guest, with `--in-macos-guest`; without it, it does nothing.
@@ -118,6 +118,23 @@ mod macos {
                 found.push(value.to_string());
             }
             values(&child, found);
+        }
+    }
+
+    /// Each element AppKit exposes in `view`, with its role
+    fn elements(view: &NSView, found: &mut Vec<String>) {
+        for child in view.accessibilityChildren().iter().flatten() {
+            let Ok(child) = child.downcast::<NSView>() else {
+                continue;
+            };
+            if child.isAccessibilityElement() {
+                let value = || child.accessibilityValue()?.downcast::<NSString>().ok();
+                let name = child.accessibilityLabel().or_else(value);
+                if let (Some(role), Some(name)) = (child.accessibilityRole(), name) {
+                    found.push(format!("{role} {name}"));
+                }
+            }
+            elements(&child, found);
         }
     }
 
@@ -305,6 +322,17 @@ mod macos {
             panic!("Tab never reaches {name}");
         }
 
+        /// Asks whether to revoke `device`. The list ignores a press for a moment after what covered it, even one it says
+        /// it took, so this repeats it until the question is there. The key never gets to the question's own buttons.
+        fn asks_to_revoke(&self, device: &str) {
+            self.focus(device);
+            self.until("no question", || {
+                self.press_on(RETURN, device);
+                self.find(QUESTION[0]).is_some()
+            });
+            assert!(!self.posted().contains(&host::REVOKE_DEVICE));
+        }
+
         /// The dialog that has just opened has the keyboard and none of its `controls` does, and Tab goes round them
         fn goes_round(&self, controls: &[&str], first: Key) {
             self.until("something kept the focus", || self.focused().is_none());
@@ -342,11 +370,12 @@ mod macos {
         app.a_request_interrupts_the_languages();
         app.every_list_starts_at_close();
         app.an_update_takes_it_until_it_ends();
+        app.only_the_dialog_on_top_is_read();
         app.view.stop();
         app.window.close();
         // SAFETY: the monitor `start` added
         unsafe { NSEvent::removeMonitor(app.keys.as_deref().unwrap()) };
-        println!("test result: ok. 6 passed");
+        println!("test result: ok. 7 passed");
     }
 
     impl App {
@@ -416,19 +445,14 @@ mod macos {
             self.focus(OPEN_DEVICES);
             self.press(RETURN);
             self.shows(DEVICES[0]);
-            self.focus(DEVICES[2]);
-            self.press(RETURN);
-            self.shows(QUESTION[0]);
+            self.asks_to_revoke(DEVICES[2]);
             self.goes_round(&QUESTION, TAB);
             self.press(ESCAPE);
             self.hides(QUESTION[0]);
             self.is_on(DEVICES[2]);
 
             // The question leaves for the request and comes back after it
-            self.until("no question", || {
-                self.press_on(RETURN, DEVICES[2]);
-                self.find(QUESTION[0]).is_some()
-            });
+            self.asks_to_revoke(DEVICES[2]);
             self.focus(QUESTION[1]);
             self.is_interrupted("over the question");
             self.shows(QUESTION[0]);
@@ -491,7 +515,7 @@ mod macos {
             self.send(host::UPDATE, json!(Status { release, stage }));
         }
 
-        /// What VoiceOver gets of the notes with the keyboard on them
+        /// What AppKit exposes of the notes with the keyboard on them
         fn the_notes_are_read(&self) {
             self.focus(OFFER[0]);
             let notes = self.find(OFFER[0]).unwrap();
@@ -520,7 +544,7 @@ mod macos {
             self.update(Stage::Offered);
             self.shows(OFFER[0]);
             self.goes_round(&OFFER, TAB);
-            // What it covers is still in the tree, and takes no press from there
+            // What it covers takes no press
             for behind in [OPEN_SETTINGS, SETTINGS[0], SETTINGS[4]] {
                 let behind = self.find(behind).unwrap();
                 assert!(!behind.accessibilityPerformPress());
@@ -565,6 +589,95 @@ mod macos {
             self.press(ESCAPE);
             self.hides(SETTINGS[0]);
             self.is_on(OPEN_SETTINGS);
+        }
+
+        /// Of the window and the dialogs, AppKit exposes only the one with the button `dialog`, and what tells it once.
+        /// Without it, only the window. One that closes is there until it has faded.
+        fn reads_only(&self, dialog: Option<&str>) {
+            let read = || {
+                let mut found = Vec::new();
+                elements(&self.view.view(), &mut found);
+                found
+            };
+            let dialogs = [
+                "Buscar actualizaciones",
+                "Revocar iPhone · Safari",
+                "Cancelar",
+                "Instalar ahora",
+                "Autorizar",
+            ];
+            let window = [
+                "AXButton Ajustes",
+                "AXStaticText Código de conexión",
+                "AXStaticText 7 2 6 3 8 4",
+                "AXButton Copiar código",
+                "AXImage Código QR para conectar tu teléfono",
+                "AXStaticText Relay conectado",
+                "AXButton Dispositivos vinculados",
+            ];
+            let end = Instant::now() + Duration::from_secs(5);
+            loop {
+                let read = read();
+                let times = |name: &str| read.iter().filter(|element| *element == name).count();
+                let only = dialogs.iter().all(|name| {
+                    times(&format!("AXButton {name}")) == usize::from(dialog == Some(*name))
+                }) && window
+                    .iter()
+                    .all(|name| times(name) == usize::from(dialog.is_none()));
+                if only {
+                    return;
+                }
+                assert!(Instant::now() < end, "with {dialog:?} it reads {read:#?}");
+                pump(Duration::from_millis(5));
+            }
+        }
+
+        fn only_the_dialog_on_top_is_read(&self) {
+            let request = |under: Option<&str>| {
+                let request =
+                    json!({ "approvalId": "read", "device": "iPad", "browser": "Safari" });
+                self.send(host::APPROVAL_REQUESTED, request);
+                self.reads_only(Some("Autorizar"));
+                self.send(host::APPROVAL_EXPIRED, json!("read"));
+                self.reads_only(under);
+            };
+            self.send(host::DEVICES, json!(fixtures::devices("devices")[..2]));
+            self.reads_only(None);
+            request(None);
+
+            let settings = Some("Buscar actualizaciones");
+            self.click(OPEN_SETTINGS);
+            self.reads_only(settings);
+            request(settings);
+            self.update(Stage::Offered);
+            self.reads_only(Some("Instalar ahora"));
+            request(Some("Instalar ahora"));
+            self.send(host::UPDATE, json!(null));
+            self.reads_only(settings);
+            self.press(ESCAPE);
+            self.reads_only(None);
+
+            let list = Some("Revocar iPhone · Safari");
+            self.click(OPEN_DEVICES);
+            self.reads_only(list);
+            self.asks_to_revoke(DEVICES[1]);
+            self.reads_only(Some("Cancelar"));
+            request(Some("Cancelar"));
+            self.press(ESCAPE);
+            self.reads_only(list);
+            self.press(ESCAPE);
+            self.reads_only(None);
+
+            // Up only for the request, and then opened by the user with it there
+            self.send(host::CODE_VISIBLE, json!(false));
+            let request = json!({ "approvalId": "lent", "device": "iPad", "browser": "Safari" });
+            self.send(host::APPROVAL_REQUESTED, request);
+            self.reads_only(Some("Autorizar"));
+            self.send(host::CODE_VISIBLE, json!(true));
+            pump(Duration::from_millis(300));
+            self.reads_only(Some("Autorizar"));
+            self.send(host::APPROVAL_EXPIRED, json!("lent"));
+            self.reads_only(None);
         }
 
         fn every_list_starts_at_close(&self) {
