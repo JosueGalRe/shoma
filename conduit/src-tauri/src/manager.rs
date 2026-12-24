@@ -391,7 +391,7 @@ impl ConnectionManager {
         state.rift_events_task = Some(tokio::spawn(async move {
             events_manager.handle_rift_events(connection, events_rx).await;
         }));
-        state.rift_hub = Some(hub);
+        state.rift_hub = Some(hub.clone());
         state.reconnect_attempt = 0;
         state.conduit.reconnect_attempt = 0;
         state.conduit.relay = RelayState::Connected;
@@ -403,6 +403,9 @@ impl ConnectionManager {
             state.is_new_launch = false;
         }
         drop(state);
+        // A device revoked before the hub was there to be found
+        hub.disconnect_peers(|identity| !persistence::is_device_approved(identity))
+            .await;
         self.emit_connection_state_changed().await;
 
         Ok(())
@@ -451,9 +454,7 @@ impl ConnectionManager {
                     approval,
                 )
                 .on_device_approved(move || {
-                    if let Err(error) = devices_app.emit("approved-devices-changed", ()) {
-                        tracing::error!(%error, "failed to announce the approved device");
-                    }
+                    announce_devices(&devices_app);
                 }),
             );
             let events_session = Arc::clone(&session);
@@ -659,18 +660,34 @@ impl ConnectionManager {
         approvals::request(app, device, browser, notify).await
     }
 
-    pub async fn disconnect_device(&self, identity: &str) {
+    /// Forgets the device, which has to ask again, and ends its sessions
+    pub async fn revoke_device(&self, identity: &str) -> persistence::Result<()> {
+        persistence::revoke_device(identity)?;
+        self.disconnect_device(identity).await;
+        announce_devices(&self.inner.app);
+
+        Ok(())
+    }
+
+    async fn disconnect_device(&self, identity: &str) {
         let hub = {
             let state = self.inner.state.lock().await;
             state.rift_hub.clone()
         };
 
         if let Some(hub) = hub {
-            hub.disconnect_peers_by_identity(identity).await;
+            hub.disconnect_peers(|peer| peer == identity).await;
             tracing::info!(identity, "disconnected peers for revoked device");
         } else {
             tracing::warn!(identity, "no active hub to disconnect revoked device");
         }
+    }
+}
+
+/// The open device lists read them again
+fn announce_devices(app: &AppHandle) {
+    if let Err(error) = app.emit("approved-devices-changed", ()) {
+        tracing::error!(%error, "failed to announce the approved devices");
     }
 }
 

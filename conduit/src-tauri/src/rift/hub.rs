@@ -164,10 +164,11 @@ impl RiftHubClient {
             .map_err(|_| RiftHubError::WriterClosed)
     }
 
-    pub async fn disconnect_peers_by_identity(&self, identity: &str) {
+    /// Disconnects the peers whose identity is `revoked`
+    pub async fn disconnect_peers(&self, revoked: impl Fn(&str) -> bool) {
         let peers = self.peers.lock().await;
         for (peer_id, handler) in peers.iter() {
-            if handler.identity().as_deref() == Some(identity) {
+            if handler.identity().as_deref().is_some_and(&revoked) {
                 let _ = self.disconnect_peer(peer_id);
             }
         }
@@ -189,12 +190,12 @@ impl RiftHubClient {
     }
 
     #[cfg(test)]
-    async fn handle_frame(&self, frame: RiftFrame) -> Result<(), RiftHubError> {
+    pub(crate) async fn handle_frame(&self, frame: RiftFrame) -> Result<(), RiftHubError> {
         let wait = watch::channel(Wait::Allowed).1;
         handle_frame(&self.peers, &self.peer_factory, &self.events, frame, wait).await
     }
 
-    fn from_parts(
+    pub(crate) fn from_parts(
         outbound: mpsc::UnboundedSender<RiftFrame>,
         peer_factory: PeerHandlerFactory,
         events: Option<mpsc::UnboundedSender<LifecycleEvent>>,

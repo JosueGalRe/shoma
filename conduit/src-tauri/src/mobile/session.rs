@@ -229,7 +229,15 @@ impl MobileSession {
         let payload: SecretPayload =
             serde_json::from_str(&secret_json).map_err(|_| MobileSessionError::InvalidPayload)?;
 
-        if !(self.is_device_approved)(&payload.identity) {
+        let approved = {
+            let _pairing = persistence::hold_revocations();
+            let approved = (self.is_device_approved)(&payload.identity);
+            if approved {
+                self.take_identity(&payload.identity);
+            }
+            approved
+        };
+        if !approved {
             tracing::info!(device = %payload.device, browser = %payload.browser, "device approval requested");
             let approved = tokio::select! {
                 biased;
@@ -252,7 +260,12 @@ impl MobileSession {
                 return Ok(());
             }
 
-            if let Err(error) = persistence::approve_device(&payload.identity, &payload.device, &payload.browser) {
+            let stored = {
+                let _pairing = persistence::hold_revocations();
+                persistence::approve_device(&payload.identity, &payload.device, &payload.browser)
+                    .inspect(|()| self.take_identity(&payload.identity))
+            };
+            if let Err(error) = stored {
                 tracing::error!(identity = %payload.identity, "failed to persist device approval: {error}");
                 self.send_raw_frame(MobileFrame::new(
                     MobileOpcode::SecretResponse,
@@ -274,9 +287,13 @@ impl MobileSession {
         ));
         tracing::info!("mobile session AES key set");
         *self.aes_key.lock().unwrap() = Some(key);
-        *self.device_identity.lock().unwrap() = Some(payload.identity);
 
         Ok(())
+    }
+
+    /// From here on, revoking the device ends this session
+    fn take_identity(&self, identity: &str) {
+        *self.device_identity.lock().unwrap() = Some(identity.to_string());
     }
 
     fn handle_subscribe(&self, args: &[Value]) -> Result<()> {
@@ -621,6 +638,162 @@ mod tests {
 
         persistence::set_device_path_override(None);
         fs::remove_dir_all(temp_dir).expect("temporary devices directory should be removed");
+    }
+
+    #[test]
+    fn a_revoked_device_has_to_ask_again() {
+        with_test_devices(async {
+            let temp_dir =
+                std::env::temp_dir().join(format!("shoma-revoked-{}", uuid::Uuid::new_v4()));
+            persistence::set_device_path_override(Some(temp_dir.join("devices")));
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            // Whether the phone got in
+            let pair = |identity: &'static str, approved: bool| {
+                let asked = Arc::clone(&asked);
+                async move {
+                    let (session, sent, private_key, aes_key) = session_with_handlers(
+                        Arc::new(MockHttpClient {
+                            response: MobileHttpResponse {
+                                status_code: 200,
+                                body: Value::Null,
+                            },
+                            captured: Arc::new(Mutex::new(Vec::new())),
+                        }),
+                        persistence::is_device_approved,
+                        move |_, _| {
+                            asked.lock().unwrap().push(identity);
+                            Box::pin(async move { approved })
+                        },
+                    );
+                    let secret = encrypted_secret(&private_key, &aes_key, identity);
+                    let _ = session.handle_mobile_payload(json!([1, secret])).await;
+                    let sent = sent.lock().unwrap().clone();
+                    sent == [json!([2, true])]
+                }
+            };
+            let asks = || std::mem::take(&mut *asked.lock().unwrap());
+
+            assert!(pair("phone", true).await && pair("tablet", true).await);
+            assert_eq!(asks(), ["phone", "tablet"]);
+            assert!(pair("phone", false).await);
+            assert!(asks().is_empty(), "an approved device was asked about");
+
+            persistence::revoke_device("phone").unwrap();
+            assert!(!pair("phone", false).await && pair("tablet", false).await);
+            assert_eq!(asks(), ["phone"]);
+            assert!(pair("phone", true).await && pair("phone", false).await);
+            assert_eq!(asks(), ["phone"]);
+
+            persistence::set_device_path_override(None);
+            fs::remove_dir_all(temp_dir).unwrap();
+        });
+    }
+
+    /// Revokes "phone" as the manager does
+    fn revoke_phone(hub: &RiftHubClient) {
+        persistence::revoke_device("phone").unwrap();
+        futures::executor::block_on(hub.disconnect_peers(|identity| identity == "phone"));
+    }
+
+    #[test]
+    fn a_device_revoked_while_it_pairs_is_left_without_permission_or_session() {
+        for listed in [true, false] {
+            with_test_devices(async {
+                let dir =
+                    std::env::temp_dir().join(format!("shoma-pairing-{}", uuid::Uuid::new_v4()));
+                assert!(devices_in(&dir).is_empty());
+                persistence::approve_device("other", "iPad", "Safari").unwrap();
+                if listed {
+                    persistence::approve_device("phone", "Pixel", "Firefox").unwrap();
+                }
+
+                let key = PrivateKey::new(&mut rand::rng(), 2048).unwrap();
+                let hub = Arc::new(std::sync::OnceLock::<RiftHubClient>::new());
+                let revoking = Arc::new(Mutex::new(None));
+                let asked = Arc::new(Mutex::new(0));
+                let (outbound, mut frames) = mpsc::unbounded_channel();
+                let (session_key, sessions_hub) = (key.clone(), Arc::clone(&hub));
+                let (sessions_revoking, sessions_asked) = (revoking.clone(), asked.clone());
+                let factory: PeerHandlerFactory = Arc::new(move |_| {
+                    let (checks_hub, stores_hub) = (sessions_hub.clone(), sessions_hub.clone());
+                    let (revoking, asked) = (sessions_revoking.clone(), sessions_asked.clone());
+                    Arc::new(
+                        MobileSession::with_approval_checker(
+                            session_key.clone(),
+                            Arc::new(MockHttpClient {
+                                response: MobileHttpResponse {
+                                    status_code: 200,
+                                    body: Value::Null,
+                                },
+                                captured: Arc::default(),
+                            }),
+                            None,
+                            Arc::new(|_| {}),
+                            move |identity| {
+                                let approved = persistence::is_device_approved(identity);
+                                if approved && identity == "phone" {
+                                    // The user revokes it right after the look. It has all the time it needs, unless
+                                    // the session holds it back
+                                    let hub = checks_hub.clone();
+                                    let (done, over) = std::sync::mpsc::channel();
+                                    *revoking.lock().unwrap() =
+                                        Some(std::thread::spawn(move || {
+                                            revoke_phone(hub.get().unwrap());
+                                            let _ = done.send(());
+                                        }));
+                                    let _ =
+                                        over.recv_timeout(std::time::Duration::from_millis(500));
+                                }
+                                approved
+                            },
+                        )
+                        .with_device_approval_callback(Arc::new(move |_, _| {
+                            let mut asked = asked.lock().unwrap();
+                            *asked += 1;
+                            let approved = !listed && *asked == 1;
+                            Box::pin(async move { approved })
+                        }))
+                        // It's stored, and the user revokes it at once
+                        .on_device_approved(move || revoke_phone(stores_hub.get().unwrap())),
+                    )
+                });
+                let hub =
+                    hub.get_or_init(|| RiftHubClient::from_parts(outbound, factory, None, None));
+                let pair = |peer: &'static str, identity: &'static str| {
+                    let secret = encrypted_secret(&key, &[7; 32], identity);
+                    async move {
+                        for frame in [json!([1, peer]), json!([2, peer, [1, secret]])] {
+                            let frame = serde_json::from_value(frame).unwrap();
+                            hub.handle_frame(frame).await.unwrap();
+                        }
+                    }
+                };
+
+                pair("a", "other").await;
+                pair("b", "phone").await;
+                if let Some(revoking) = revoking.lock().unwrap().take() {
+                    revoking.join().unwrap();
+                }
+                let ended = serde_json::to_value(frames.try_recv().expect("its session stays"));
+                assert_eq!(ended.unwrap(), json!([10, "b"]), "listed: {listed}");
+                assert!(frames.try_recv().is_err(), "another session ended");
+                assert_eq!(devices_in(&dir), ["other"]);
+
+                // It has to ask again
+                let before = *asked.lock().unwrap();
+                pair("c", "phone").await;
+                assert_eq!(*asked.lock().unwrap(), before + 1);
+                hub.disconnect_peers(|_| true).await;
+                let mut left: Vec<_> = std::iter::from_fn(|| frames.try_recv().ok())
+                    .map(|frame| frame.args[0].clone())
+                    .collect();
+                left.sort_by_key(Value::to_string);
+                assert_eq!(left, ["a", "b"], "a refused phone has a session");
+
+                persistence::set_device_path_override(None);
+                fs::remove_dir_all(dir).unwrap();
+            });
+        }
     }
 
     #[test]

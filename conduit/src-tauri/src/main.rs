@@ -115,9 +115,10 @@ async fn revoke_device(
     manager: tauri::State<'_, manager::ConnectionManager>,
     identity: String,
 ) -> Result<(), String> {
-    persistence::revoke_device(&identity).map_err(|e| e.to_string())?;
-    manager.disconnect_device(&identity).await;
-    Ok(())
+    manager
+        .revoke_device(&identity)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
