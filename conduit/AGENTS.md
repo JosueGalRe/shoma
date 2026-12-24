@@ -88,7 +88,10 @@ conduit/
 - **Verification:** run `cargo test` from `conduit/src-tauri` after Rust changes.
 - **Tests and storage:** in unit tests `persistence` panics unless the test sets its own directory (`set_config_dir_override`). `tests/` links the library without that guard, so nothing there may store: it would write to the user's own `Shoma` directory (`dirs` ignores `XDG_CONFIG_HOME` on macOS and Windows).
 - **Antivirus:** Conduit is unsigned, autostarts and takes remote commands, so Defender's ML watches it closely. Never spawn processes (PowerShell, `cmd`, `wmic`) from the lockfile poll: a hidden PowerShell every 2s got 0.2.1 quarantined as `Behavior:Win32/DefenseEvasion.A!ml`. Don't use `sysinfo` on Windows either: it opens every process, LSASS included, with `PROCESS_VM_READ`. `running_process_exe` in `lcu/lockfile.rs` uses a Toolhelp32 snapshot instead. To see what Defender saw, check the `Microsoft-Windows-Windows Defender/Operational` events (1116/1117) and `C:\ProgramData\Microsoft\Windows Defender\Support\MPLog-*.log` (UTF-16, timestamps in UTC; look for `tainted` and `DETECTIONEVENT`).
-- **Windows-only code** isn't compiled by CI on `main` (Ubuntu only; Windows builds only on `conduit-v*` tags). Check it on a Windows machine before tagging.
+- **CI** (`.github/workflows/conduit.yml`), on pull requests and pushes to `main`:
+  - `ci` (Ubuntu): the core and the frontend, without `nsh`, and the tests of `scripts/release-conduit.ts`.
+  - `native` (macOS arm64 and Windows x64): links Conduit with `nsh`, in debug and without the frontend in it, compiles every test of the native window, and runs only those with no window, process, installation or user's data. The ones that open windows or start AppKit are compiled there and run in a guest. A new test with none of that has to be added to its list, by module: never the whole library, which opens windows on Windows.
+  - Neither publishes anything: only `release` does, on a `conduit-v*` tag, and it doesn't wait for them. The installers and the optimized build are only made there.
 
 ## PREFERENCES
 

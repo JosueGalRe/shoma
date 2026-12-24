@@ -9,6 +9,10 @@ on:
     paths:
       - 'conduit/**'
       - 'packages/**'
+      - 'scripts/release-conduit*'
+      - 'scripts/prepare.js'
+      - 'tools/oxlint-plugin-custom/**'
+      - 'vite*.ts'
       - '.github/workflows/conduit*'
       - 'package.json'
       - 'pnpm-lock.yaml'
@@ -20,6 +24,10 @@ on:
     paths:
       - 'conduit/**'
       - 'packages/**'
+      - 'scripts/release-conduit*'
+      - 'scripts/prepare.js'
+      - 'tools/oxlint-plugin-custom/**'
+      - 'vite*.ts'
       - '.github/workflows/conduit*'
       - 'package.json'
       - 'pnpm-lock.yaml'
@@ -35,9 +43,13 @@ jobs:
   ci:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -87,10 +99,88 @@ jobs:
         run: pnpm --filter @shoma/conduit exec vp check
       - name: Test frontend
         run: pnpm --filter @shoma/conduit test
+      - name: Test release scripts
+        run: bun test scripts/release-conduit.test.ts
 
 
       - name: Build frontend
         run: pnpm --filter @shoma/conduit exec vp build
+
+  # Conduit without Tauri (`--nsh`), which Ubuntu can't compile. It publishes nothing: that's only `release`, on a tag.
+  native:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos-latest, windows-latest]
+    env:
+      # Its objects come with the crate, so Windows needs no NASM
+      AWS_LC_SYS_PREBUILT_NASM: 1
+      # Nobody debugs these, and with it they may not fit in the runner's disk
+      CARGO_PROFILE_DEV_DEBUG: 0
+      # Nothing answers there: no test may reach the relay
+      LEYLINE_HUB_HTTP_URL: http://127.0.0.1:9
+      LEYLINE_HUB_WS_URL: ws://127.0.0.1:9
+    defaults:
+      run:
+        shell: bash
+        working-directory: conduit/src-tauri
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Fix cargo PATH
+        run: |
+          CARGO_BIN="$(dirname "$(rustup which cargo)")"
+          echo "$CARGO_BIN" >> "$GITHUB_PATH"
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: conduit/src-tauri
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # As its users would have it. The fixtures and the tests turn on more of its dependencies, so theirs is another build.
+      - name: Build Conduit
+        run: cargo build --locked --features nsh --bin conduit
+
+      # `single_instance` opens windows on Windows, and the last four start AppKit on macOS: here they're only compiled
+      - name: Build tests and the release preflight
+        run: |
+          cargo test --locked --features nsh-fixtures --no-run --lib --bin conduit \
+            --test fixtures --test desktop --test native_window --test signed_packages --test in_tauri \
+            --test single_instance --test keyboard_focus --test close_menu --test double_click --test event_loop
+          cargo build --locked --features nsh-fixtures --example release_preflight
+
+      # Only what has no window, process, installation or user's data. Never the whole library: on Windows it opens windows.
+      - name: Run headless tests
+        run: |
+          RUSTUP_HOME="$(rustup show home)"
+          profile="$(mktemp -d "$RUNNER_TEMP/profile.XXXXXX")"
+          export CARGO_HOME="${CARGO_HOME:?}" RUSTUP_HOME HOME="$profile" USERPROFILE="$profile"
+
+          run() { cargo test --locked --features nsh-fixtures "$@"; }
+          run --bin conduit --test fixtures --test desktop --test native_window
+          run --lib -- desktop::{fixture,menu,tests,tray,window}:: native::{copy,devices,dialog,double_click,presence,qr,state,update}::
+          if [ "$RUNNER_OS" = macOS ]; then
+            run --test signed_packages -- release_preflight::
+          fi
+
+          if [ -n "$(ls -A "$profile")" ]; then
+            echo "The tests wrote in the user's folder:" >&2
+            ls -AR "$profile" >&2
+            exit 1
+          fi
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/conduit-v')
