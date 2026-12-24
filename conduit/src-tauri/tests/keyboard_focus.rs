@@ -29,16 +29,19 @@ mod macos {
     };
 
     use block2::RcBlock;
-    use conduit::native::{fixtures, host, root};
+    use conduit::{
+        native::{fixtures, host, root},
+        updates::{Failure, Stage, Status},
+    };
     use nsh_engine::HostChannel;
     use nsh_platform_macos::{
         objc2::{rc::Retained, runtime::AnyObject, MainThreadMarker, MainThreadOnly, Message},
         objc2_app_kit::{
             NSAccessibility, NSApplication, NSApplicationActivationPolicy, NSBackingStoreType,
-            NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSView, NSWindow,
-            NSWindowStyleMask,
+            NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSObjectNSAccessibility,
+            NSView, NSWindow, NSWindowStyleMask,
         },
-        objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize, NSString},
+        objc2_foundation::{NSDate, NSNumber, NSPoint, NSRect, NSRunLoop, NSSize, NSString},
         AppOptions, AppView,
     };
     use serde_json::json;
@@ -71,6 +74,13 @@ mod macos {
     const ENGLISH: &str = "Inglés (354, 233)";
     const QUESTION: [&str; 2] = ["Cancelar (84, 281)", "Revocar (311, 281)"];
     const REQUEST: [&str; 2] = ["Rechazar (84, 281)", "Autorizar (311, 281)"];
+    const OFFER: [&str; 3] = [
+        "Novedades de esta versión (76, 165)",
+        "Más tarde (84, 314)",
+        "Instalar ahora (311, 314)",
+    ];
+    const BAR: &str = "Descargando la actualización (84, 229)";
+    const FAILED: [&str; 2] = ["Más tarde (84, 281)", "Reintentar (311, 281)"];
 
     struct App {
         view: Rc<AppView>,
@@ -97,6 +107,20 @@ mod macos {
         }
     }
 
+    /// The texts in an element, in order. The ones without a view of their own are only among its accessibility children.
+    fn values(view: &NSView, found: &mut Vec<String>) {
+        for child in view.accessibilityChildren().iter().flatten() {
+            let Ok(child) = child.downcast::<NSView>() else {
+                continue;
+            };
+            let value = child.accessibilityValue();
+            if let Some(Ok(value)) = value.map(|value| value.downcast::<NSString>()) {
+                found.push(value.to_string());
+            }
+            values(&child, found);
+        }
+    }
+
     impl App {
         /// The connected window with two devices
         fn start() -> Self {
@@ -120,6 +144,8 @@ mod macos {
                 host::SET_AUTOSTART,
                 host::SET_LANGUAGE,
                 host::CHECK_UPDATE,
+                host::INSTALL_UPDATE,
+                host::DISMISS_UPDATE,
                 host::REVOKE_DEVICE,
                 host::APPROVAL_ANSWER,
                 host::CLOSE,
@@ -291,7 +317,7 @@ mod macos {
             if first == BACK {
                 there.reverse();
             }
-            for name in there.iter().chain(&there[..1]) {
+            for name in there.iter().chain(there.first()) {
                 self.reaches(first, name);
             }
             // The other way, from the first of them
@@ -315,11 +341,12 @@ mod macos {
         app.the_languages_take_it_and_give_it_back();
         app.a_request_interrupts_the_languages();
         app.every_list_starts_at_close();
+        app.an_update_takes_it_until_it_ends();
         app.view.stop();
         app.window.close();
         // SAFETY: the monitor `start` added
         unsafe { NSEvent::removeMonitor(app.keys.as_deref().unwrap()) };
-        println!("test result: ok. 5 passed");
+        println!("test result: ok. 6 passed");
     }
 
     impl App {
@@ -454,6 +481,87 @@ mod macos {
             self.is_interrupted("over the languages");
             assert!(self.find(ENGLISH).is_none());
             self.is_on(SETTINGS[1]);
+            self.press(ESCAPE);
+            self.hides(SETTINGS[0]);
+            self.is_on(OPEN_SETTINGS);
+        }
+
+        fn update(&self, stage: Stage) {
+            let release = fixtures::release("update-flow").unwrap();
+            self.send(host::UPDATE, json!(Status { release, stage }));
+        }
+
+        /// What VoiceOver gets of the notes with the keyboard on them
+        fn the_notes_are_read(&self) {
+            self.focus(OFFER[0]);
+            let notes = self.find(OFFER[0]).unwrap();
+            assert!(notes.isAccessibilityElement());
+            assert_eq!(
+                notes.accessibilityRole().unwrap().to_string(),
+                "AXScrollArea"
+            );
+            let mut read = Vec::new();
+            values(&notes, &mut read);
+            assert_eq!(read.first().map(String::as_str), Some("Added"));
+            assert_eq!(read.last().map(String::as_str), Some("fix: la última"));
+            // AppKit's answer, which may be none for a window that isn't the key one
+            let focused = self.window.accessibilityFocusedUIElement();
+            let on_notes = focused
+                .and_then(|focused| focused.downcast::<NSView>().ok())
+                .is_some_and(|focused| focused == notes);
+            println!("AXFocusedUIElement is the notes: {on_notes}");
+        }
+
+        fn an_update_takes_it_until_it_ends(&self) {
+            self.focus(OPEN_SETTINGS);
+            self.press(RETURN);
+            self.shows(SETTINGS[0]);
+            self.focus(SETTINGS[4]);
+            self.update(Stage::Offered);
+            self.shows(OFFER[0]);
+            self.goes_round(&OFFER, TAB);
+            // What it covers is still in the tree, and takes no press from there
+            for behind in [OPEN_SETTINGS, SETTINGS[0], SETTINGS[4]] {
+                let behind = self.find(behind).unwrap();
+                assert!(!behind.accessibilityPerformPress());
+            }
+            self.the_notes_are_read();
+            self.press(ESCAPE);
+            self.focus(OFFER[0]);
+            self.is_interrupted("over the update");
+            self.shows(OFFER[0]);
+            self.goes_round(&OFFER, BACK);
+            self.focus(OFFER[2]);
+            assert!(self.posted().is_empty());
+            self.until("no answer", || {
+                self.press_on(RETURN, OFFER[2]);
+                self.posted() == [host::INSTALL_UPDATE]
+            });
+
+            // Nothing to answer meanwhile, nor behind it
+            self.update(Stage::Downloading { percent: Some(64) });
+            self.hides(OFFER[2]);
+            let bar = self.find(BAR).unwrap();
+            let value = bar.accessibilityValue().unwrap().downcast::<NSNumber>();
+            assert_eq!(value.unwrap().as_f64(), 64.0);
+            self.goes_round(&[], TAB);
+            for key in [TAB, BACK, ESCAPE] {
+                self.press(key);
+                pump(Duration::from_millis(30));
+                assert_eq!(self.focused(), None);
+            }
+            let failure = Failure::Download;
+            self.update(Stage::Failed { failure });
+            self.shows(FAILED[0]);
+            self.goes_round(&FAILED, TAB);
+            self.focus(FAILED[0]);
+            self.until("no answer", || {
+                self.press_on(SPACE, FAILED[0]);
+                self.posted() == [host::DISMISS_UPDATE]
+            });
+            self.send(host::UPDATE, json!(null));
+            self.hides(FAILED[0]);
+            self.is_on(SETTINGS[4]);
             self.press(ESCAPE);
             self.hides(SETTINGS[0]);
             self.is_on(OPEN_SETTINGS);

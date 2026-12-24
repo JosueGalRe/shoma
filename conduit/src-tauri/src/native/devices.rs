@@ -303,7 +303,7 @@ pub fn list(
                         .child(grip(art::WIDTH, PANEL.y))
                         .child(
                             panel(
-                                PANEL,
+                                || PANEL,
                                 icon_button(icon::CLOSE, move || language.get().close(), close),
                                 move || language.get().devices(),
                             )
@@ -513,7 +513,7 @@ fn row(
 }
 
 /// `None` for a device from before Conduit kept the date
-fn local(timestamp: i64) -> Option<OffsetDateTime> {
+pub fn local(timestamp: i64) -> Option<OffsetDateTime> {
     if timestamp <= 0 {
         return None;
     }
@@ -584,11 +584,11 @@ pub fn question(
                 .child(grip(art::WIDTH, QUESTION.y))
                 .child(
                     panel(
-                        QUESTION,
+                        || QUESTION,
                         art::glyph(icon::WARNING, 24.0, art::DANGER),
                         move || language.get().revoke_title(),
                     )
-                    .child(subject(about))
+                    .child(subject(158.0, about))
                     .child(
                         view()
                             .absolute()

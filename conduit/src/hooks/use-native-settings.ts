@@ -3,29 +3,20 @@ import { useEffect } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
 
-import { followNativeSettings } from './use-native-settings-utils'
+import { followNativeSettings, NATIVE_SETTINGS_EVENTS } from './use-native-settings-utils'
 
-import type { UpdateCheck } from '../app-types'
-import type { UpdateCheckOptions } from './use-updater-utils'
-
-interface NativeSettingsOptions {
-  checkUpdate: (options: UpdateCheckOptions) => Promise<UpdateCheck | null>
-  setLanguage: (language: string) => void
-  showUpdate: () => Promise<void>
-}
-
-/** Answers the settings of the native window (`--nsh`). The three functions must be stable. */
-export function useNativeSettings({ checkUpdate, setLanguage, showUpdate }: NativeSettingsOptions) {
+/** Keeps the settings of the native window (`--nsh`), which draws them. `setLanguage` must be stable. */
+export function useNativeSettings(setLanguage: (language: string) => void) {
   useEffect(() => {
     let mounted = true
     let stop: (() => void) | undefined
 
-    followNativeSettings({ checkUpdate, emit, listen, setLanguage, showUpdate })
+    followNativeSettings({ emit, listen, setLanguage, storage: localStorage })
       .then((unlisten) => {
         if (mounted) {
           stop = unlisten
 
-          return invoke('webview_listening', { events: ['set-language', 'check-update'] })
+          return invoke('webview_listening', { events: NATIVE_SETTINGS_EVENTS })
         }
 
         unlisten()
@@ -40,5 +31,5 @@ export function useNativeSettings({ checkUpdate, setLanguage, showUpdate }: Nati
       mounted = false
       stop?.()
     }
-  }, [checkUpdate, setLanguage, showUpdate])
+  }, [setLanguage])
 }

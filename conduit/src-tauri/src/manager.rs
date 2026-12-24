@@ -4,7 +4,7 @@ use reqwest::Client;
 use rsa::PrivateKey;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use thiserror::Error;
 use tokio::{
@@ -13,7 +13,7 @@ use tokio::{
 };
 
 use crate::{
-    approvals,
+    approvals::{self, Approvals},
     crypto::CryptoError,
     lcu::{
         http::LcuHttpClient,
@@ -453,6 +453,7 @@ impl ConnectionManager {
                     send,
                     approval,
                 )
+                .with_approvals(manager.inner.app.state::<Approvals>().inner().clone())
                 .on_device_approved(move || {
                     announce_devices(&devices_app);
                 }),

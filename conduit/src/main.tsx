@@ -1,13 +1,16 @@
 import { StrictMode } from 'react'
 
+import { invoke } from '@tauri-apps/api/core'
 import ReactDOM from 'react-dom/client'
 
 import App from './app'
 import { APP_NAME } from './hooks/use-i18n-utils'
+import { chooseRoot } from './main-utils'
+import NativeSettings from './native-settings'
 
 export { APP_NAME }
 
-function mountApp() {
+async function mountApp() {
   if (typeof document === 'undefined') {
     return
   }
@@ -18,11 +21,18 @@ function mountApp() {
     return
   }
 
+  const Root = await chooseRoot(
+    () => {
+      return invoke<boolean>('check_native')
+    },
+    { native: NativeSettings, webview: App },
+  )
+
   ReactDOM.createRoot(root).render(
     <StrictMode>
-      <App />
+      <Root />
     </StrictMode>,
   )
 }
 
-mountApp()
+void mountApp()

@@ -2,16 +2,13 @@
 
 use std::{
     collections::HashMap,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex, MutexGuard, PoisonError,
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, Runtime};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 use crate::webview_window;
 
@@ -68,25 +65,86 @@ fn tell<R: Runtime>(app: &AppHandle<R>, event: &str, payload: Value) {
     webview_window::send(app, event, payload);
 }
 
+#[derive(Clone, Default)]
+pub struct Approvals(Arc<Shared>);
+
 #[derive(Default)]
-pub struct Approvals {
-    waiting: Mutex<HashMap<String, oneshot::Sender<bool>>>,
-    /// The webview window has something to show, once no request waits
-    held: AtomicBool,
+struct Shared {
+    state: Mutex<State>,
+    /// Tells `close` that a pairing ended
+    ended: Notify,
+}
+
+#[derive(Default)]
+struct State {
+    waiting: HashMap<String, oneshot::Sender<bool>>,
+    pairings: usize,
+    closed: bool,
+}
+
+/// A phone that isn't approved yet, from before it asks until its approval is stored and its answer on its way
+pub struct Pairing(Approvals);
+
+impl Drop for Pairing {
+    fn drop(&mut self) {
+        self.0.state().pairings -= 1;
+        self.0 .0.ended.notify_waiters();
+    }
+}
+
+/// While it lives nobody can ask
+pub struct Closed(Approvals);
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        self.0.state().closed = false;
+        self.0 .0.ended.notify_waiters();
+    }
 }
 
 impl Approvals {
+    /// `None` while they are closed
+    pub fn pair(&self) -> Option<Pairing> {
+        let mut state = self.state();
+        if state.closed {
+            return None;
+        }
+        state.pairings += 1;
+
+        Some(Pairing(self.clone()))
+    }
+
+    /// Waits for the pairings under way, and for the ones that start meanwhile, and lets no more in
+    pub async fn close(&self) -> Closed {
+        loop {
+            // Before looking, so one that ends meanwhile isn't missed
+            let ended = self.0.ended.notified();
+            {
+                let mut state = self.state();
+                if state.pairings == 0 && !state.closed {
+                    state.closed = true;
+                    return Closed(self.clone());
+                }
+            }
+            ended.await;
+        }
+    }
+
     /// Waits for the answer to a new request. `requested` gets its id; `expired` too, when it ends without an answer:
     /// at the `timeout`, or as soon as this future is dropped, which is how a connection that closes cancels it.
+    /// While they are closed it's a rejection the user never hears of.
     pub async fn ask(
         &self,
         timeout: Duration,
         requested: impl FnOnce(&str),
         expired: impl FnOnce(&str),
     ) -> bool {
+        let Some(_pairing) = self.pair() else {
+            return false;
+        };
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
-        self.pending().insert(id.clone(), tx);
+        self.state().waiting.insert(id.clone(), tx);
         let request = Request {
             approvals: self,
             id,
@@ -106,7 +164,7 @@ impl Approvals {
 
     /// Answers the request `id`; `false` when it's no longer waiting
     pub fn resolve(&self, id: &str, approved: bool) -> bool {
-        let sender = self.pending().remove(id);
+        let sender = self.state().waiting.remove(id);
         let resolved = sender.is_some_and(|sender| sender.send(approved).is_ok());
         if resolved {
             tracing::info!(approval_id = id, approved, "device approval resolved");
@@ -118,38 +176,16 @@ impl Approvals {
     }
 
     pub fn is_waiting(&self) -> bool {
-        !self.pending().is_empty()
+        !self.state().waiting.is_empty()
     }
 
     #[cfg(native_window)]
     pub fn is_waiting_for(&self, id: &str) -> bool {
-        self.pending().contains_key(id)
+        self.state().waiting.contains_key(id)
     }
 
-    /// Whether the webview window must wait, as it would take the focus from a request
-    pub fn holds_webview(&self) -> bool {
-        // First, so a request that ends meanwhile finds it
-        self.held.store(true, Ordering::SeqCst);
-        let holds = self.is_waiting();
-        if !holds {
-            self.held.store(false, Ordering::SeqCst);
-        }
-
-        holds
-    }
-
-    #[cfg(native_window)]
-    pub fn hold_webview(&self) {
-        self.held.store(true, Ordering::SeqCst);
-    }
-
-    #[cfg(native_window)]
-    pub fn take_held(&self) -> bool {
-        !self.is_waiting() && self.held.swap(false, Ordering::SeqCst)
-    }
-
-    fn pending(&self) -> MutexGuard<'_, HashMap<String, oneshot::Sender<bool>>> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -161,7 +197,7 @@ struct Request<'a, F: FnOnce(&str)> {
 
 impl<F: FnOnce(&str)> Drop for Request<'_, F> {
     fn drop(&mut self) {
-        let unanswered = self.approvals.pending().remove(&self.id).is_some();
+        let unanswered = self.approvals.state().waiting.remove(&self.id).is_some();
         if let (true, Some(expired)) = (unanswered, self.expired.take()) {
             expired(&self.id);
         }
@@ -278,7 +314,7 @@ mod tests {
         };
         hub.close().await;
         assert_eq!(next(&mut seen).await, Seen::Expired(a.clone()));
-        assert!(approvals.pending().is_empty());
+        assert!(!approvals.is_waiting());
 
         let _hub = connect().await.unwrap();
         let Seen::Requested(name, b) = next(&mut seen).await else {
@@ -307,6 +343,62 @@ mod tests {
 
         assert!(!approved);
         assert_eq!(expired.get(), 1);
-        assert!(approvals.pending().is_empty());
+        assert!(!approvals.is_waiting());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closing_waits_for_every_pairing_however_it_ends() {
+        let approvals = Approvals::default();
+        let minute = Duration::from_secs(60);
+        let id = std::cell::RefCell::new(String::new());
+        let requested = |new: &str| *id.borrow_mut() = new.into();
+
+        for approved in [true, false] {
+            let pairing = approvals.pair().unwrap();
+            let mut ask = Box::pin(approvals.ask(minute, requested, |_| {}));
+            let mut closing = Box::pin(approvals.close());
+            assert!(futures::poll!(&mut ask).is_pending());
+            assert!(futures::poll!(&mut closing).is_pending());
+            // One that comes meanwhile is still asked
+            let other = approvals.pair().expect("closed before its time");
+            assert!(approvals.resolve(&id.borrow(), approved));
+            assert_eq!(ask.await, approved);
+            drop(other);
+            assert!(!approvals.is_waiting());
+            // The answer isn't the end: its approval is still to be stored
+            assert!(futures::poll!(&mut closing).is_pending());
+            drop(pairing);
+            drop(closing.await);
+        }
+
+        let expires = approvals.ask(minute, requested, |_| {});
+        let (approved, closed) = tokio::join!(expires, approvals.close());
+        assert!(!approved);
+        drop(closed);
+
+        // A connection that drops
+        let mut ask = Box::pin(approvals.ask(minute, requested, |_| {}));
+        assert!(futures::poll!(&mut ask).is_pending());
+        let mut closing = Box::pin(approvals.close());
+        assert!(futures::poll!(&mut closing).is_pending());
+        drop(ask);
+        assert!(futures::poll!(&mut closing).is_ready());
+    }
+
+    #[tokio::test]
+    async fn nobody_asks_while_they_are_closed_and_they_open_again() {
+        let approvals = Approvals::default();
+        let minute = Duration::from_secs(60);
+        let closed = approvals.close().await;
+        assert!(approvals.pair().is_none());
+        let refused = approvals.ask(minute, |_| panic!("the user heard of it"), |_| {});
+        assert!(!refused.await);
+        let mut second = Box::pin(approvals.close());
+        assert!(futures::poll!(&mut second).is_pending());
+
+        drop(closed);
+        drop(second.await);
+        let answers = |id: &str| assert!(approvals.resolve(id, true));
+        assert!(approvals.ask(minute, answers, |_| {}).await);
     }
 }

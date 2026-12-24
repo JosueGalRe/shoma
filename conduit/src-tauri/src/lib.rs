@@ -16,3 +16,6 @@ pub mod tray;
 
 #[cfg(native_window)]
 pub mod native;
+
+#[cfg(native_window)]
+pub mod updates;

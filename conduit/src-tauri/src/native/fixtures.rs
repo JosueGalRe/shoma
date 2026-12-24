@@ -3,25 +3,32 @@
 use std::{
     error::Error,
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex, OnceLock, PoisonError, Weak,
     },
     time::Duration,
 };
 
 use nsh_engine::HostSender;
 use serde_json::{json, Value};
-use tauri::Context;
+use tauri::{AppHandle, Context, Manager, WindowEvent};
 
-use super::{host, open, send, show, shutdown, Request};
-use crate::persistence::DeviceEntry;
+use super::{
+    answer_update, host, open, presentable, request_over, send, send_approval, send_update, show,
+    shutdown, Request, View, LABEL,
+};
+use crate::{
+    approvals::{self, Approvals, Closed},
+    persistence::DeviceEntry,
+    updates::{self, Found, Release, Status, System, Updates},
+};
 
 const WEB_URL: &str = "https://loom.example";
 const CODE: &str = "726384";
 pub const VERSION: &str = "0.3.0";
 pub const NEW_VERSION: &str = "0.3.1";
 
-pub const NAMES: [&str; 18] = [
+pub const NAMES: [&str; 25] = [
     "client-closed",
     "connecting-lol",
     "connecting",
@@ -40,6 +47,13 @@ pub const NAMES: [&str; 18] = [
     "settings",
     "settings-error",
     "settings-update",
+    "update-flow",
+    "update-plain",
+    "update-downloading",
+    "update-unknown-size",
+    "update-error",
+    "update-not-installed",
+    "update-approval",
 ];
 
 /// The connection state the manager would report, or `None` for an unknown name
@@ -48,10 +62,22 @@ pub fn connection(name: &str) -> Option<Value> {
         "client-closed" => ("waiting", "waiting", None, 0),
         "connecting-lol" => ("waiting", "connecting", None, 0),
         "connecting" => ("connecting", "connected", None, 0),
-        "connected" | "approval" | "devices" | "devices-empty" | "devices-unreadable"
-        | "revoke-error" | "settings" | "settings-error" | "settings-update" => {
-            ("connected", "connected", None, 0)
-        }
+        "connected"
+        | "approval"
+        | "devices"
+        | "devices-empty"
+        | "devices-unreadable"
+        | "revoke-error"
+        | "settings"
+        | "settings-error"
+        | "settings-update"
+        | "update-flow"
+        | "update-plain"
+        | "update-downloading"
+        | "update-unknown-size"
+        | "update-error"
+        | "update-not-installed"
+        | "update-approval" => ("connected", "connected", None, 0),
         "paired" => ("paired", "connected", None, 0),
         "reconnecting" => ("connecting", "connected", None, 2),
         "relay-unreachable" => ("waiting", "connected", Some("relay_unreachable"), 1),
@@ -106,10 +132,191 @@ pub fn devices(name: &str) -> Vec<DeviceEntry> {
     .into()
 }
 
+/// The update the app would find: with a date and notes longer than their room, or in `update-plain` with neither, and a
+/// version that is cut
+pub fn release(name: &str) -> Option<Release> {
+    // Without empty lines, as the release workflow leaves them
+    let notes = "### Added\n- **Nota de prueba** — con `código`, bastante larga, para que ocupe más de una línea del recuadro\n\
+        - feat: otra nota, <b>sin HTML</b>\n### Fixed\n- fix: una\n- fix: dos\n- fix: tres\n- fix: cuatro\n- fix: la última";
+    match name {
+        "update-plain" => Some(Release {
+            version: "10.20.30-beta.12345".into(),
+            date: None,
+            notes: None,
+        }),
+        name if name == "settings-update" || name.starts_with("update-") => Some(Release {
+            version: NEW_VERSION.into(),
+            date: Some(1_797_956_640),
+            notes: Some(notes.into()),
+        }),
+        _ => None,
+    }
+}
+
+/// The updater, the installer and the restart: nothing here leaves the memory
+struct Simulated {
+    app: AppHandle,
+    name: String,
+    /// As the webview would have it stored
+    dismissed: Mutex<Option<String>>,
+    downloads: AtomicUsize,
+    restarted: AtomicBool,
+    /// To answer `ask_if_wanted`
+    updates: OnceLock<Weak<Updates<Self>>>,
+}
+
+impl System for Simulated {
+    type Update = Release;
+
+    async fn check(&self) -> updates::Result<Option<Release>> {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if self.name == "settings-error" {
+            return Err("simulated: no answer".into());
+        }
+
+        Ok(release(&self.name).filter(|_| !self.restarted.load(Ordering::SeqCst)))
+    }
+
+    fn release(update: &Release) -> Release {
+        update.clone()
+    }
+
+    async fn download(
+        &self,
+        _: &Release,
+        mut on_chunk: impl FnMut(usize, Option<u64>) + Send,
+    ) -> updates::Result<Vec<u8>> {
+        let download = self.downloads.fetch_add(1, Ordering::SeqCst);
+        if self.name == "update-unknown-size" {
+            loop {
+                on_chunk(1, None);
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+        for percent in 1..=100 {
+            on_chunk(1, Some(100));
+            if self.name == "update-downloading" && percent == 64 {
+                std::future::pending::<()>().await;
+            }
+            if self.name == "update-error" && download == 0 && percent == 40 {
+                return Err("simulated: the connection dropped".into());
+            }
+            if self.name == "update-approval" && percent == 50 {
+                self.ask_for_approval();
+            }
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+
+        Ok(Vec::new())
+    }
+
+    fn installable(&self) -> updates::Result<()> {
+        if self.name == "update-not-installed" {
+            return Err("simulated: a build".into());
+        }
+
+        Ok(())
+    }
+
+    fn install(&self, _: &Release, _: &[u8]) -> updates::Result<()> {
+        std::thread::sleep(Duration::from_secs(2));
+        if self.name == "update-error" && self.downloads.load(Ordering::SeqCst) == 2 {
+            return Err("simulated: the installer failed".into());
+        }
+
+        Ok(())
+    }
+
+    /// The window goes and comes back with the new version
+    fn restart(&self, _: Closed) {
+        self.restarted.store(true, Ordering::SeqCst);
+        tracing::info!("fixture: here Conduit would restart");
+        let app = self.app.clone();
+        if let Some(window) = app.get_window(LABEL) {
+            let _ = window.close();
+        }
+        let version = release(&self.name).map(|release| release.version);
+        send_update(&app, None);
+        send(&app.state::<View>().channel, host::VERSION, json!(version));
+    }
+
+    async fn close_approvals(&self) -> Closed {
+        self.app.state::<Approvals>().close().await
+    }
+
+    fn show(&self, status: Option<&Status>) {
+        send_update(&self.app, status);
+    }
+
+    fn ask_if_wanted(&self, found: &Found) {
+        let dismissed = self
+            .dismissed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let is_wanted = dismissed.as_deref() != Some(&*found.version);
+        drop(dismissed);
+        if let (true, Some(updates)) = (is_wanted, self.updates.get().and_then(Weak::upgrade)) {
+            updates.wanted(found);
+        }
+    }
+
+    fn dismiss(&self, version: &str) {
+        let mut dismissed = self
+            .dismissed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *dismissed = Some(version.into());
+    }
+}
+
+impl Simulated {
+    /// As a phone does: for up to a minute
+    fn ask_for_approval(&self) {
+        let app = self.app.clone();
+        tauri::async_runtime::spawn(async move {
+            let requested = |id: &str| {
+                let [mut request, _] = approvals();
+                request["approvalId"] = id.into();
+                send_approval(&app, approvals::REQUESTED, request);
+            };
+            let expired = |id: &str| send_approval(&app, approvals::EXPIRED, id.into());
+            let approvals = app.state::<Approvals>();
+            let approved = approvals
+                .ask(Duration::from_secs(60), requested, expired)
+                .await;
+            tracing::info!(approved, "fixture: the request is over");
+            request_over(&app);
+        });
+    }
+}
+
+/// Starts as the app does: with a check nobody asked for. `settings-update` has its version already dismissed.
+fn start_updates(app: &AppHandle, name: &str) -> Arc<Updates<Simulated>> {
+    let updates = Arc::new(Updates::new(Simulated {
+        app: app.clone(),
+        name: name.into(),
+        dismissed: Mutex::new((name == "settings-update").then(|| NEW_VERSION.into())),
+        downloads: AtomicUsize::default(),
+        restarted: AtomicBool::default(),
+        updates: OnceLock::new(),
+    }));
+    let _ = updates.system().updates.set(Arc::downgrade(&updates));
+    let accepts = ["update-downloading", "update-unknown-size"].contains(&name);
+    let checking = updates.clone();
+    tauri::async_runtime::spawn(async move {
+        checking.check().await;
+        if accepts {
+            checking.install(NEW_VERSION).await;
+        }
+    });
+
+    updates
+}
+
 /// Runs the app with only the native window. Retry goes through connecting to connected. Devices are revoked from
 /// memory, except in `revoke-error`; `devices-unreadable` reads them the second time it tries. Starting with the system
-/// is a value in memory, and there's no update to find; `settings-error` fails at both, and `settings-update` finds one
-/// that nothing offers to install.
+/// is a value in memory, which `settings-error` can't change. The updates are the app's own on a `Simulated` system:
+/// only `settings-update` and the `update-` ones find one. Closing the window of these hides it for 5 s.
 pub fn run(
     mut context: Context,
     name: &str,
@@ -122,20 +329,45 @@ pub fn run(
     let readable = name != "devices-unreadable";
     let revokes = name != "revoke-error";
     let settings_work = name != "settings-error";
-    let update = (name == "settings-update").then_some(NEW_VERSION);
     let autostart = Arc::new(AtomicBool::new(false));
     let unreadable = Arc::new(AtomicBool::new(!readable));
     let seen = devices(name);
+    let name = name.to_string();
+    let comes_back = release(&name).is_some();
     let devices = Arc::new(Mutex::new(seen.clone()));
     context.config_mut().app.windows.clear();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = super::close_menu::install(builder);
+    builder
+        .manage(Approvals::default())
+        .on_window_event(move |window, event| {
+            if let (true, WindowEvent::CloseRequested { api, .. }) = (comes_back, event) {
+                api.prevent_close();
+                let _ = window.hide();
+                let app = window.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    show(&app);
+                });
+            }
+        })
         .setup(move |app| {
+            let updates = start_updates(app.handle(), &name);
             let channel = open(app.handle(), move |app, call, request| match request {
                 Request::Retry => retry(call.sender()),
+                Request::Close if comes_back => {
+                    if let Some(window) = app.get_window(LABEL) {
+                        let _ = window.close();
+                    }
+                }
                 Request::Close => app.exit(0),
                 Request::ApprovalAnswer => {
-                    tracing::info!(answer = %call.data(), "fixture: answered")
+                    tracing::info!(answer = %call.data(), "fixture: answered");
+                    let id = call.data()["approvalId"].as_str().unwrap_or_default();
+                    let approved = call.data()["approved"] == true;
+                    app.state::<Approvals>().resolve(id, approved);
                 }
                 Request::ListDevices => {
                     let list = devices.lock().unwrap_or_else(PoisonError::into_inner);
@@ -171,19 +403,11 @@ pub fn run(
                     });
                     let _ = call.sender().send(host::AUTOSTART, read);
                 }
-                Request::CheckUpdate => {
-                    let checked = json!({
-                        "attempt": call.data(),
-                        "failed": !settings_work,
-                        "version": update,
-                    });
-                    let sender = call.sender();
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(Duration::from_secs(2)).await;
-                        let _ = sender.send(host::UPDATE_CHECKED, checked);
-                    });
+                Request::CheckUpdate | Request::InstallUpdate | Request::DismissUpdate => {
+                    answer_update(&updates, call, request);
                 }
-                Request::Drag | Request::TextScale | Request::Presentable => {}
+                Request::Presentable => presentable(app, call.data()),
+                Request::Drag | Request::TextScale => {}
             })?;
             send(&channel, host::WEB_URL, WEB_URL.into());
             send(&channel, host::VERSION, VERSION.into());

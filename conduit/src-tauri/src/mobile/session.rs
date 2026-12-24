@@ -15,6 +15,7 @@ use thiserror::Error;
 use tokio::sync::watch;
 
 use crate::{
+    approvals::Approvals,
     crypto::{decrypt_aes, decrypt_rsa, encrypt_aes},
     lcu::{
         http::{LcuHttpClient, LcuHttpError},
@@ -72,6 +73,7 @@ pub struct MobileSession {
     send: SendMobileMessage,
     is_device_approved: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     approval_callback: DeviceApprovalCallback,
+    approvals: Approvals,
     device_approved: Arc<dyn Fn() + Send + Sync>,
     aes_key: Arc<Mutex<Option<Vec<u8>>>>,
     observed_paths: Arc<Mutex<HashMap<String, Regex>>>,
@@ -134,6 +136,7 @@ impl MobileSession {
             send,
             is_device_approved: Arc::new(is_device_approved),
             approval_callback: Arc::new(|_, _| Box::pin(async { false })),
+            approvals: Approvals::default(),
             device_approved: Arc::new(|| {}),
             aes_key: Arc::new(Mutex::new(None)),
             observed_paths: Arc::new(Mutex::new(HashMap::new())),
@@ -143,6 +146,12 @@ impl MobileSession {
 
     fn with_device_approval_callback(mut self, approval_callback: DeviceApprovalCallback) -> Self {
         self.approval_callback = approval_callback;
+        self
+    }
+
+    /// Pairs only while `approvals` aren't closed
+    pub fn with_approvals(mut self, approvals: Approvals) -> Self {
+        self.approvals = approvals;
         self
     }
 
@@ -237,7 +246,18 @@ impl MobileSession {
             }
             approved
         };
+        // Until its answer is on its way
+        let _asking;
         if !approved {
+            let Some(pairing) = self.approvals.pair() else {
+                tracing::info!(device = %payload.device, "device refused while an update installs");
+                self.send_raw_frame(MobileFrame::new(
+                    MobileOpcode::SecretResponse,
+                    vec![json!(false)],
+                ));
+                return Ok(());
+            };
+            _asking = pairing;
             tracing::info!(device = %payload.device, browser = %payload.browser, "device approval requested");
             let approved = tokio::select! {
                 biased;
@@ -521,11 +541,8 @@ fn machine_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        approvals::Approvals,
-        rift::hub::{LifecycleEvent, PeerHandlerFactory, RiftHubClient},
-    };
-    use futures::{SinkExt, StreamExt};
+    use crate::rift::hub::{LifecycleEvent, PeerHandlerFactory, RiftHubClient};
+    use futures::{FutureExt, SinkExt, StreamExt};
     use rsa::{Oaep, PublicKey};
     use sha1::Sha1;
     use std::fs;
@@ -852,6 +869,89 @@ mod tests {
 
             persistence::set_device_path_override(None);
             fs::remove_dir_all(temp_dir).expect("temporary devices directory should be removed");
+        });
+    }
+
+    #[test]
+    fn an_installation_waits_until_a_device_is_stored_and_answered_and_then_refuses_the_rest() {
+        with_test_devices(async {
+            let dir = std::env::temp_dir().join(format!("shoma-closes-{}", uuid::Uuid::new_v4()));
+            assert!(devices_in(&dir).is_empty());
+            let approvals = Approvals::default();
+            let asked = Arc::new(Mutex::new(0));
+            let key = PrivateKey::new(&mut rand::rng(), 2048).unwrap();
+            // What it answers the phone, and whether an installation could have started at each step
+            let pair = |identity: &'static str, approved: bool| {
+                let steps = Arc::new(Mutex::new(Vec::new()));
+                let step = |name: &'static str| {
+                    let (steps, approvals) = (steps.clone(), approvals.clone());
+                    move || {
+                        let starts = approvals.close().now_or_never().is_some();
+                        steps.lock().unwrap().push((name, starts));
+                    }
+                };
+                let answers = Arc::new(Mutex::new(Vec::new()));
+                let (sent, answering, storing) =
+                    (answers.clone(), step("answered"), step("stored"));
+                let (asks, asking) = (asked.clone(), step("asked"));
+                let session = MobileSession::with_http_client(
+                    key.clone(),
+                    Arc::new(MockHttpClient {
+                        response: MobileHttpResponse {
+                            status_code: 200,
+                            body: Value::Null,
+                        },
+                        captured: Arc::default(),
+                    }),
+                    Arc::new(move |payload| {
+                        answering();
+                        sent.lock().unwrap().push(payload);
+                    }),
+                )
+                .with_device_approval_callback(Arc::new(move |_, _| {
+                    *asks.lock().unwrap() += 1;
+                    asking();
+                    Box::pin(async move { approved })
+                }))
+                .with_approvals(approvals.clone())
+                .on_device_approved(storing);
+                let secret = encrypted_secret(&key, &[7; 32], identity);
+                async move {
+                    let _ = session.handle_mobile_payload(json!([1, secret])).await;
+                    let answers = answers.lock().unwrap().clone();
+                    let steps = steps.lock().unwrap().clone();
+                    (answers, steps)
+                }
+            };
+            let accepted = vec![json!([2, true])];
+            let refused = vec![json!([2, false])];
+
+            assert_eq!(
+                pair("a", true).await,
+                (
+                    accepted.clone(),
+                    vec![("asked", false), ("stored", false), ("answered", false)]
+                )
+            );
+            assert_eq!(
+                pair("b", false).await,
+                (refused.clone(), vec![("asked", false), ("answered", false)])
+            );
+
+            let closed = approvals.close().now_or_never().expect("a pairing stays");
+            assert_eq!(pair("b", true).await.0, refused);
+            assert_eq!(*asked.lock().unwrap(), 2, "the user heard of it");
+            assert_eq!(devices_in(&dir), ["a"]);
+            // The one already approved asks for nothing
+            assert_eq!(pair("a", false).await.0, accepted);
+
+            // The installation failed
+            drop(closed);
+            assert_eq!(pair("b", true).await.0, accepted);
+            assert_eq!(devices_in(&dir), ["a", "b"]);
+
+            persistence::set_device_path_override(None);
+            fs::remove_dir_all(dir).unwrap();
         });
     }
 

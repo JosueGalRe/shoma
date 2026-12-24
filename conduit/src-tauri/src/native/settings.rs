@@ -35,9 +35,7 @@ const SELECT: Frame = Frame {
 /// From the panel's left margin to what is at its right
 const COLUMN: f32 = 230.0;
 const LANGUAGES: [Language; 2] = [Language::Es, Language::En];
-const VERSION_CHARS: usize = 14;
-/// The webview gives up after 30 s and says so. This is for when it says nothing.
-const CHECK_TIMEOUT: Duration = Duration::from_secs(35);
+pub const VERSION_CHARS: usize = 14;
 const FADE: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -76,7 +74,8 @@ struct UpdateChecked {
 pub struct Settings {
     open: Signal<bool>,
     selecting: Signal<bool>,
-    version: Signal<String>,
+    /// The installed one
+    pub version: Signal<String>,
     autostart: Signal<Autostart>,
     /// The attempt to change it that the app hasn't answered yet
     switching: Signal<Option<u64>>,
@@ -117,15 +116,6 @@ pub fn settings() -> Settings {
         },
     );
     on_host_event(host::CLOSED, move |_| settings.close());
-    // Any change of the check, such as its answer or another attempt, ends this wait
-    effect(move || {
-        if settings.is_checking() {
-            spawn(async move {
-                timer(CHECK_TIMEOUT).await;
-                settings.check.set(Check::Failed);
-            });
-        }
-    });
 
     settings
 }
@@ -199,7 +189,7 @@ impl Settings {
     }
 }
 
-/// They step aside, as they are, for a request (`waits`)
+/// They step aside, as they are, for an update or a request (`waits`)
 pub fn dialog(
     settings: Settings,
     waits: Memo<bool>,
@@ -238,7 +228,7 @@ pub fn dialog(
                         .child(grip(art::WIDTH, PANEL.y))
                         .child(
                             panel(
-                                PANEL,
+                                || PANEL,
                                 icon_button(
                                     icon::CLOSE,
                                     move || language.get().close(),

@@ -13,11 +13,12 @@ use conduit::{
     manager::ConduitState,
     native::{fixtures, host, root},
     persistence::DeviceEntry,
+    updates::{Failure, Release, Stage, Status},
 };
 use nsh_core::{
     main_thread::MainThreadTask,
     platform::{Idiom, Os},
-    prelude::{px, size},
+    prelude::{point, px, size, AccessibilityRole},
     time::Clock,
     ApproxTextEngine, Checked, FontSmoothing, ModalAnimation, MountBatch, MountItem,
 };
@@ -55,6 +56,22 @@ fn show(app: &mut Headless, fixture: &str) {
             app.send_host_event(host::APPROVAL_REQUESTED, request)
                 .unwrap();
         }
+    }
+    if let Some(release) = fixtures::release(fixture) {
+        let stage = match fixture {
+            "update-downloading" => Stage::Downloading { percent: Some(64) },
+            "update-unknown-size" => Stage::Downloading { percent: None },
+            "update-approval" => Stage::Installing,
+            "update-error" => Stage::Failed {
+                failure: Failure::Download,
+            },
+            "update-not-installed" => Stage::Failed {
+                failure: Failure::NotInstalled,
+            },
+            _ => Stage::Offered,
+        };
+        app.send_host_event(host::UPDATE, json!(Status { release, stage }))
+            .unwrap();
     }
 }
 
@@ -1134,45 +1151,6 @@ fn a_check_for_updates_always_says_how_it_ended() {
 }
 
 #[test]
-fn a_check_nobody_answers_ends_and_leaves_the_next_one_alone() {
-    let failed = "No se pudo buscar.";
-    let mut app = start("connected");
-    let checks = posted(&app, host::CHECK_UPDATE);
-    let found = |app: &mut Headless, attempt: u64| {
-        let checked = json!({ "attempt": attempt, "failed": false, "version": "0.3.1" });
-        app.send_host_event(host::UPDATE_CHECKED, checked).unwrap();
-        app.settle();
-    };
-    open_settings(&mut app);
-    app.press(CHECK).unwrap();
-    // The webview's own answer comes by then
-    app.run_for(Duration::from_secs(31)).unwrap();
-    assert!(app.screen().matches(CHECKING).unwrap());
-    app.run_for(Duration::from_secs(5)).unwrap();
-    assert!(app.screen().matches(CHECK).unwrap() && app.screen().shows(failed));
-    found(&mut app, 1);
-    assert!(app.screen().shows(failed), "too late");
-
-    // Neither the end of the second one, answered, nor of the third, closed, is for the fourth
-    app.press(CHECK).unwrap();
-    app.run_for(Duration::from_secs(20)).unwrap();
-    found(&mut app, 2);
-    app.wait_for("Versión 0.3.1 disponible.").unwrap();
-    app.press(CHECK).unwrap();
-    app.run_for(Duration::from_secs(10)).unwrap();
-    app.press_key("escape").unwrap();
-    app.wait_for_gone(LANGUAGE, GONE).unwrap();
-    open_settings(&mut app);
-    app.press(CHECK).unwrap();
-    app.run_for(Duration::from_secs(30)).unwrap();
-    assert!(app.screen().matches(CHECKING).unwrap());
-    assert!(!app.screen().shows(failed));
-    app.run_for(Duration::from_secs(6)).unwrap();
-    assert!(app.screen().shows(failed));
-    assert_eq!(*checks.lock().unwrap(), [1, 2, 3, 4]);
-}
-
-#[test]
 fn the_list_that_opens_again_before_it_is_gone_starts_over() {
     let mut app = start("connected");
     let chosen = posted(&app, host::SET_LANGUAGE);
@@ -1439,7 +1417,7 @@ mod delivery {
     use tauri::{
         test::{mock_app, MockRuntime},
         window::WindowBuilder,
-        App, Listener, Manager, WebviewUrl, WebviewWindowBuilder,
+        App, Listener, Manager,
     };
 
     use super::*;
@@ -1513,62 +1491,12 @@ mod delivery {
         }
     }
 
-    /// An update found, or the settings brought back, while a phone asks
-    #[tokio::test(flavor = "multi_thread")]
-    async fn the_webview_window_waits_until_the_request_is_over() {
-        let mut view = start("connected");
-        let app = app(true, &view);
-        WindowBuilder::new(&app, "native").build().unwrap();
-        WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
-            .build()
-            .unwrap();
-        let shown = heard(&app, "native-window-shown");
-        let times = || std::mem::take(&mut *shown.lock().unwrap()).len();
-        let handle = app.handle().clone();
-        view.host().handle(host::APPROVAL_ANSWER, move |call| {
-            answer_approval(&handle, call.data());
-        });
-
-        assert!(native::show(app.handle()));
-        assert_eq!(times(), 1);
-        native::show_webview(app.handle());
-
-        let answer = asked(&app);
-        view.wait_for("Safari en iPhone").unwrap();
-        native::show_webview(app.handle());
-        assert!(native::show(app.handle()), "from the tray");
-        assert_eq!(times(), 0);
-        view.run_for(ARMED).unwrap();
-        view.press(REJECT).unwrap();
-        answer.await.unwrap();
-        assert_eq!(times(), 1, "it hears once that it can show itself");
-        native::show_webview(app.handle());
-
-        // A request that is cancelled gives way too
-        let answer = asked(&app);
-        view.wait_for("Safari en iPhone").unwrap();
-        native::show_webview(app.handle());
-        answer.abort();
-        let _ = answer.await;
-        assert_eq!(times(), 1);
-
-        // Already in front, it asks for nothing meanwhile. If it was closed, it has nothing to show again
-        for button in [Some(AUTHORIZE), Some(REJECT), None] {
-            let answer = asked(&app);
-            view.wait_for("Safari en iPhone").unwrap();
-            view.run_for(ARMED).unwrap();
-            assert_eq!(times(), 0);
-            match button {
-                Some(button) => view.press(button).unwrap(),
-                None => answer.abort(),
-            }
-            let _ = answer.await;
-            assert_eq!(times(), 1, "it stayed behind after {button:?}");
-        }
-    }
-
     fn on_screen(app: &App<MockRuntime>) -> bool {
         app.state::<native::View>().presence().on_screen()
+    }
+
+    fn is_open(app: &App<MockRuntime>) -> bool {
+        app.state::<native::View>().presence().is_open()
     }
 
     fn shows_code(view: &Headless) -> bool {
@@ -1597,7 +1525,7 @@ mod delivery {
             let (first, last) = (asked(&app), asked(&app));
             view.wait_for("Safari en iPhone").unwrap();
             view.run_for(ARMED).unwrap();
-            assert!(on_screen(&app) && !native::is_visible(app.handle()));
+            assert!(on_screen(&app) && !is_open(&app));
             assert!(!shows_code(&view));
 
             // Which of the two is asked first is up to their tasks
@@ -1622,6 +1550,23 @@ mod delivery {
         assert!(native::show(app.handle()));
         view.wait_for("726 384").unwrap();
         view.wait_for("id:qr").unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_update_brings_no_window_and_is_there_when_the_user_opens_it() {
+        let (mut view, app) = hidden();
+        let release = fixtures::release("update-flow").unwrap();
+        for stage in [Stage::Offered, Stage::Downloading { percent: Some(40) }] {
+            let release = release.clone();
+            native::send_update(app.handle(), Some(&Status { release, stage }));
+            view.settle();
+            assert!(!on_screen(&app));
+        }
+        assert!(native::show(app.handle()));
+        view.wait_for("40\u{a0}%").unwrap();
+        native::closed(app.handle());
+        view.wait_for_gone(BAR, GONE).unwrap();
+        assert!(!on_screen(&app));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1713,7 +1658,6 @@ mod delivery {
         let request = approvals::request(app.handle(), "iPhone", "Safari", || {
             assert!(app.state::<Approvals>().is_waiting());
             native::presentable(app.handle(), &revision);
-            native::show_webview(app.handle());
             view.borrow_mut().settle();
             for revision in revisions.try_iter() {
                 native::presentable(app.handle(), &revision);
@@ -1741,7 +1685,6 @@ mod delivery {
     #[tokio::test(flavor = "multi_thread")]
     async fn what_the_user_does_with_the_window_outlives_the_request() {
         let (mut view, app) = hidden();
-        let shown = heard(&app, "native-window-shown");
         let mut request = |during: &dyn Fn()| {
             let answer = asked(&app);
             view.wait_for("Safari en iPhone").unwrap();
@@ -1755,8 +1698,7 @@ mod delivery {
         // From the tray or the Dock
         let answer = request(&|| assert!(native::show(app.handle())));
         assert!(!answer.await.unwrap());
-        assert!(on_screen(&app) && native::is_visible(app.handle()));
-        assert_eq!(shown.lock().unwrap().len(), 1, "what waited comes back");
+        assert!(on_screen(&app) && is_open(&app));
 
         // Already open
         let answer = request(&|| {});
@@ -1809,8 +1751,6 @@ mod delivery {
         app_hiding::follow(app.handle());
         assert!(native::show(app.handle()));
         view.wait_for("726 384").unwrap();
-        let shown = heard(&app, "native-window-shown");
-        let times = || std::mem::take(&mut *shown.lock().unwrap()).len();
 
         // Hidden before the request, whose window brings the app back
         app_hides(true);
@@ -1821,7 +1761,6 @@ mod delivery {
             view.wait_for("Safari en iPhone").unwrap();
             view.settle();
             assert!(on_screen(&app) && !shows_code(&view));
-            native::show_webview(app.handle());
             view.run_for(ARMED).unwrap();
             match button {
                 Some(button) => view.press(button).unwrap(),
@@ -1832,11 +1771,9 @@ mod delivery {
             app_hides(true);
             view.wait_for_gone("Safari en iPhone", GONE).unwrap();
             assert!(!shows_code(&view));
-            assert_eq!(times(), 0, "the settings would bring the app back");
         }
         app_hides(false);
         view.wait_for("726 384").unwrap();
-        assert_eq!(times(), 1, "the settings come back with the app");
 
         // Hidden on the request
         let answer = asked(&app);
@@ -1896,5 +1833,393 @@ mod delivery {
         assert!(!view.screen().shows("Safari en iPhone"));
         assert_eq!(requested.lock().unwrap().len(), 1);
         assert!(expired.lock().unwrap().is_empty());
+    }
+}
+
+const LATER: &str = "role:button[Más tarde]";
+const INSTALL: &str = "role:button[Instalar ahora]";
+const TRY_AGAIN: &str = "role:button[Reintentar]";
+const BAR: &str = "role:progressbar";
+
+fn update_to(app: &mut Headless, stage: Stage) {
+    let release = fixtures::release("update-flow").unwrap();
+    app.send_host_event(host::UPDATE, json!(Status { release, stage }))
+        .unwrap();
+    app.settle();
+}
+
+/// The version of each answer to the update
+fn update_answers(app: &Headless) -> [Arc<Mutex<Vec<serde_json::Value>>>; 2] {
+    [host::DISMISS_UPDATE, host::INSTALL_UPDATE].map(|name| posted(app, name))
+}
+
+#[test]
+fn an_update_goes_from_its_offer_to_the_installation() {
+    let mut app = start("connected");
+    app.send_host_event(host::VERSION, json!("0.3.0")).unwrap();
+    let [later, install] = update_answers(&app);
+    update_to(&mut app, Stage::Offered);
+    app.wait_for("Sho’ma Conduit 0.3.1").unwrap();
+    for text in [
+        "Actualización disponible",
+        "Tienes instalada la versión 0.3.0.",
+        "Para actualizar, Conduit deberá reiniciarse.",
+    ] {
+        assert!(app.screen().shows(text), "{text}");
+    }
+    assert!(app.screen().shows("Publicada el 22 dic 2026"));
+
+    // Neither what was already on its way, nor Escape, answers
+    for button in [LATER, INSTALL] {
+        app.press(button).unwrap();
+    }
+    app.run_for(ARMED).unwrap();
+    app.press_key("escape").unwrap();
+    app.settle();
+    assert!(app.screen().matches(INSTALL).unwrap());
+    assert!(later.lock().unwrap().is_empty() && install.lock().unwrap().is_empty());
+    app.press(INSTALL).unwrap();
+    assert_eq!(*install.lock().unwrap(), ["0.3.1"]);
+
+    update_to(&mut app, Stage::Downloading { percent: None });
+    app.wait_for("Descargando la actualización").unwrap();
+    app.wait_for_gone(INSTALL, GONE).unwrap();
+    assert!(!texts(&app).iter().any(|text| text.contains('%')));
+    let place = app.screen().layout(BAR).unwrap();
+    for percent in [0, 64, 100] {
+        update_to(
+            &mut app,
+            Stage::Downloading {
+                percent: Some(percent),
+            },
+        );
+        assert!(app.screen().shows(&format!("{percent}\u{a0}%")));
+    }
+    update_to(&mut app, Stage::Installing);
+    app.wait_for("Instalando la actualización").unwrap();
+    assert_eq!(app.screen().layout(BAR).unwrap(), place);
+    assert!(later.lock().unwrap().is_empty() && install.lock().unwrap().len() == 1);
+}
+
+#[test]
+fn each_failure_of_an_update_says_so_and_offers_another_try() {
+    let mut app = start("connected");
+    let [later, install] = update_answers(&app);
+    for (failure, text) in [
+        (Failure::NotInstalled, "Conduit no se abrió desde su app."),
+        (Failure::Gone, "Esta versión ya no está disponible."),
+        (Failure::Download, "No se pudo descargar."),
+        (Failure::Install, "No se pudo instalar."),
+    ] {
+        update_to(&mut app, Stage::Downloading { percent: None });
+        update_to(&mut app, Stage::Failed { failure });
+        app.wait_for(text).unwrap();
+        assert!(app.screen().shows("No se pudo actualizar"));
+        // The second click on "Install now" isn't for this
+        app.press(TRY_AGAIN).unwrap();
+        app.run_for(ARMED).unwrap();
+        app.press(TRY_AGAIN).unwrap();
+    }
+    assert_eq!(*install.lock().unwrap(), ["0.3.1"; 4]);
+    app.press(LATER).unwrap();
+    assert_eq!(*later.lock().unwrap(), ["0.3.1"]);
+    app.send_host_event(host::UPDATE, json!(null)).unwrap();
+    app.wait_for_gone(LATER, GONE).unwrap();
+}
+
+#[test]
+fn a_request_goes_before_an_update_which_comes_back_as_it_is() {
+    let mut app = start("connected");
+    let answers = answers(&app);
+    let [later, install] = update_answers(&app);
+    update_to(&mut app, Stage::Offered);
+    app.run_for(ARMED).unwrap();
+    ask(&mut app, "a", "Firefox");
+    app.wait_for("Firefox en iPhone").unwrap();
+    app.wait_for_gone(INSTALL, GONE).unwrap();
+    app.run_for(ARMED).unwrap();
+    app.press(AUTHORIZE).unwrap();
+    // The second click falls on it
+    app.wait_for(INSTALL).unwrap();
+    app.press(INSTALL).unwrap();
+    app.wait_for_gone("Firefox en iPhone", GONE).unwrap();
+    assert_eq!(*answers.lock().unwrap(), [answered("a", true)]);
+    assert!(later.lock().unwrap().is_empty() && install.lock().unwrap().is_empty());
+
+    // It goes on under the next one, and an offer that comes meanwhile waits for its end
+    update_to(&mut app, Stage::Downloading { percent: Some(10) });
+    ask(&mut app, "b", "Firefox");
+    app.wait_for_gone(BAR, GONE).unwrap();
+    update_to(&mut app, Stage::Downloading { percent: Some(80) });
+    assert!(!app.screen().matches(BAR).unwrap());
+    app.run_for(ARMED).unwrap();
+    app.press(REJECT).unwrap();
+    app.wait_for("80\u{a0}%").unwrap();
+}
+
+#[test]
+fn an_update_waits_for_the_user_to_have_the_window_open() {
+    let mut app = start("connected");
+    let open = |app: &mut Headless, is_open: bool| {
+        app.send_host_event(host::CODE_VISIBLE, json!(is_open))
+            .unwrap();
+        app.settle();
+    };
+    open(&mut app, false);
+    update_to(&mut app, Stage::Offered);
+    assert!(!app.screen().matches(INSTALL).unwrap());
+    // Up only for a request, it doesn't show it either
+    ask(&mut app, "a", "Firefox");
+    app.wait_for("Firefox en iPhone").unwrap();
+    app.run_for(ARMED).unwrap();
+    app.press(REJECT).unwrap();
+    app.wait_for_gone("Firefox en iPhone", GONE).unwrap();
+    assert!(!app.screen().matches(INSTALL).unwrap());
+
+    open(&mut app, true);
+    app.wait_for(INSTALL).unwrap();
+    // Closed and open again during the download
+    update_to(&mut app, Stage::Downloading { percent: Some(20) });
+    app.send_host_event(host::CLOSED, json!(null)).unwrap();
+    open(&mut app, false);
+    app.wait_for_gone(BAR, GONE).unwrap();
+    update_to(&mut app, Stage::Downloading { percent: Some(70) });
+    open(&mut app, true);
+    app.wait_for("70\u{a0}%").unwrap();
+}
+
+#[test]
+fn an_update_found_from_the_settings_covers_them_and_leaves_them_as_they_were() {
+    let mut app = start("connected");
+    let checks = posts(&app, host::CHECK_UPDATE);
+    let [later, _] = update_answers(&app);
+    open_settings(&mut app);
+    app.press(CHECK).unwrap();
+    // The app always answers, so the view has no limit of its own
+    app.run_for(Duration::from_secs(120)).unwrap();
+    assert!(app.screen().matches(CHECKING).unwrap());
+    update_to(&mut app, Stage::Offered);
+    let checked = json!({ "attempt": 1, "failed": false, "version": "0.3.1" });
+    app.send_host_event(host::UPDATE_CHECKED, checked).unwrap();
+    app.wait_for(LATER).unwrap();
+    app.run_for(ARMED).unwrap();
+    app.press(LATER).unwrap();
+    app.send_host_event(host::UPDATE, json!(null)).unwrap();
+    app.settle();
+    // The second click falls on these
+    app.press("role:button[GitHub]").unwrap();
+    app.press(CHECK).unwrap();
+    assert!(app.screen().opened_urls().is_empty());
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
+    app.wait_for_gone(LATER, GONE).unwrap();
+    assert!(app.screen().shows("Versión 0.3.1 disponible."));
+    assert_eq!(*later.lock().unwrap(), ["0.3.1"]);
+    app.run_for(ARMED).unwrap();
+    app.press(CHECK).unwrap();
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn another_version_takes_its_own_answer() {
+    let mut app = start("connected");
+    let [_, install] = update_answers(&app);
+    update_to(&mut app, Stage::Offered);
+    app.run_for(ARMED).unwrap();
+    show(&mut app, "update-plain");
+    app.wait_for("Sho’ma Conduit 10.20.30-beta…").unwrap();
+    app.press(INSTALL).unwrap();
+    assert!(install.lock().unwrap().is_empty());
+    app.run_for(ARMED).unwrap();
+    app.press(INSTALL).unwrap();
+    assert_eq!(*install.lock().unwrap(), ["10.20.30-beta.12345"]);
+}
+
+#[test]
+fn the_keyboard_reaches_the_notes_and_both_answers() {
+    let mut app = start("connected");
+    let [later, install] = update_answers(&app);
+    update_to(&mut app, Stage::Offered);
+    app.run_for(ARMED).unwrap();
+    // The notes, later and install
+    for _ in 0..2 {
+        app.press_key("tab").unwrap();
+    }
+    app.press_key("space").unwrap();
+    app.press_key("tab").unwrap();
+    app.press_key("return").unwrap();
+    assert_eq!(*later.lock().unwrap(), ["0.3.1"]);
+    assert_eq!(*install.lock().unwrap(), ["0.3.1"]);
+}
+
+#[test]
+fn the_notes_read_as_text_down_to_the_last_line() {
+    const NOTES: &str = "id:notes";
+    let mut app = start("connected");
+    let offer = |app: &mut Headless, notes: &str| {
+        let release = Release {
+            notes: Some(notes.into()),
+            ..fixtures::release("update-flow").unwrap()
+        };
+        let stage = Stage::Offered;
+        app.send_host_event(host::UPDATE, json!(Status { release, stage }))
+            .unwrap();
+        app.settle();
+    };
+    let shown = "### Added\n\n- **Title** — `one`\n\n### Fixed\n\n- fix: <b>two</b> https://example.com\n\nplain";
+    // The changelog has empty lines, and a release's notes none
+    for notes in [shown, &shown.replace("\n\n", "\n")] {
+        offer(&mut app, notes);
+        let screen = app.screen();
+        let notes = screen.accessibility(Some(NOTES)).unwrap().unwrap();
+        assert_eq!(notes.label.as_deref(), Some("Novedades de esta versión"));
+        let read: Vec<_> = notes
+            .children
+            .iter()
+            .map(|node| (node.role, &*node.name, node.level))
+            .collect();
+        let heading = Some(AccessibilityRole::Header);
+        assert_eq!(
+            read,
+            [(heading, "Added", Some(2)), (heading, "Fixed", Some(2))]
+        );
+        for text in [
+            "Title — one",
+            "fix: <b>two</b> https://example.com",
+            "plain",
+        ] {
+            let read = screen.accessibility(Some(&format!("text:{text}")));
+            assert!(read.unwrap().is_some(), "{text}");
+        }
+    }
+
+    // The ring around them stays off the letters
+    let nodes = app.screen().layout_nodes();
+    let place = app.screen().layout(NOTES).unwrap().unwrap().bounds;
+    for node in &nodes {
+        let text = node.text.as_ref();
+        if text.is_some_and(|text| ["Added", "plain"].contains(&&*text.text.text)) {
+            assert!(node.bounds.origin.x.0 >= place.origin.x.0 + 6.0);
+        }
+    }
+
+    // As many as in a big release, with the last one in more than a line
+    let last = "The last one ".repeat(12);
+    let last = last.trim_end();
+    let items: String = (0..40).map(|i| format!("- fix: number {i}\n")).collect();
+    offer(&mut app, &format!("### Fixed\n{items}- {last}"));
+    let bottom = |app: &Headless| {
+        let nodes = app.screen().layout_nodes();
+        let mut nodes = nodes.iter();
+        let bounds = nodes
+            .find(|node| {
+                let text = node.text.as_ref();
+                text.is_some_and(|text| &*text.text.text == last)
+            })
+            .unwrap()
+            .bounds;
+        assert!(bounds.size.height.0 >= 40.0, "{bounds:?}");
+        (bounds.origin.y + bounds.size.height).0
+    };
+    let end = (place.origin.y + place.size.height).0;
+    assert!(bottom(&app) > end);
+    for _ in 0..40 {
+        app.wheel(NOTES, point(px(0.0), px(53.0))).unwrap();
+    }
+    assert!((bottom(&app) - end).abs() < 1.0, "{}", bottom(&app));
+}
+
+#[test]
+fn a_download_tells_its_progress_only_while_known() {
+    let mut app = start("connected");
+    let told = Arc::new(Mutex::new(None));
+    let bar = told.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let MountItem::ViewProps { props, .. } = item {
+                if props.accessibility.role == AccessibilityRole::Progressbar {
+                    bar.lock().unwrap().clone_from(&props.accessibility.value);
+                }
+            }
+        }
+    });
+    for percent in [None, Some(0), Some(64), None, Some(100)] {
+        update_to(&mut app, Stage::Downloading { percent });
+        app.wait_for(BAR).unwrap();
+        let value = told.lock().unwrap().clone().unwrap();
+        assert_eq!((value.min, value.max), (Some(0.0), Some(100.0)));
+        assert_eq!(value.now, percent.map(f32::from));
+        // And as a text, for a reader that doesn't show the bar's
+        for other in [0, 64, 100] {
+            let text = app
+                .screen()
+                .accessibility(Some(&format!("text:{other}\u{a0}%")));
+            assert_eq!(text.unwrap().is_some(), percent == Some(other), "{other}");
+        }
+        let empty = app.screen().accessibility(Some("text:/^$/"));
+        assert_eq!(empty, Ok(None), "{percent:?}");
+    }
+}
+
+#[test]
+fn every_text_of_an_update_fits_in_both_languages() {
+    for fixture in fixtures::NAMES {
+        if !fixture.starts_with("update-") {
+            continue;
+        }
+        for language in ["es", "en"] {
+            let mut app = start(fixture);
+            app.send_host_event(host::VERSION, json!("10.20.30-beta.12345"))
+                .unwrap();
+            app.send_host_event(host::LANGUAGE, json!(language))
+                .unwrap();
+            app.wait_for("726 384").unwrap();
+            app.settle();
+            let nodes = app.screen().layout_nodes();
+            let shown = nodes.iter().filter(|node| {
+                node.text.as_ref().is_some_and(|text| {
+                    let text = &*text.text.text;
+                    [
+                        "Sho’ma Conduit",
+                        "Tienes",
+                        "You have",
+                        "Para",
+                        "To update",
+                        "Publicada",
+                    ]
+                    .into_iter()
+                    .chain([
+                        "Released",
+                        "Conduit se",
+                        "Conduit will",
+                        "Actualiz",
+                        "Update",
+                    ])
+                    .chain(["No se", "It couldn", "Vuelve", "Try", "Descarg", "Download"])
+                    .chain(["Instala", "Install", "Couldn"])
+                    .chain(["Conduit no", "Conduit isn", "Ábrelo", "Open it"])
+                    .any(|start| text.starts_with(start))
+                })
+            });
+            let mut seen: Vec<(f32, f32, f32, String)> = shown
+                .map(|node| {
+                    let (at, size) = (node.bounds.origin, node.bounds.size);
+                    let text = node.text.as_ref().unwrap().text.text.to_string();
+                    assert!(
+                        at.x.0 >= 50.0 && at.x.0 + size.width.0 <= 558.0,
+                        "{fixture} {language}: {text} {:?}",
+                        node.bounds
+                    );
+                    (at.y.0, at.x.0, size.height.0, text)
+                })
+                .collect();
+            assert!(seen.len() >= 3, "{fixture} {language}: {seen:?}");
+            seen.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for pair in seen.windows(2) {
+                assert!(
+                    pair[0].0 + pair[0].2 <= pair[1].0 + 1.0 || pair[0].0 == pair[1].0,
+                    "{fixture} {language}: {pair:?}"
+                );
+            }
+        }
     }
 }

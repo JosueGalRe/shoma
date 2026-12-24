@@ -1,6 +1,6 @@
 //! The main window drawn with NSH, in this process and on the same `ConnectionManager` (feature `nsh`, flag `--nsh`).
 //!
-//! The webview window draws what this one doesn't (updates) and shows only for them. It also stores the language.
+//! The webview window stays hidden: it only stores the language and the version of an update the user dismissed.
 
 #[cfg(target_os = "macos")]
 pub mod app_hiding;
@@ -17,6 +17,7 @@ mod presence;
 mod qr;
 mod settings;
 mod state;
+mod update;
 mod view;
 
 #[cfg(feature = "nsh-fixtures")]
@@ -29,7 +30,7 @@ use std::{
     rc::Rc,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex, PoisonError,
+        Arc, Mutex, PoisonError,
     },
 };
 
@@ -42,8 +43,7 @@ use nsh_engine::{HostCall, HostChannel, Root};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{
-    window::WindowBuilder, AppHandle, Emitter, Listener, LogicalSize, Manager, Runtime, Window,
-    WindowEvent,
+    window::WindowBuilder, AppHandle, Listener, LogicalSize, Manager, Runtime, Window, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt;
 
@@ -51,13 +51,14 @@ use crate::{
     approvals::{self, Approvals},
     manager::ConnectionManager,
     persistence,
+    updates::{self, Found, Status, Updates},
     webview_window::{self, bring_to_front},
 };
 use presence::{Leave, Presence};
 use view::ConduitWindow;
 
 const LABEL: &str = "native";
-const REQUESTS: [(&str, Request); 12] = [
+const REQUESTS: [(&str, Request); 14] = [
     (host::RETRY, Request::Retry),
     (host::CLOSE, Request::Close),
     (host::DRAG, Request::Drag),
@@ -70,6 +71,8 @@ const REQUESTS: [(&str, Request); 12] = [
     (host::READ_AUTOSTART, Request::ReadAutostart),
     (host::SET_AUTOSTART, Request::SetAutostart),
     (host::CHECK_UPDATE, Request::CheckUpdate),
+    (host::INSTALL_UPDATE, Request::InstallUpdate),
+    (host::DISMISS_UPDATE, Request::DismissUpdate),
 ];
 
 /// What the window asks of the app
@@ -87,6 +90,8 @@ pub enum Request {
     ReadAutostart,
     SetAutostart,
     CheckUpdate,
+    InstallUpdate,
+    DismissUpdate,
 }
 
 #[derive(Deserialize)]
@@ -224,16 +229,9 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) -> bool {
     if app.get_window(LABEL).is_none() {
         return false;
     }
-    on_main(app, |app, window, view| {
+    on_main(app, |_, window, view| {
         view.update(Presence::opened);
         present(window);
-        // The webview window comes back with what it had open, which would cover a request
-        let holds = app
-            .try_state::<Approvals>()
-            .is_some_and(|approvals| approvals.holds_webview());
-        if !holds {
-            let _ = app.emit("native-window-shown", ());
-        }
     });
 
     true
@@ -258,67 +256,28 @@ pub fn presentable<R: Runtime>(app: &AppHandle<R>, drawn: &Value) {
             view.ask_to_present(&drawn.approval_id);
             return;
         }
-        let covers = webview_on_screen(app).is_some() && !is_in_front(window);
-        #[cfg(windows)]
-        let elsewhere = is_user_elsewhere();
         #[cfg(target_os = "macos")]
-        let elsewhere = {
+        {
             let front = app_hiding::front_app().filter(|app| *app != app_hiding::own_process());
             view.update(|presence| presence.interrupts(front));
-            front.is_some()
-        };
-        view.update(|presence| presence.request_shown(covers, elsewhere));
+        }
+        view.update(Presence::request_shown);
         present(window);
     });
 }
 
-fn webview_on_screen<R: Runtime>(app: &AppHandle<R>) -> Option<Window<R>> {
-    let window = app.get_webview_window("main")?.as_ref().window();
-    let shows = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
-
-    shows.then_some(window)
-}
-
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn is_in_front<R: Runtime>(window: &Window<R>) -> bool {
     window.is_focused().unwrap_or(false)
 }
 
-/// Tauri's `is_focused` is false while the view, a child window, has the keyboard
-#[cfg(windows)]
-fn is_in_front<R: Runtime>(window: &Window<R>) -> bool {
-    use nsh_platform_windows::windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-
-    // SAFETY: a plain query
-    let front = unsafe { GetForegroundWindow() };
-    window.hwnd().is_ok_and(|hwnd| hwnd.0 == front.0)
-}
-
-/// Whether the user is in another app, which a window coming back would take the focus from
-#[cfg(windows)]
-fn is_user_elsewhere() -> bool {
-    use nsh_platform_windows::windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId,
-    };
-
-    let mut process = 0;
-    // SAFETY: plain queries, the second with a local out value
-    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&raw mut process)) };
-    process != std::process::id()
-}
-
-#[cfg(target_os = "macos")]
-use app_hiding::is_user_elsewhere;
-
-/// A device approval ended. After the last one the window goes back to how the user had it, and the webview's shows what
-/// it kept meanwhile if this one is still open.
+/// A device approval ended. After the last one the window goes back to how the user had it.
 pub fn request_over<R: Runtime>(app: &AppHandle<R>) {
     on_main(app, |app, window, view| {
-        let approvals = app.state::<Approvals>();
-        if approvals.is_waiting() {
+        if app.state::<Approvals>().is_waiting() {
             return;
         }
-        // A user who went to another window of the app, such as the webview's or About, stays there
+        // A user who went to another window of the app, such as About, stays there
         #[cfg(target_os = "macos")]
         let in_other_window = app_hiding::has_key_window() && !is_in_front(window);
         #[cfg(target_os = "macos")]
@@ -326,10 +285,6 @@ pub fn request_over<R: Runtime>(app: &AppHandle<R>) {
             let front = app_hiding::front_app();
             presence.returns_to(front, app_hiding::own_process(), in_other_window)
         });
-        let covered = view.update(Presence::uncovers) && !is_user_elsewhere();
-        let covered = webview_on_screen(app).filter(|_| covered);
-        #[cfg(target_os = "macos")]
-        let covered = covered.filter(|webview| !in_other_window || is_in_front(webview));
         let _ = match view.update(Presence::requests_over) {
             Some(Leave::Hide) => window.hide(),
             Some(Leave::Minimize) => window.minimize(),
@@ -344,32 +299,14 @@ pub fn request_over<R: Runtime>(app: &AppHandle<R>) {
         if view.update(Presence::hides_app) {
             let _ = app.hide();
         }
-        match covered {
-            Some(_) if view.presence().is_open() => approvals.hold_webview(),
-            Some(webview) => bring_to_front(&webview),
-            None => {}
-        }
-        // It would bring a hidden app back
-        if !view.presence().is_app_hidden() {
-            show_held(app, view);
-        }
     });
-}
-
-fn show_held<R: Runtime>(app: &AppHandle<R>, view: &View) {
-    if app.state::<Approvals>().take_held() && view.presence().is_open() {
-        let _ = app.emit("native-window-shown", ());
-    }
 }
 
 /// The whole app hid or came back, by the user or for a device approval
 #[cfg(target_os = "macos")]
 fn app_hidden<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
-    on_main(app, move |app, _, view| {
+    on_main(app, move |_, _, view| {
         view.update(|presence| presence.app_hidden(hidden));
-        if !view.presence().is_app_hidden() {
-            show_held(app, view);
-        }
     });
 }
 
@@ -440,19 +377,6 @@ fn cloak<R: Runtime>(window: &Window<R>, cloaked: bool) {
     }
 }
 
-/// Brings the webview window with what it has open, unless a device approval waits: then once it's over. All on the main
-/// thread, where the window of a request comes up too, so one that comes meanwhile still ends in front.
-pub fn show_webview<R: Runtime>(app: &AppHandle<R>) {
-    on_main(app, |app, _, _| {
-        if app.state::<Approvals>().holds_webview() {
-            return;
-        }
-        if let Some(window) = app.get_webview_window("main") {
-            bring_to_front(&window.as_ref().window());
-        }
-    });
-}
-
 /// Sends the view a change of the device approvals; a new one brings the window to the front. Not through the app's
 /// events: Tauri may leave one for later while another thread emits.
 pub fn send_approval<R: Runtime>(app: &AppHandle<R>, event: &str, payload: Value) {
@@ -472,6 +396,38 @@ pub fn answer_approval<R: Runtime>(app: &AppHandle<R>, answer: &Value) {
                 .resolve(&answer.approval_id, answer.approved);
         }
         Err(error) => tracing::error!(%error, "unexpected answer to a device approval"),
+    }
+}
+
+/// Shows how the update goes. The view keeps it for when the user has the window open.
+pub fn send_update<R: Runtime>(app: &AppHandle<R>, status: Option<&Status>) {
+    send(&app.state::<View>().channel, host::UPDATE, json!(status));
+}
+
+/// Looks for an update, which is offered unless the user dismissed it
+pub async fn check_updates<R: Runtime>(app: &AppHandle<R>) {
+    let updates = app.state::<Arc<Updates<updates::App<R>>>>().inner().clone();
+    updates.check().await;
+}
+
+/// What the view asks of the updates
+fn answer_update<S: updates::System>(updates: &Arc<Updates<S>>, call: &HostCall, request: Request) {
+    let (updates, data) = (updates.clone(), call.data().clone());
+    let version = || data.as_str().unwrap_or_default().to_string();
+    match request {
+        Request::CheckUpdate => {
+            let sender = call.sender();
+            tauri::async_runtime::spawn(async move {
+                let checked = updates::checked(&updates, &data).await;
+                let _ = sender.send(host::UPDATE_CHECKED, checked);
+            });
+        }
+        Request::InstallUpdate => {
+            let version = version();
+            tauri::async_runtime::spawn(async move { updates.install(&version).await });
+        }
+        Request::DismissUpdate => updates.dismiss(&version()),
+        _ => {}
     }
 }
 
@@ -530,15 +486,12 @@ fn autostart(
     json!({ "enabled": enabled, "attempt": attempt, "failed": failed })
 }
 
-/// Whether the user has the window open: a device approval that shows it doesn't count
-pub fn is_visible<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.try_state::<View>()
-        .is_some_and(|view| view.presence().is_open())
-}
-
 /// Opens the window on the manager's events. Call it before the manager starts, so it misses none.
 pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
-    let channel = open(app, |app, call, request| match request {
+    let updates = Arc::new(Updates::new(updates::App(app.clone())));
+    app.manage(updates.clone());
+    let update_requests = updates.clone();
+    let channel = open(app, move |app, call, request| match request {
         Request::Retry => {
             let manager = app.state::<ConnectionManager>().inner().clone();
             tauri::async_runtime::spawn(async move { manager.reconnect_now().await });
@@ -556,8 +509,9 @@ pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
             }
             Err(error) => tracing::error!(%error, "unexpected change of autostart"),
         },
-        // The webview has the updater. It shows itself if there's an update, and answers with `update-checked`.
-        Request::CheckUpdate => webview_window::send(app, "check-update", call.data().clone()),
+        Request::CheckUpdate | Request::InstallUpdate | Request::DismissUpdate => {
+            answer_update(&update_requests, call, request);
+        }
         // `main.rs` hides the windows that close
         Request::Close => {
             if let Some(window) = app.get_window(LABEL) {
@@ -622,11 +576,10 @@ pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
     app.listen("access-code-generating", move |_| {
         send(&generating, host::CODE, Value::Null)
     });
-    let updates = channel.clone();
-    app.listen("update-checked", move |event| {
-        match serde_json::from_str(event.payload()) {
-            Ok(checked) => send(&updates, host::UPDATE_CHECKED, checked),
-            Err(error) => tracing::error!(%error, "unexpected update-checked payload"),
+    app.listen("update-wanted", move |event| {
+        match serde_json::from_str::<Found>(event.payload()) {
+            Ok(found) => updates.wanted(&found),
+            Err(error) => tracing::error!(%error, "unexpected update-wanted payload"),
         }
     });
     app.listen(
@@ -693,7 +646,9 @@ fn open(
             | Request::SetLanguage
             | Request::ReadAutostart
             | Request::SetAutostart
-            | Request::CheckUpdate => {}
+            | Request::CheckUpdate
+            | Request::InstallUpdate
+            | Request::DismissUpdate => {}
         }
         on_request(&app, call, request);
     });

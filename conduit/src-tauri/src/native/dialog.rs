@@ -128,7 +128,7 @@ pub fn armed_after(covered: Memo<bool>) -> Signal<bool> {
     armed
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Frame {
     pub x: f32,
     pub y: f32,
@@ -146,11 +146,14 @@ pub const QUESTION: Frame = Frame {
 
 /// The framed panel with its heading. What goes in it uses the window's coordinates.
 pub fn panel(
-    frame: Frame,
+    frame: impl Fn() -> Frame + Copy + 'static,
     icon: impl IntoElement,
     heading: impl Fn() -> &'static str + 'static,
 ) -> View {
-    let Frame { x, y, w, h } = frame;
+    let x = move |from: f32| move || px(frame().x + from);
+    let y = move |from: f32| move || px(frame().y + from);
+    let w = move |less: f32| move || px(frame().w - less);
+    let h = move |less: f32| move || px(frame().h - less);
 
     view()
         .absolute()
@@ -159,10 +162,10 @@ pub fn panel(
         .child(
             view()
                 .absolute()
-                .left(px(x))
-                .top(px(y))
-                .w(px(w))
-                .h(px(h))
+                .left(x(0.0))
+                .top(y(0.0))
+                .w(w(0.0))
+                .h(h(0.0))
                 .bg_linear_to_b()
                 .gradient_from(rgb(art::FOCUS_RING))
                 .gradient_to(rgb(0x36c8f3))
@@ -171,17 +174,26 @@ pub fn panel(
                         .absolute()
                         .left(px(2.0))
                         .top(px(2.0))
-                        .w(px(w - 4.0))
-                        .h(px(h - 4.0))
+                        .w(w(4.0))
+                        .h(h(4.0))
                         .bg(rgb(0x0c151e)), // color.background
                 ),
         )
-        .child(centered(x + 40.0, y + 32.0, (40.0, 40.0)).child(icon))
         .child(
             view()
                 .absolute()
-                .left(px(x + 70.0))
-                .top(px(y + 16.0))
+                .left(x(20.0))
+                .top(y(12.0))
+                .size(px(40.0))
+                .items_center()
+                .justify_center()
+                .child(icon),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(x(70.0))
+                .top(y(16.0))
                 .h(px(32.0))
                 .justify_center()
                 .child(
@@ -190,26 +202,27 @@ pub fn panel(
                         .letter_spacing(px(1.84)),
                 ),
         )
-        .child(rule(x + 2.0, y + 62.0, w - 4.0, 0.42))
+        .child(hairline(0.42).left(x(2.0)).top(y(62.0)).w(w(4.0)))
 }
 
 pub fn rule(x: f32, y: f32, width: f32, opacity: f32) -> impl IntoElement {
+    hairline(opacity).left(px(x)).top(px(y)).w(px(width))
+}
+
+fn hairline(opacity: f32) -> View {
     view()
         .absolute()
-        .left(px(x))
-        .top(px(y))
-        .w(px(width))
         .h(px(1.0))
         .bg(art::alpha(art::TEXT, opacity))
 }
 
-pub fn detail(
+pub fn detail<T: Into<String>>(
     y: f32,
-    label: impl Fn() -> &'static str + 'static,
+    label: impl Fn() -> T + 'static,
     color: impl Fn() -> u32 + 'static,
 ) -> impl IntoElement {
     centered(304.0, y, (454.0, 23.0)).child(
-        design_text(move || label().to_string())
+        design_text(move || label().into())
             .font_family(PLAYFAIR)
             .text_size(px(16.0))
             .line_height(px(23.0))
@@ -219,9 +232,9 @@ pub fn detail(
     )
 }
 
-/// Who a question is about
-pub fn subject(label: impl Fn() -> String + 'static) -> impl IntoElement {
-    centered(304.0, 158.0, (454.0, 56.0))
+/// Who or what a question is about
+pub fn subject(y: f32, label: impl Fn() -> String + 'static) -> impl IntoElement {
+    centered(304.0, y, (454.0, 56.0))
         .accessibility_live_region(|| LiveRegion::Assertive)
         .child(
             title(move || SharedString::from(label()))
@@ -252,6 +265,24 @@ pub fn plain(name: &str, chars: usize) -> String {
     format!("{}…", start.trim_end())
 }
 
+/// Text that someone else wrote, with its lines, each one as `plain`: at most one empty between two others
+pub fn plain_lines(text: &str, chars: usize) -> String {
+    let mut lines = Vec::new();
+    let mut left = chars;
+    for line in text.lines() {
+        if left == 0 {
+            break;
+        }
+        let line = plain(line, left);
+        left -= line.chars().count();
+        if !line.is_empty() || lines.last().is_some_and(|last: &String| !last.is_empty()) {
+            lines.push(line);
+        }
+    }
+
+    lines.join("\n").trim_end().into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +299,20 @@ mod tests {
         let long = plain(&"ñ".repeat(10_000));
         assert_eq!(long.chars().count(), 32);
         assert!(long.ends_with('…'));
+    }
+
+    #[test]
+    fn notes_keep_their_lines_and_nothing_else() {
+        let notes = |text: &str| plain_lines(text, 40);
+        assert_eq!(notes(" \n\n"), "");
+        assert_eq!(
+            notes("\r\n## Fixes\r\n\r\n \n\n- One\u{202e}\n- \tTwo\u{0}\n\n"),
+            "## Fixes\n\n- One\n- Two"
+        );
+
+        let long = notes(&"ñ".repeat(3000));
+        assert_eq!(long.chars().count(), 40);
+        assert!(long.ends_with('…'));
+        assert!(notes(&"line\n".repeat(1000)).chars().count() <= 50);
     }
 }

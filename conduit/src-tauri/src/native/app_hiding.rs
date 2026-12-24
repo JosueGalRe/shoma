@@ -76,11 +76,6 @@ pub fn unhide<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Whether the user is in another app, which a window coming back would take the focus from
-pub fn is_user_elsewhere() -> bool {
-    MainThreadMarker::new().is_some_and(|mtm| !NSApplication::sharedApplication(mtm).isActive())
-}
-
 /// Whether a window or panel of this app has the keyboard, also those Tauri doesn't know, such as About
 pub fn has_key_window() -> bool {
     MainThreadMarker::new()

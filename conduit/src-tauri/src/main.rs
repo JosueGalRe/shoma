@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use conduit::{approvals, installation, manager, persistence, webview_window};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 #[cfg(desktop)]
@@ -77,15 +77,6 @@ fn check_native(startup: tauri::State<'_, webview_window::Startup>) -> bool {
     startup.native
 }
 
-#[tauri::command]
-fn is_native_window_visible(_app: tauri::AppHandle) -> bool {
-    #[cfg(native_window)]
-    return conduit::native::is_visible(&_app);
-
-    #[cfg(not(native_window))]
-    false
-}
-
 /// Whether the webview may install an update
 #[tauri::command]
 fn can_install_update(app: tauri::AppHandle) -> bool {
@@ -98,24 +89,6 @@ fn can_install_update(app: tauri::AppHandle) -> bool {
 #[tauri::command]
 fn webview_listening(app: tauri::AppHandle, events: Vec<String>) {
     webview_window::listening(&app, events);
-}
-
-/// With the native window, the webview's shows only while it has something open
-#[tauri::command]
-fn show_webview_window(app: tauri::AppHandle, visible: bool) {
-    let Some(window) = app.get_webview_window("main") else {
-        return;
-    };
-    if visible {
-        #[cfg(native_window)]
-        if webview_window::is_native(&app) {
-            conduit::native::show_webview(&app);
-            return;
-        }
-        webview_window::bring_to_front(&window.as_ref().window());
-    } else {
-        let _ = window.hide();
-    }
 }
 
 #[tauri::command]
@@ -298,6 +271,12 @@ fn spawn_daily_update_check(app: tauri::AppHandle) {
         loop {
             ticker.tick().await;
 
+            #[cfg(native_window)]
+            if webview_window::is_native(&app) {
+                conduit::native::check_updates(&app).await;
+                continue;
+            }
+
             match app.updater_builder().build() {
                 Ok(updater) => match updater.check().await {
                     Ok(Some(update)) => {
@@ -377,13 +356,6 @@ fn main() {
                 api.prevent_close();
                 let _ = window.hide();
                 tracing::info!("main window hidden to system tray");
-                // Otherwise what the webview had open would come back the next time it shows
-                if webview_window::is_native(window.app_handle()) {
-                    let _ = match window.label() {
-                        "main" => window.emit("webview-window-closed", ()),
-                        _ => window.emit("native-window-closed", ()),
-                    };
-                }
             }
         })
         .setup(move |app| {
@@ -393,9 +365,6 @@ fn main() {
 
                 if is_autostart || is_native {
                     let _ = window.hide();
-                    if is_native {
-                        let _ = window.center();
-                    }
                     tracing::info!("keeping the webview window hidden");
                 } else if let Ok(Some(monitor)) = window.primary_monitor() {
                     let work_area = monitor.work_area();
@@ -448,7 +417,6 @@ fn main() {
             get_connection_state,
             get_hub_code,
             can_install_update,
-            is_native_window_visible,
             check_autostart,
             check_native,
             list_approved_devices,
@@ -457,7 +425,6 @@ fn main() {
             resolve_device_approval,
             revoke_device,
             show_notification,
-            show_webview_window,
             webview_listening
         ])
         .build(context)

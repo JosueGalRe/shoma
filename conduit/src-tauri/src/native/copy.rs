@@ -3,7 +3,7 @@
 use time::OffsetDateTime;
 
 use super::state::{Health, Screen};
-use crate::manager::ConduitErrorCode;
+use crate::{manager::ConduitErrorCode, updates::Failure};
 
 const MONTHS_EN: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -130,6 +130,102 @@ impl Language {
         self.pick("Couldn’t check.", "No se pudo buscar.")
     }
 
+    pub fn update_title(self) -> &'static str {
+        self.pick("Update available", "Actualización disponible")
+    }
+
+    pub fn downloading_title(self) -> &'static str {
+        self.pick("Downloading the update", "Descargando la actualización")
+    }
+
+    pub fn installing_title(self) -> &'static str {
+        self.pick("Installing the update", "Instalando la actualización")
+    }
+
+    pub fn update_failed_title(self) -> &'static str {
+        self.pick("Couldn’t update", "No se pudo actualizar")
+    }
+
+    /// When a version came out
+    pub fn released(self, at: OffsetDateTime) -> String {
+        format!(
+            "{} {}",
+            self.pick("Released on", "Publicada el"),
+            self.day(at)
+        )
+    }
+
+    pub fn installed(self, version: &str) -> String {
+        match self {
+            Self::En => format!("You have version {version} installed."),
+            Self::Es => format!("Tienes instalada la versión {version}."),
+        }
+    }
+
+    pub fn restart_needed(self) -> &'static str {
+        self.pick(
+            "To update, Conduit will have to restart.",
+            "Para actualizar, Conduit deberá reiniciarse.",
+        )
+    }
+
+    pub fn restarts_by_itself(self) -> &'static str {
+        self.pick(
+            "Conduit will restart when it’s done.",
+            "Conduit se reiniciará al terminar.",
+        )
+    }
+
+    pub fn release_notes(self) -> &'static str {
+        self.pick("What’s new in this version", "Novedades de esta versión")
+    }
+
+    pub fn percent(self, percent: u8) -> String {
+        match self {
+            Self::En => format!("{percent}%"),
+            Self::Es => format!("{percent}\u{a0}%"),
+        }
+    }
+
+    pub fn later(self) -> &'static str {
+        self.pick("Later", "Más tarde")
+    }
+
+    pub fn install_now(self) -> &'static str {
+        self.pick("Install now", "Instalar ahora")
+    }
+
+    /// What failed, and what to do
+    pub fn update_failure(self, failure: Option<Failure>) -> (&'static str, &'static str) {
+        match failure {
+            Some(Failure::NotInstalled) => (
+                self.pick(
+                    "Conduit isn’t running from its app.",
+                    "Conduit no se abrió desde su app.",
+                ),
+                self.pick("Open it from Applications.", "Ábrelo desde Aplicaciones."),
+            ),
+            Some(Failure::Gone) => (
+                self.pick(
+                    "This version is no longer available.",
+                    "Esta versión ya no está disponible.",
+                ),
+                self.pick(
+                    "Conduit will offer the next one.",
+                    "Conduit te avisará de la siguiente.",
+                ),
+            ),
+            Some(Failure::Install) => (
+                self.pick("It couldn’t be installed.", "No se pudo instalar."),
+                self.pick("Try again.", "Vuelve a intentarlo."),
+            ),
+            Some(Failure::Download) | None => (
+                self.pick("It couldn’t be downloaded.", "No se pudo descargar."),
+                self.pick("Try again.", "Vuelve a intentarlo."),
+            ),
+        }
+    }
+
     pub fn close(self) -> &'static str {
         self.pick("Close", "Cerrar")
     }
@@ -198,25 +294,30 @@ impl Language {
         let Some(at) = at else {
             return self.pick("Unknown date", "Fecha desconocida").into();
         };
-        let (day, year, minute) = (at.day(), at.year(), at.minute());
-        let month = usize::from(u8::from(at.month())) - 1;
-        let date = match self {
+        let (hour, minute) = (at.hour(), at.minute());
+        let time = match self {
             Self::En => {
-                let hour = (at.hour() + 11) % 12 + 1;
-                let half = if at.hour() < 12 { "AM" } else { "PM" };
-                format!(
-                    "{} {day}, {year}, {hour}:{minute:02} {half}",
-                    MONTHS_EN[month]
-                )
+                let half = if hour < 12 { "AM" } else { "PM" };
+                format!("{}:{minute:02} {half}", (hour + 11) % 12 + 1)
             }
-            Self::Es => format!(
-                "{day} {} {year}, {:02}:{minute:02}",
-                MONTHS_ES[month],
-                at.hour()
-            ),
+            Self::Es => format!("{hour:02}:{minute:02}"),
         };
 
-        format!("{} {date}", self.pick("Authorized on", "Autorizado el"))
+        format!(
+            "{} {}, {time}",
+            self.pick("Authorized on", "Autorizado el"),
+            self.day(at)
+        )
+    }
+
+    fn day(self, at: OffsetDateTime) -> String {
+        let (day, year) = (at.day(), at.year());
+        let month = usize::from(u8::from(at.month())) - 1;
+
+        match self {
+            Self::En => format!("{} {day}, {year}", MONTHS_EN[month]),
+            Self::Es => format!("{day} {} {year}", MONTHS_ES[month]),
+        }
     }
 
     pub fn devices_note(self) -> &'static str {

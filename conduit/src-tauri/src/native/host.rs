@@ -22,6 +22,8 @@ pub const VERSION: &str = "version";
 pub const AUTOSTART: &str = "autostart";
 /// How a `CHECK_UPDATE` ended: its `attempt`, whether it `failed`, and the new `version` if there's one
 pub const UPDATE_CHECKED: &str = "update-checked";
+/// How the update goes (`updates::Status`), or `null` when there's none to show
+pub const UPDATE: &str = "update";
 /// The user closed the window
 pub const CLOSED: &str = "closed";
 
@@ -45,3 +47,7 @@ pub const READ_AUTOSTART: &str = "read-autostart";
 pub const SET_AUTOSTART: &str = "set-autostart";
 /// The number of the attempt, which comes back in `UPDATE_CHECKED`
 pub const CHECK_UPDATE: &str = "check-update";
+/// The version the user accepts, which is the one in `UPDATE`
+pub const INSTALL_UPDATE: &str = "install-update";
+/// The version the user leaves for later
+pub const DISMISS_UPDATE: &str = "dismiss-update";

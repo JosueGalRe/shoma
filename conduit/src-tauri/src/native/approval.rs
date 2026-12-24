@@ -101,13 +101,13 @@ fn question(
     let (browser, device) = (plain(&browser, NAME_CHARS), plain(&device, NAME_CHARS));
 
     panel(
-        QUESTION,
+        || QUESTION,
         art::glyph(icon::PERSON, 24.0, art::FOCUS_RING),
         move || language.get().approval_title(),
     )
     // Or the next request would reuse these buttons, with the keyboard's focus still on one
     .key(key)
-    .child(subject(move || {
+    .child(subject(158.0, move || {
         language.get().approval_from(&browser, &device)
     }))
     .child(detail(

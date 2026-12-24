@@ -109,7 +109,7 @@ mod macos {
         assert!(native::show(app.handle()));
         assert!(shows_code());
         post(hid);
-        assert!(!shows_code() && native::is_visible(app.handle()));
+        assert!(!shows_code() && app.state::<View>().presence().is_open());
         post(unhid);
         assert!(shows_code());
         native::closed(app.handle());
@@ -144,7 +144,7 @@ mod macos {
         post(minimized, &other);
         assert!(shows_code(), "another window's");
         post(minimized, &window);
-        assert!(!shows_code() && native::is_visible(app.handle()));
+        assert!(!shows_code() && app.state::<View>().presence().is_open());
         post(restored, &window);
         assert!(shows_code());
     }

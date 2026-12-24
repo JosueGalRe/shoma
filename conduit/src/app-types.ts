@@ -34,12 +34,6 @@ export interface UpdateInfo {
   notes: string | null
 }
 
-/** How a check for updates ended */
-export interface UpdateCheck {
-  failed: boolean
-  version: string | null
-}
-
 export interface DeviceApprovalRequest {
   approvalId: string
   device: string

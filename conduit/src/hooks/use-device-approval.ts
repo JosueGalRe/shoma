@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
-import { addApproval, removeApproval } from './use-native-window-utils'
+import { addApproval, removeApproval } from './use-device-approval-utils'
 
 import type { DeviceApprovalRequest } from '../app-types'
 

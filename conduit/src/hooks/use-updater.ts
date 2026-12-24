@@ -1,10 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { check } from '@tauri-apps/plugin-updater'
-
-import { updateChecker } from './use-updater-utils'
 
 import type { UpdateInfo } from '../app-types'
 
@@ -12,9 +10,27 @@ export function useUpdater() {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false)
 
-  const handleCheckUpdate = useMemo(() => {
-    return updateChecker({ check, onChecking: setIsCheckingUpdate, onUpdate: setUpdateInfo })
-  }, [])
+  const handleCheckUpdate = async () => {
+    setIsCheckingUpdate(true)
+
+    try {
+      const update = await check()
+
+      if (update?.available) {
+        setUpdateInfo({
+          date: update.date ?? null,
+          notes: update.body ?? null,
+          version: update.version,
+        })
+      } else {
+        console.log('No update available')
+      }
+    } catch (error) {
+      console.error('Manual update check failed:', error)
+    } finally {
+      setIsCheckingUpdate(false)
+    }
+  }
 
   const dismissUpdate = (version: string) => {
     localStorage.setItem('conduit-dismissed-version', version)

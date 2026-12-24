@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, Window};
 #[derive(Clone, Copy, Default)]
 pub struct Startup {
     pub autostart: bool,
-    /// The main window is the native one, and the webview's only shows for its overlays
+    /// The main window is the native one, and the webview's never shows
     pub native: bool,
 }
 
@@ -88,7 +88,7 @@ mod tests {
             |event: &str, payload: Value| sent.borrow_mut().push((event.to_string(), payload));
         let mut queue = Queue::default();
 
-        queue.send("check-update", Value::Null, emit);
+        queue.send("set-language", Value::Null, emit);
         queue.send("requested", json!(1), emit);
         queue.send("closed", json!(1), emit);
         assert!(sent.borrow().is_empty());
@@ -102,12 +102,12 @@ mod tests {
             ]
         );
 
-        queue.listen(vec!["check-update".into()], emit);
+        queue.listen(vec!["set-language".into()], emit);
         queue.send("requested", json!(2), emit);
         assert_eq!(
             sent.take(),
             [
-                ("check-update".to_string(), Value::Null),
+                ("set-language".to_string(), Value::Null),
                 ("requested".to_string(), json!(2))
             ]
         );

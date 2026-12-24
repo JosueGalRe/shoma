@@ -2,7 +2,6 @@ import { useCallback, useEffect, useReducer } from 'react'
 
 import { AmbientBackground } from '@shoma/design-system'
 import { invoke } from '@tauri-apps/api/core'
-import { emit } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 import { appStyles } from './app-styles'
@@ -18,9 +17,6 @@ import { TitleBar } from './components/title-bar'
 import { useConnectionEvents } from './hooks/use-connection-events'
 import { useDeviceApproval } from './hooks/use-device-approval'
 import { useI18n } from './hooks/use-i18n'
-import { useNativeSettings } from './hooks/use-native-settings'
-import { useNativeWindow, useUpdateWindow } from './hooks/use-native-window'
-import { updateToShow } from './hooks/use-native-window-utils'
 import { useUpdater } from './hooks/use-updater'
 // eslint-disable-next-line import/no-unassigned-import -- @font-face rules of the new design system.
 import '@shoma/ui/fonts.css'
@@ -34,21 +30,15 @@ export default function App() {
   const { dismissUpdate, handleCheckUpdate, isCheckingUpdate, updateInfo } = useUpdater()
   const { approvals, resolveApproval } = useDeviceApproval()
   const connectionStateRef = useConnectionEvents(dispatch)
+
   const closeSettings = useCallback(() => {
     dispatch({ payload: false, type: 'SET_SHOW_SETTINGS' })
   }, [])
-  const { holdsUpdate, isNative, showUpdate, shows } = useNativeWindow()
-  const shownUpdate = updateToShow({ holdsUpdate, isNative, updateInfo })
-
-  useUpdateWindow(isNative, shownUpdate?.version ?? null, shows)
-  useNativeSettings({ checkUpdate: handleCheckUpdate, setLanguage, showUpdate })
 
   useEffect(() => {
     const showWindow = async () => {
       try {
-        const autostart = await invoke<boolean>('check_autostart')
-
-        if (autostart || (await invoke<boolean>('check_native'))) {
+        if (await invoke<boolean>('check_autostart')) {
           return
         }
 
@@ -63,13 +53,6 @@ export default function App() {
 
     void showWindow()
   }, [])
-
-  // The native window (`--nsh`) speaks the language chosen here
-  useEffect(() => {
-    emit('language-changed', language).catch((error) => {
-      console.error('failed to share the language:', error)
-    })
-  }, [language])
 
   const handleCopyCode = async () => {
     if (!state.accessCode) {
@@ -96,54 +79,46 @@ export default function App() {
   return (
     <AmbientBackground className={shell()}>
       <TitleBar
-        onToggleSettings={
-          isNative
-            ? undefined
-            : () => {
-                return dispatch({ payload: !state.showSettings, type: 'SET_SHOW_SETTINGS' })
-              }
-        }
+        onToggleSettings={() => {
+          return dispatch({ payload: !state.showSettings, type: 'SET_SHOW_SETTINGS' })
+        }}
         t={t}
       />
 
-      {!isNative && (
-        <div className={content()}>
-          <div style={{ alignItems: 'center', display: 'flex', flexDirection: 'column', flexShrink: 0, gap: '16px' }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'center' }}>
-              <PillStatus label={t('status.relay')} status={state.connection.relay} hasError={hasRelayError} t={t} />
+      <div className={content()}>
+        <div style={{ alignItems: 'center', display: 'flex', flexDirection: 'column', flexShrink: 0, gap: '16px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'center' }}>
+            <PillStatus label={t('status.relay')} status={state.connection.relay} hasError={hasRelayError} t={t} />
 
-              <PillStatus label={t('status.lcu')} status={state.connection.lcu} hasError={hasLcuError} t={t} />
-            </div>
-
-            {state.connection.error && <ErrorToast key={state.connection.error} error={state.connection.error} t={t} />}
-
-            {(state.connection.error || state.connection.reconnect_attempt > 0) && (
-              <RetryButton
-                disabled={state.connection.relay === 'connecting' || state.connection.lcu === 'connecting'}
-                reconnectAttempt={state.connection.reconnect_attempt}
-                t={t}
-              />
-            )}
+            <PillStatus label={t('status.lcu')} status={state.connection.lcu} hasError={hasLcuError} t={t} />
           </div>
 
-          <AccessCodeSection
-            accessCode={state.accessCode}
-            copied={state.copied}
-            isGeneratingCode={state.isGeneratingCode}
-            url={connectionStateRef.current?.url ?? null}
-            webUrl={connectionStateRef.current?.webUrl ?? null}
-            t={t}
-            onCopyCode={handleCopyCode}
-          />
+          {state.connection.error && <ErrorToast key={state.connection.error} error={state.connection.error} t={t} />}
+
+          {(state.connection.error || state.connection.reconnect_attempt > 0) && (
+            <RetryButton
+              disabled={state.connection.relay === 'connecting' || state.connection.lcu === 'connecting'}
+              reconnectAttempt={state.connection.reconnect_attempt}
+              t={t}
+            />
+          )}
         </div>
-      )}
+
+        <AccessCodeSection
+          accessCode={state.accessCode}
+          copied={state.copied}
+          isGeneratingCode={state.isGeneratingCode}
+          url={connectionStateRef.current?.url ?? null}
+          webUrl={connectionStateRef.current?.webUrl ?? null}
+          t={t}
+          onCopyCode={handleCopyCode}
+        />
+      </div>
 
       {state.showSettings && (
         <SettingsPanel
           onClose={closeSettings}
-          onCheckUpdate={() => {
-            return handleCheckUpdate()
-          }}
+          onCheckUpdate={handleCheckUpdate}
           isCheckingUpdate={isCheckingUpdate}
           t={t}
           language={language}
@@ -151,14 +126,14 @@ export default function App() {
         />
       )}
 
-      {shownUpdate && (
+      {updateInfo && (
         <UpdatePrompt
-          version={shownUpdate.version}
-          date={shownUpdate.date ?? undefined}
-          notes={shownUpdate.notes ?? undefined}
+          version={updateInfo.version}
+          date={updateInfo.date ?? undefined}
+          notes={updateInfo.notes ?? undefined}
           t={t}
           onDismiss={() => {
-            return dismissUpdate(shownUpdate.version)
+            return dismissUpdate(updateInfo.version)
           }}
         />
       )}

@@ -9,8 +9,6 @@ pub struct Presence {
     /// macOS hid the whole app for the user, even while a request brings it back (`lifted`)
     hidden: bool,
     lifted: bool,
-    /// The requests came up over the webview window
-    covers: bool,
     /// The app the requests took the user from, by its process, while the user stays here
     #[cfg(target_os = "macos")]
     interrupted: Option<i32>,
@@ -49,10 +47,6 @@ impl Presence {
         }
     }
 
-    pub fn is_app_hidden(self) -> bool {
-        self.hidden
-    }
-
     /// The window changed size, which is how it tells it was minimized or restored
     pub fn resized(&mut self, minimized: bool) {
         // One that a request restored is still minimized for the user
@@ -62,10 +56,8 @@ impl Presence {
         }
     }
 
-    /// `covers`: the webview window was in front of this one. `elsewhere`: the user was in another app, which that
-    /// window has no place in front of to go back to.
-    pub fn request_shown(&mut self, covers: bool, elsewhere: bool) {
-        self.covers = !elsewhere && (self.covers || covers);
+    /// The window is up for a request
+    pub fn request_shown(&mut self) {
         self.lent = !self.shows_code();
         self.lifted = self.hidden;
     }
@@ -83,11 +75,6 @@ impl Presence {
     #[cfg(target_os = "macos")]
     pub fn hides_app(&mut self) -> bool {
         std::mem::take(&mut self.lifted)
-    }
-
-    /// Whether the webview window goes back in front, once no request waits
-    pub fn uncovers(&mut self) -> bool {
-        std::mem::take(&mut self.covers)
     }
 
     /// A request comes up; `front` is the app in front, unless it's this one
@@ -147,8 +134,8 @@ mod tests {
     #[test]
     fn a_hidden_window_hides_again_after_the_last_request() {
         let mut presence = Presence::default();
-        presence.request_shown(false, false);
-        presence.request_shown(false, false);
+        presence.request_shown();
+        presence.request_shown();
         assert!(presence.on_screen() && !presence.shows_code());
         assert_eq!(presence.requests_over(), Some(Leave::Hide));
         assert_eq!(presence, Presence::default());
@@ -158,7 +145,7 @@ mod tests {
     #[test]
     fn an_open_window_stays() {
         let mut presence = opened();
-        presence.request_shown(false, false);
+        presence.request_shown();
         assert!(presence.shows_code());
         assert_eq!(presence.requests_over(), None);
         assert_eq!(presence, opened());
@@ -167,18 +154,18 @@ mod tests {
     #[test]
     fn what_the_user_does_during_a_request_counts() {
         let mut presence = Presence::default();
-        presence.request_shown(false, false);
+        presence.request_shown();
         presence.opened();
         assert_eq!(presence.requests_over(), None);
         assert!(presence.shows_code());
 
-        presence.request_shown(false, false);
+        presence.request_shown();
         presence.closed();
         assert!(!presence.on_screen());
         assert_eq!(presence.requests_over(), None);
 
         // A second request after the user closed the window on the first
-        presence.request_shown(false, false);
+        presence.request_shown();
         assert_eq!(presence.requests_over(), Some(Leave::Hide));
     }
 
@@ -191,7 +178,7 @@ mod tests {
             assert!(!presence.on_screen() && !presence.shows_code());
 
             for _ in 0..2 {
-                presence.request_shown(false, false);
+                presence.request_shown();
                 presence.app_hidden(false);
                 assert!(presence.on_screen() && !presence.shows_code());
             }
@@ -212,7 +199,7 @@ mod tests {
         for hidden_before in [false, true] {
             let mut presence = opened();
             presence.app_hidden(hidden_before);
-            presence.request_shown(false, false);
+            presence.request_shown();
             presence.app_hidden(false);
             presence.app_hidden(true);
             assert!(!presence.on_screen() && !presence.shows_code());
@@ -225,7 +212,7 @@ mod tests {
         // From the Dock or the tray
         let mut presence = opened();
         presence.app_hidden(true);
-        presence.request_shown(false, false);
+        presence.request_shown();
         presence.opened();
         assert!(presence.shows_code());
         assert_eq!(presence.requests_over(), None);
@@ -233,38 +220,12 @@ mod tests {
 
         // ⌘W
         presence.app_hidden(true);
-        presence.request_shown(false, false);
+        presence.request_shown();
         presence.closed();
         assert_eq!(presence.requests_over(), None);
         assert!(presence.hides_app());
         presence.app_hidden(false);
         assert_eq!(presence, Presence::default());
-    }
-
-    #[test]
-    fn the_webview_window_goes_back_in_front_once() {
-        let mut presence = opened();
-        // The second request finds this window in front, because of the first
-        presence.request_shown(true, false);
-        presence.request_shown(false, false);
-        assert_eq!(presence.requests_over(), None);
-        assert!(presence.uncovers());
-        assert!(!presence.uncovers());
-
-        presence.request_shown(false, false);
-        assert!(!presence.uncovers());
-    }
-
-    #[test]
-    fn the_webview_window_stays_behind_the_app_a_request_interrupted() {
-        let mut presence = opened();
-        presence.request_shown(true, true);
-        assert!(!presence.uncovers());
-
-        // Nor for a request before it, which took the user from that window
-        presence.request_shown(true, false);
-        presence.request_shown(false, true);
-        assert!(!presence.uncovers());
     }
 
     #[cfg(target_os = "macos")]
@@ -276,7 +237,7 @@ mod tests {
         let interrupted = |during: fn(&mut Presence)| {
             let mut presence = Presence::default();
             presence.interrupts(Some(EDITOR));
-            presence.request_shown(false, false);
+            presence.request_shown();
             during(&mut presence);
             presence
         };
@@ -322,7 +283,7 @@ mod tests {
         presence.resized(true);
         assert!(!presence.shows_code());
 
-        presence.request_shown(false, false);
+        presence.request_shown();
         presence.resized(false);
         assert!(presence.on_screen() && !presence.shows_code());
         assert_eq!(presence.requests_over(), Some(Leave::Minimize));
@@ -330,7 +291,7 @@ mod tests {
         assert!(!presence.on_screen());
 
         // Minimized by the user on a request, then restored
-        presence.request_shown(false, false);
+        presence.request_shown();
         presence.resized(false);
         presence.resized(true);
         assert_eq!(presence.requests_over(), None);
