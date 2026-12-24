@@ -61,6 +61,11 @@ optional = true
 version = "1.8"
 optional = true
 
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.time]
+version = "0.3"
+features = ["local-offset"]
+optional = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6", optional = true }
 nsh-platform-macos = { version = "0.10.1", default-features = false, optional = true }
@@ -92,6 +97,7 @@ nsh = [
   "dep:nsh-platform-macos",
   "dep:nsh-platform-windows",
   "dep:qrcodegen",
+  "dep:time",
   "tauri/unstable",
 ]
 # `--fixture <state>`: the native window with synthetic data and no network, for QA; never in a release

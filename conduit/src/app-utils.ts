@@ -20,7 +20,6 @@ export const initialAppState: AppState = {
   connection: defaultConduitState,
   copied: false,
   isGeneratingCode: false,
-  settingsRequest: 0,
   showSettings: false,
 }
 
@@ -34,9 +33,6 @@ export const appReducer = (state: AppState, action: AppAction): AppState => {
     }
     case 'SET_ACCESS_CODE': {
       return { ...state, accessCode: action.payload }
-    }
-    case 'OPEN_SETTINGS': {
-      return { ...state, settingsRequest: state.settingsRequest + 1, showSettings: true }
     }
     case 'SET_SHOW_SETTINGS': {
       return { ...state, showSettings: action.payload }

@@ -1,36 +1,12 @@
 import type { DeviceApprovalRequest, UpdateInfo } from '../app-types'
 
-interface Overlays {
-  /** Which request opened the settings, or null when closed: asking again brings the window back to the front */
-  settingsRequest: number | null
-  updateVersion: string | null
-}
-
-export const overlayIds = ({ settingsRequest, updateVersion }: Overlays) => {
-  const ids: string[] = []
-
-  if (settingsRequest !== null) {
-    ids.push(`settings:${settingsRequest}`)
+/** What the window does as the version of its update changes: shows for a new one, hides when there's none left */
+export const windowChange = (previous: string | null, current: string | null) => {
+  if (previous === current) {
+    return null
   }
 
-  if (updateVersion !== null) {
-    ids.push(`update:${updateVersion}`)
-  }
-
-  return ids
-}
-
-/** What the window does as its overlays change: shows for a new one, hides after the last one */
-export const windowChange = (previous: string[], current: string[]) => {
-  if (current.length === 0) {
-    return previous.length > 0 ? 'hide' : null
-  }
-
-  const hasNew = current.some((id) => {
-    return !previous.includes(id)
-  })
-
-  return hasNew ? 'show' : null
+  return current === null ? 'hide' : 'show'
 }
 
 interface HeldUpdate {

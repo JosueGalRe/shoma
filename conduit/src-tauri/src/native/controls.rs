@@ -3,11 +3,12 @@
 use nsh_core::{prelude::*, FontSmoothing};
 
 use super::{
-    art::{alpha, dot, glyph, BORDER_STRONG, BRAND, FOCUS_RING, ICON, TEXT},
+    art::{alpha, dot, glyph, BORDER_STRONG, BRAND, FOCUS_RING, ICON, PRESSED, TEXT},
+    dialog::yields_focus,
     view::{MARCELLUS, PLAYFAIR},
 };
 
-const PRESSED: (u32, f32) = (0x74a9b9, 0.16); // color.pressed
+const PRESSED_OPACITY: f32 = 0.16;
 
 // color.primaryGradient and its pressed one, ending darker than #74a9b9 and #5a8b9a: white on those is 2.6:1 and 3.8:1
 const PRIMARY: (u32, u32) = (0x2d515c, 0x467e8e);
@@ -21,16 +22,22 @@ pub fn design_text(content: impl IntoReactive<SharedString>) -> Text {
         .font_smoothing(FontSmoothing::Antialiased)
 }
 
-fn pressable(label: impl IntoReactive<SharedString>, on_press: impl Fn() + 'static) -> View {
+pub fn pressable<M>(
+    label: impl IntoReactive<SharedString>,
+    on_press: impl IntoListener<PressEvent, M>,
+) -> View {
     button(label, on_press)
         .transition_colors()
         .duration(150.0)
-        .active(|style| style.bg(alpha(PRESSED.0, PRESSED.1)))
-        .hover(|style| style.bg(alpha(PRESSED.0, PRESSED.1 / 2.0)))
+        .active(|style| style.bg(alpha(PRESSED, PRESSED_OPACITY)))
+        .hover(|style| style.bg(alpha(PRESSED, PRESSED_OPACITY / 2.0)))
 }
 
-fn button(label: impl IntoReactive<SharedString>, on_press: impl Fn() + 'static) -> View {
-    view()
+pub fn button<M>(
+    label: impl IntoReactive<SharedString>,
+    on_press: impl IntoListener<PressEvent, M>,
+) -> View {
+    yields_focus(view(), element_ref())
         .role(AccessibilityRole::Button)
         .label(label)
         .focusable(true)
@@ -47,9 +54,9 @@ fn button(label: impl IntoReactive<SharedString>, on_press: impl Fn() + 'static)
 }
 
 /// Secondary Large: "• LABEL •"
-pub fn secondary_button(
+pub fn secondary_button<M>(
     label: impl Fn() -> &'static str + Copy + 'static,
-    on_press: impl Fn() + 'static,
+    on_press: impl IntoListener<PressEvent, M>,
 ) -> View {
     large(
         pressable(move || SharedString::from(label()), on_press),
@@ -98,6 +105,25 @@ fn large(button: View, label: impl Fn() -> &'static str + Copy + 'static) -> Vie
         .child(dot(4.0, TEXT))
 }
 
+/// Tertiary Large, `width` wide. `name` tells it from others that say the same.
+pub fn tertiary_button<M>(
+    width: f32,
+    label: impl Fn() -> &'static str + 'static,
+    name: impl Fn() -> String + 'static,
+    on_press: impl IntoListener<PressEvent, M>,
+) -> View {
+    pressable(move || SharedString::from(name()), on_press)
+        .w(px(width))
+        .h(px(48.0))
+        .child(
+            design_text(move || label().to_uppercase())
+                .font_family(MARCELLUS)
+                .text_size(px(16.0))
+                .letter_spacing(px(1.28))
+                .text_color(rgb(FOCUS_RING)),
+        )
+}
+
 pub fn icon_button(
     icon: &'static str,
     label: impl Fn() -> &'static str + 'static,
@@ -108,9 +134,11 @@ pub fn icon_button(
         .child(glyph(icon, 24.0, ICON))
 }
 
-pub fn link(
+/// A link whose text is `size` high
+pub fn link<M>(
+    size: f32,
     label: impl Fn() -> &'static str + Copy + 'static,
-    on_press: impl Fn() + 'static,
+    on_press: impl IntoListener<PressEvent, M>,
 ) -> View {
     pressable(move || SharedString::from(label()), on_press)
         .px(px(6.0))
@@ -118,8 +146,8 @@ pub fn link(
         .child(
             design_text(move || label().to_string())
                 .font_family(PLAYFAIR)
-                .text_size(px(20.0))
-                .letter_spacing(px(1.2))
+                .text_size(px(size))
+                .letter_spacing(px(size * 0.06))
                 .text_color(rgb(BRAND))
                 .underline(),
         )

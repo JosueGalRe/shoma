@@ -18,8 +18,9 @@ import { TitleBar } from './components/title-bar'
 import { useConnectionEvents } from './hooks/use-connection-events'
 import { useDeviceApproval } from './hooks/use-device-approval'
 import { useI18n } from './hooks/use-i18n'
-import { useNativeWindow, useOverlayWindow } from './hooks/use-native-window'
-import { overlayIds, updateToShow } from './hooks/use-native-window-utils'
+import { useNativeSettings } from './hooks/use-native-settings'
+import { useNativeWindow, useUpdateWindow } from './hooks/use-native-window'
+import { updateToShow } from './hooks/use-native-window-utils'
 import { useUpdater } from './hooks/use-updater'
 // eslint-disable-next-line import/no-unassigned-import -- @font-face rules of the new design system.
 import '@shoma/ui/fonts.css'
@@ -36,17 +37,11 @@ export default function App() {
   const closeSettings = useCallback(() => {
     dispatch({ payload: false, type: 'SET_SHOW_SETTINGS' })
   }, [])
-  const { holdsUpdate, isNative, mainShown, releaseUpdate } = useNativeWindow(closeSettings)
+  const { holdsUpdate, isNative, showUpdate, shows } = useNativeWindow()
   const shownUpdate = updateToShow({ holdsUpdate, isNative, updateInfo })
 
-  useOverlayWindow(
-    isNative,
-    overlayIds({
-      settingsRequest: state.showSettings ? state.settingsRequest : null,
-      updateVersion: shownUpdate?.version ?? null,
-    }),
-    mainShown,
-  )
+  useUpdateWindow(isNative, shownUpdate?.version ?? null, shows)
+  useNativeSettings({ checkUpdate: handleCheckUpdate, setLanguage, showUpdate })
 
   useEffect(() => {
     const showWindow = async () => {
@@ -101,9 +96,13 @@ export default function App() {
   return (
     <AmbientBackground className={shell()}>
       <TitleBar
-        onToggleSettings={() => {
-          return dispatch({ payload: !state.showSettings, type: 'SET_SHOW_SETTINGS' })
-        }}
+        onToggleSettings={
+          isNative
+            ? undefined
+            : () => {
+                return dispatch({ payload: !state.showSettings, type: 'SET_SHOW_SETTINGS' })
+              }
+        }
         t={t}
       />
 
@@ -143,8 +142,6 @@ export default function App() {
         <SettingsPanel
           onClose={closeSettings}
           onCheckUpdate={() => {
-            releaseUpdate()
-
             return handleCheckUpdate()
           }}
           isCheckingUpdate={isCheckingUpdate}

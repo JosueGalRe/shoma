@@ -30,10 +30,6 @@ export function useConnectionEvents(dispatch: Dispatch<AppAction>) {
       listen<AccessCodeGenerating>('access-code-generating', () => {
         dispatch({ payload: true, type: 'SET_GENERATING' })
       }),
-      // From the native window (`--nsh`), whose settings are this window's
-      listen('open-settings', () => {
-        dispatch({ type: 'OPEN_SETTINGS' })
-      }),
     ])
       .then((listeners) => {
         if (!mounted) {
@@ -45,10 +41,6 @@ export function useConnectionEvents(dispatch: Dispatch<AppAction>) {
         }
 
         unlisteners.push(...listeners)
-
-        invoke('webview_listening', { events: ['open-settings'] }).catch((error) => {
-          console.error('failed to ask for pending requests:', error)
-        })
 
         return invoke<ConnectionState>('get_connection_state')
       })

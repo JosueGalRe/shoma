@@ -11,13 +11,37 @@ pub const LANGUAGE: &str = "language";
 pub const PRESENT: &str = "present";
 pub const APPROVAL_REQUESTED: &str = crate::approvals::REQUESTED;
 pub const APPROVAL_EXPIRED: &str = crate::approvals::EXPIRED;
+/// The approved devices, or `null` when they can't be read
+pub const DEVICES: &str = "devices";
+/// How a `REVOKE_DEVICE` ended: its `attempt`, and whether the device is `revoked`
+pub const REVOKE_ENDED: &str = "revoke-ended";
+/// The installed version of Conduit
+pub const VERSION: &str = "version";
+/// Whether Conduit starts with the system (`enabled`, `null` when it can't be read). After a `SET_AUTOSTART`, also its
+/// `attempt` and whether it `failed`.
+pub const AUTOSTART: &str = "autostart";
+/// How a `CHECK_UPDATE` ended: its `attempt`, whether it `failed`, and the new `version` if there's one
+pub const UPDATE_CHECKED: &str = "update-checked";
+/// The user closed the window
+pub const CLOSED: &str = "closed";
 
 // From the view
 pub const RETRY: &str = "retry";
-pub const SETTINGS: &str = "settings";
 pub const CLOSE: &str = "close";
 pub const DRAG: &str = "drag";
 pub const APPROVAL_ANSWER: &str = "approval-answer";
 pub const PRESENTABLE: &str = "presentable";
 /// The system's text size, relative to its default
 pub const TEXT_SCALE: &str = "text-scale";
+/// Asks for `DEVICES`
+pub const LIST_DEVICES: &str = "list-devices";
+/// The `identity` of a device to revoke, and the number of the `attempt`, which comes back in `REVOKE_ENDED`
+pub const REVOKE_DEVICE: &str = "revoke-device";
+/// The language the user chose; `LANGUAGE` follows once it's stored
+pub const SET_LANGUAGE: &str = "set-language";
+/// Asks for `AUTOSTART`
+pub const READ_AUTOSTART: &str = "read-autostart";
+/// Whether to `enable` it, and the number of the `attempt`, which comes back in `AUTOSTART`
+pub const SET_AUTOSTART: &str = "set-autostart";
+/// The number of the attempt, which comes back in `UPDATE_CHECKED`
+pub const CHECK_UPDATE: &str = "check-update";

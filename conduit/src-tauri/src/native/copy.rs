@@ -1,7 +1,16 @@
 //! The native window's text, in the web UI's two languages.
 
+use time::OffsetDateTime;
+
 use super::state::{Health, Screen};
 use crate::manager::ConduitErrorCode;
+
+const MONTHS_EN: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+const MONTHS_ES: [&str; 12] = [
+    "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Language {
@@ -60,6 +69,67 @@ impl Language {
         self.pick("Settings", "Ajustes")
     }
 
+    pub fn language(self) -> &'static str {
+        self.pick("Language", "Idioma")
+    }
+
+    /// What `other` is called in this one
+    pub fn name_of(self, other: Self) -> &'static str {
+        match other {
+            Self::En => self.pick("English", "Inglés"),
+            Self::Es => self.pick("Spanish", "Español"),
+        }
+    }
+
+    pub fn tag(self) -> &'static str {
+        self.pick("en", "es")
+    }
+
+    pub fn autostart(self) -> &'static str {
+        self.pick(
+            "Start Conduit with the system",
+            "Iniciar Conduit con el sistema",
+        )
+    }
+
+    pub fn autostart_unreadable(self) -> &'static str {
+        self.pick(
+            "Couldn’t read this setting.",
+            "No se pudo leer este ajuste.",
+        )
+    }
+
+    pub fn autostart_failed(self) -> &'static str {
+        self.pick(
+            "Couldn’t change this setting.",
+            "No se pudo cambiar este ajuste.",
+        )
+    }
+
+    pub fn check_update(self) -> &'static str {
+        self.pick("Check for updates", "Buscar actualizaciones")
+    }
+
+    pub fn checking_update(self) -> &'static str {
+        self.pick("Checking…", "Buscando…")
+    }
+
+    pub fn up_to_date(self) -> &'static str {
+        self.pick("You’re up to date.", "Tienes la última versión.")
+    }
+
+    pub fn update_available(self, version: &str) -> String {
+        format!(
+            "{} {version} {}",
+            self.pick("Version", "Versión"),
+            self.pick("available.", "disponible.")
+        )
+    }
+
+    pub fn update_failed(self) -> &'static str {
+        self.pick("Couldn’t check.", "No se pudo buscar.")
+    }
+
     pub fn close(self) -> &'static str {
         self.pick("Close", "Cerrar")
     }
@@ -72,24 +142,138 @@ impl Language {
         self.pick("Connection request", "Solicitud de conexión")
     }
 
-    /// Who asks, as the phone says it: loom names the browser and the device in English
+    /// The names a phone gives: loom's are in English, and a list from before Conduit kept them says "Unknown"
+    fn browser(self, name: &str) -> &str {
+        match name {
+            "" | "Unknown" | "Unknown Browser" => {
+                self.pick("Unknown browser", "Navegador desconocido")
+            }
+            name => name,
+        }
+    }
+
+    fn device(name: &str) -> Option<&str> {
+        match name {
+            "" | "Unknown" | "Unknown Device" => None,
+            "Android device" => Some("Android"),
+            "Kindle device" => Some("Kindle"),
+            "Palm device" => Some("Palm"),
+            "Linux computer" => Some("Linux"),
+            "macOS computer" => Some("macOS"),
+            "Windows computer" => Some("Windows"),
+            name => Some(name),
+        }
+    }
+
+    /// Who asks
     pub fn approval_from(self, browser: &str, device: &str) -> String {
-        let browser = match browser {
-            "" | "Unknown Browser" => self.pick("Unknown browser", "Navegador desconocido"),
-            browser => browser,
-        };
-        let device = match device {
-            "" | "Unknown Device" => self.pick("unknown device", "dispositivo desconocido"),
-            "Android device" => "Android",
-            "Kindle device" => "Kindle",
-            "Palm device" => "Palm",
-            "Linux computer" => "Linux",
-            "macOS computer" => "macOS",
-            "Windows computer" => "Windows",
-            device => device,
-        };
+        let browser = self.browser(browser);
+        let device = Self::device(device)
+            .unwrap_or_else(|| self.pick("unknown device", "dispositivo desconocido"));
 
         format!("{browser} {} {device}", self.pick("on", "en"))
+    }
+
+    /// A device in the list
+    pub fn device_name(self, browser: &str, device: &str) -> String {
+        let unknown = self.pick("Unknown device", "Dispositivo desconocido");
+        let browser = self.browser(browser);
+        match Self::device(device) {
+            None if browser == self.browser("") => unknown.into(),
+            device => format!("{} · {browser}", device.unwrap_or(unknown)),
+        }
+    }
+
+    /// When a device was authorized, as the web UI writes dates. `tag` tells it from others that look the same.
+    pub fn authorized(self, at: Option<OffsetDateTime>, tag: Option<&str>) -> String {
+        let date = self.date(at);
+
+        match tag {
+            Some(tag) => format!("{date} · {tag}"),
+            None => date,
+        }
+    }
+
+    fn date(self, at: Option<OffsetDateTime>) -> String {
+        let Some(at) = at else {
+            return self.pick("Unknown date", "Fecha desconocida").into();
+        };
+        let (day, year, minute) = (at.day(), at.year(), at.minute());
+        let month = usize::from(u8::from(at.month())) - 1;
+        let date = match self {
+            Self::En => {
+                let hour = (at.hour() + 11) % 12 + 1;
+                let half = if at.hour() < 12 { "AM" } else { "PM" };
+                format!(
+                    "{} {day}, {year}, {hour}:{minute:02} {half}",
+                    MONTHS_EN[month]
+                )
+            }
+            Self::Es => format!(
+                "{day} {} {year}, {:02}:{minute:02}",
+                MONTHS_ES[month],
+                at.hour()
+            ),
+        };
+
+        format!("{} {date}", self.pick("Authorized on", "Autorizado el"))
+    }
+
+    pub fn devices_note(self) -> &'static str {
+        self.pick(
+            "They can reconnect without asking for permission.",
+            "Pueden volver a conectarse sin pedir permiso.",
+        )
+    }
+
+    pub fn devices_none(self) -> (&'static str, &'static str) {
+        (
+            self.pick("No authorized devices.", "No hay dispositivos autorizados."),
+            self.pick(
+                "Link one with the code or the QR.",
+                "Vincula uno con el código o el QR.",
+            ),
+        )
+    }
+
+    pub fn devices_unreadable(self) -> &'static str {
+        self.pick(
+            "Couldn’t read the devices.",
+            "No se pudieron leer los dispositivos.",
+        )
+    }
+
+    pub fn revoke(self) -> &'static str {
+        self.pick("Revoke", "Revocar")
+    }
+
+    pub fn cancel(self) -> &'static str {
+        self.pick("Cancel", "Cancelar")
+    }
+
+    pub fn revoke_title(self) -> &'static str {
+        self.pick("Revoke access?", "¿Revocar el acceso?")
+    }
+
+    /// What revoking does, or that it `failed`
+    pub fn revoke_details(self, failed: bool) -> (&'static str, &'static str) {
+        if failed {
+            return (
+                self.pick("Couldn’t revoke access.", "No se pudo revocar el acceso."),
+                self.pick("Try again.", "Vuelve a intentarlo."),
+            );
+        }
+
+        (
+            self.pick(
+                "Any session on this device will close.",
+                "Se cerrará cualquier sesión de este dispositivo.",
+            ),
+            self.pick(
+                "It will need your permission to reconnect.",
+                "Para volver a conectarse, necesitará tu permiso.",
+            ),
+        )
     }
 
     pub fn approval_grants(self) -> &'static str {
@@ -196,5 +380,35 @@ impl Language {
         };
 
         (title.into(), detail.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_read_as_the_web_ui_writes_them() {
+        let at = |timestamp| Some(OffsetDateTime::from_unix_timestamp(timestamp).unwrap());
+        let (afternoon, midnight) = (at(1_797_956_640), at(1_788_220_800));
+
+        for (at, es, en) in [
+            (afternoon, "22 dic 2026, 16:24", "Dec 22, 2026, 4:24 PM"),
+            (midnight, "1 sept 2026, 00:00", "Sep 1, 2026, 12:00 AM"),
+        ] {
+            assert_eq!(
+                Language::Es.authorized(at, None),
+                format!("Autorizado el {es}")
+            );
+            assert_eq!(
+                Language::En.authorized(at, None),
+                format!("Authorized on {en}")
+            );
+            assert_eq!(
+                Language::Es.authorized(at, Some("#2")),
+                format!("Autorizado el {es} · #2")
+            );
+        }
+        assert_eq!(Language::Es.authorized(None, None), "Fecha desconocida");
     }
 }

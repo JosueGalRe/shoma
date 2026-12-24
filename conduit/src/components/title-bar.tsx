@@ -21,9 +21,11 @@ export function TitleBar({ onToggleSettings, t }: TitleBarProps) {
       <div className={title()}>{t('app.name')}</div>
 
       <div className={controls()}>
-        <button className={button()} onClick={onToggleSettings} title={t('settings.title')} type="button">
-          <Icon name="settings" size={12} />
-        </button>
+        {onToggleSettings && (
+          <button className={button()} onClick={onToggleSettings} title={t('settings.title')} type="button">
+            <Icon name="settings" size={12} />
+          </button>
+        )}
 
         <button className={button()} onClick={handleMinimize} title={t('titlebar.minimize')} type="button">
           <Icon name="minus" size={12} />

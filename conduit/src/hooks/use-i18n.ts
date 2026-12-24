@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 
 import { getInitialLanguage, STORAGE_KEY, translations } from './use-i18n-utils'
 
@@ -8,12 +8,12 @@ export const useI18n = () => {
   const [language, setLanguage] = useState(getInitialLanguage)
   const dictionary = translations[language] ?? translations.en
 
-  const updateLanguage = (lang: string) => {
+  const updateLanguage = useCallback((lang: string) => {
     if (lang in translations) {
       localStorage.setItem(STORAGE_KEY, lang)
       setLanguage(lang)
     }
-  }
+  }, [])
 
   const t = (key: TranslationKey, params?: Record<string, string>) => {
     let text = dictionary[key] ?? translations.en[key]

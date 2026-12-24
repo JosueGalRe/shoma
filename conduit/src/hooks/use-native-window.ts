@@ -6,17 +6,24 @@ import { listen } from '@tauri-apps/api/event'
 import { followVisibility, windowChange } from './use-native-window-utils'
 
 /**
- * Whether the main window is the native one (`--nsh`). This window then shows only for its overlays, and an update waits
- * until that window is open, or until the user asks for it.
+ * Whether the main window is the native one (`--nsh`). This window then shows only for an update, which waits until that
+ * window is open.
  */
-export function useNativeWindow(onClosed: () => void) {
+export function useNativeWindow() {
   const [isNative, setIsNative] = useState(false)
   const [holdsUpdate, setHoldsUpdate] = useState(true)
-  // Counts the times the native window came to the front, which brings back what is still open here
-  const [mainShown, setMainShown] = useState(0)
+  // Counts the times an update still open here has to come back: with the native window, or because the user looked for it
+  const [shows, setShows] = useState(0)
 
-  const releaseUpdate = useCallback(() => {
-    setHoldsUpdate(false)
+  const showUpdate = useCallback(async () => {
+    // Closed meanwhile, that window brings the update when it opens
+    if (await invoke<boolean>('is_native_window_visible')) {
+      setHoldsUpdate(false)
+
+      setShows((count) => {
+        return count + 1
+      })
+    }
   }, [])
 
   useEffect(() => {
@@ -35,7 +42,6 @@ export function useNativeWindow(onClosed: () => void) {
       keep(
         await listen('webview-window-closed', () => {
           setHoldsUpdate(true)
-          onClosed()
         }),
       )
 
@@ -55,7 +61,7 @@ export function useNativeWindow(onClosed: () => void) {
             setHoldsUpdate(!visible)
 
             if (visible) {
-              setMainShown((count) => {
+              setShows((count) => {
                 return count + 1
               })
             }
@@ -81,15 +87,15 @@ export function useNativeWindow(onClosed: () => void) {
         unlisten()
       }
     }
-  }, [onClosed])
+  }, [])
 
-  return { holdsUpdate, isNative, mainShown, releaseUpdate }
+  return { holdsUpdate, isNative, showUpdate, shows }
 }
 
-/** Shows and hides this window with its overlays, one call after another so a late one can't undo the next */
-export function useOverlayWindow(isNative: boolean, overlays: string[], mainShown: number) {
-  const drawn = useRef<string[]>([])
-  const seen = useRef(mainShown)
+/** Shows and hides this window with its update, one call after another so a late one can't undo the next */
+export function useUpdateWindow(isNative: boolean, version: string | null, shows: number) {
+  const drawn = useRef<string | null>(null)
+  const seen = useRef(shows)
   const calls = useRef(Promise.resolve())
 
   useEffect(() => {
@@ -97,14 +103,14 @@ export function useOverlayWindow(isNative: boolean, overlays: string[], mainShow
       return
     }
 
-    if (seen.current !== mainShown) {
-      seen.current = mainShown
-      drawn.current = []
+    if (seen.current !== shows) {
+      seen.current = shows
+      drawn.current = null
     }
 
-    const change = windowChange(drawn.current, overlays)
+    const change = windowChange(drawn.current, version)
 
-    drawn.current = overlays
+    drawn.current = version
 
     if (change) {
       calls.current = calls.current

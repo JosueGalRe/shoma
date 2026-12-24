@@ -88,7 +88,7 @@ mod tests {
             |event: &str, payload: Value| sent.borrow_mut().push((event.to_string(), payload));
         let mut queue = Queue::default();
 
-        queue.send("open-settings", Value::Null, emit);
+        queue.send("check-update", Value::Null, emit);
         queue.send("requested", json!(1), emit);
         queue.send("closed", json!(1), emit);
         assert!(sent.borrow().is_empty());
@@ -102,12 +102,12 @@ mod tests {
             ]
         );
 
-        queue.listen(vec!["open-settings".into()], emit);
+        queue.listen(vec!["check-update".into()], emit);
         queue.send("requested", json!(2), emit);
         assert_eq!(
             sent.take(),
             [
-                ("open-settings".to_string(), Value::Null),
+                ("check-update".to_string(), Value::Null),
                 ("requested".to_string(), json!(2))
             ]
         );

@@ -13,7 +13,10 @@ use super::{
     art::{self, icon},
     controls::{design_text, icon_button, link, secondary_button},
     copy::Language,
+    devices::{self, Devices},
+    dialog::Dialogs,
     host,
+    settings::{self, Settings},
     state::{spaced_code, AttemptHold, Health, Screen, WindowState},
 };
 use crate::manager::ConduitState;
@@ -103,7 +106,11 @@ pub fn ConduitWindow() -> impl IntoElement {
         chosen.set(data.as_str().map(Language::from_tag))
     });
 
+    provide_context(Dialogs(signal(Vec::new())));
     let requests = approval::requests();
+    let waits = computed(move || requests.with(|requests| !requests.is_empty()));
+    let devices = devices::devices();
+    let settings = settings::settings();
 
     effect(move || host_post(host::TEXT_SCALE, serde_json::json!(font_scale())));
 
@@ -134,11 +141,11 @@ pub fn ConduitWindow() -> impl IntoElement {
         .child(when(
             move || fonts_ready.get(),
             move || {
-                content(state, code_visible, language).child(approval::dialog(
-                    requests,
-                    code_visible,
-                    language,
-                ))
+                content(state, code_visible, devices, settings, language)
+                    .child(devices::list(devices, waits, code_visible, language))
+                    .child(settings::dialog(settings, waits, code_visible, language))
+                    .child(devices::question(devices, waits, code_visible, language))
+                    .child(approval::dialog(requests, code_visible, language))
             },
         ))
 }
@@ -167,6 +174,8 @@ fn show_connection(state: Signal<WindowState>, hold: Signal<AttemptHold>, next: 
 fn content(
     state: Signal<WindowState>,
     code_visible: Signal<bool>,
+    devices: Devices,
+    settings: Settings,
     language: Memo<Language>,
 ) -> View {
     let screen = computed(move || state.with(WindowState::screen));
@@ -178,19 +187,9 @@ fn content(
     view()
         .absolute()
         .inset_0()
-        .child(header(language))
+        .child(header(settings, language))
         .child(dynamic(move || {
-            let body = view()
-                .absolute()
-                .inset_0()
-                .pointer_events(PointerEvents::BoxNone)
-                .bind_motion(
-                    &motion().entering(
-                        MotionPreset::FadeIn
-                            .spec()
-                            .timing(|_| KeyframeTiming::new(200.0)),
-                    ),
-                );
+            let body = appearing();
             match layout.get() {
                 Layout::Ready => body.child(ready(screen, language)),
                 Layout::Concealed => body,
@@ -222,7 +221,25 @@ fn content(
                     ),
             }
         }))
-        .child(footer(state, language))
+        .child(footer(state, devices, language))
+}
+
+/// A layer over the whole window that fades in
+pub fn appearing() -> View {
+    fading_in(view())
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::BoxNone)
+}
+
+pub fn fading_in(view: View) -> View {
+    view.bind_motion(
+        &motion().entering(
+            MotionPreset::FadeIn
+                .spec()
+                .timing(|_| KeyframeTiming::new(200.0)),
+        ),
+    )
 }
 
 fn post(name: &'static str) {
@@ -257,7 +274,7 @@ pub fn grip(width: f32, height: f32) -> View {
     }
 }
 
-fn header(language: Memo<Language>) -> impl IntoElement {
+fn header(settings: Settings, language: Memo<Language>) -> impl IntoElement {
     let bar = view()
         .absolute()
         .left_0()
@@ -288,7 +305,7 @@ fn header(language: Memo<Language>) -> impl IntoElement {
             icon_button(
                 icon::SETTINGS,
                 move || language.get().settings(),
-                || post(host::SETTINGS),
+                move || settings.show(),
             )
             .absolute()
             .left(px(498.0))
@@ -455,7 +472,11 @@ fn message(y: f32, screen: Memo<Screen>, language: Memo<Language>) -> impl IntoE
         )
 }
 
-fn footer(state: Signal<WindowState>, language: Memo<Language>) -> impl IntoElement {
+fn footer(
+    state: Signal<WindowState>,
+    devices: Devices,
+    language: Memo<Language>,
+) -> impl IntoElement {
     let relay = computed(move || state.with(WindowState::relay_health));
     let lcu = computed(move || state.with(WindowState::lcu_health));
 
@@ -476,8 +497,9 @@ fn footer(state: Signal<WindowState>, language: Memo<Language>) -> impl IntoElem
             move || health_color(lcu.get(), art::GREY),
         ))
         .child(centered(468.0, 30.0, (250.0, 32.0)).child(link(
+            20.0,
             move || language.get().devices(),
-            || post(host::SETTINGS),
+            move || devices.show(),
         )))
 }
 

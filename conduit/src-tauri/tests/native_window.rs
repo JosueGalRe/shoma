@@ -12,13 +12,14 @@ use std::{
 use conduit::{
     manager::ConduitState,
     native::{fixtures, host, root},
+    persistence::DeviceEntry,
 };
 use nsh_core::{
     main_thread::MainThreadTask,
     platform::{Idiom, Os},
     prelude::{px, size},
     time::Clock,
-    ApproxTextEngine, FontSmoothing, ModalAnimation, MountBatch, MountItem,
+    ApproxTextEngine, Checked, FontSmoothing, ModalAnimation, MountBatch, MountItem,
 };
 use nsh_engine::{Engine, EngineConfig, MountSink};
 use nsh_testing::Headless;
@@ -302,21 +303,13 @@ fn copying_writes_the_plain_code_and_says_so_for_a_moment() {
 #[test]
 fn the_buttons_ask_the_app() {
     let mut app = start("relay-unreachable");
-    let (retries, settings, closes) = (
-        posts(&app, host::RETRY),
-        posts(&app, host::SETTINGS),
-        posts(&app, host::CLOSE),
-    );
+    let (retries, closes) = (posts(&app, host::RETRY), posts(&app, host::CLOSE));
     #[cfg(windows)]
     let drags = posts(&app, host::DRAG);
 
     app.wait_for("role:button[Reintentar]").unwrap();
     app.press("role:button[Reintentar]").unwrap();
     assert_eq!(retries.load(Ordering::SeqCst), 1);
-
-    app.press("role:button[Ajustes]").unwrap();
-    app.press("role:button[Dispositivos vinculados]").unwrap();
-    assert_eq!(settings.load(Ordering::SeqCst), 2);
 
     app.press("role:button[Cerrar]").unwrap();
     assert_eq!(closes.load(Ordering::SeqCst), 1);
@@ -395,11 +388,12 @@ fn a_request_says_who_asks_and_takes_one_answer() {
 #[test]
 fn a_key_or_click_meant_for_something_else_answers_nothing() {
     let mut app = start("connected");
-    let (answers, settings) = (answers(&app), posts(&app, host::SETTINGS));
+    let (answers, closes) = (answers(&app), posts(&app, host::CLOSE));
     app.wait_for("role:button[Copiar código]").unwrap();
     app.press_key("tab").unwrap();
+    app.press_key("tab").unwrap();
     app.press_key("return").unwrap();
-    assert_eq!(settings.load(Ordering::SeqCst), 1, "a button has the focus");
+    assert_eq!(closes.load(Ordering::SeqCst), 1, "a button has the focus");
 
     ask(&mut app, "a", "Safari");
     app.wait_for(AUTHORIZE).unwrap();
@@ -420,7 +414,7 @@ fn a_key_or_click_meant_for_something_else_answers_nothing() {
         app.press_key("tab").unwrap();
     }
     app.press_key("return").unwrap();
-    assert_eq!(settings.load(Ordering::SeqCst), 1);
+    assert_eq!(closes.load(Ordering::SeqCst), 1);
     app.wait_for_gone("Safari en iPhone", GONE).unwrap();
     assert_eq!(*answers.lock().unwrap(), [answered("a", false)]);
 }
@@ -537,6 +531,779 @@ fn any_name_fits_as_plain_text() {
         .unwrap();
     app.wait_for("Navegador desconocido en dispositivo desconocido")
         .unwrap();
+}
+
+const DEVICES: &str = "role:button[Dispositivos vinculados]";
+const CANCEL: &str = "role:button[Cancelar]";
+const REVOKE: &str = "role:button[Revocar]";
+const REVOKE_QUESTION: &str = "¿Revocar el acceso?";
+const REVOKE_FAILED: &str = "No se pudo revocar el acceso.";
+const REVOKE_IPHONE: &str = "role:button[Revocar iPhone · Safari]";
+const REVOKE_ANDROID: &str = "role:button[Revocar Android · Chrome]";
+
+fn send_devices(app: &mut Headless, devices: &[DeviceEntry]) {
+    app.send_host_event(host::DEVICES, json!(devices)).unwrap();
+}
+
+/// The app's answer to the revocation number `attempt`
+fn end_revocation(app: &mut Headless, attempt: u64, revoked: bool) {
+    let ended = json!({ "attempt": attempt, "revoked": revoked });
+    app.send_host_event(host::REVOKE_ENDED, ended).unwrap();
+}
+
+/// The connected window with `devices` open, and the identities it asks to revoke, in attempts from 1
+fn open_devices(devices: &[DeviceEntry]) -> (Headless, Arc<Mutex<Vec<String>>>) {
+    let mut app = start("connected");
+    let revoked = Arc::new(Mutex::new(Vec::new()));
+    let posted = revoked.clone();
+    app.host().handle(host::REVOKE_DEVICE, move |call| {
+        let identity = call.data()["identity"].as_str().unwrap().to_string();
+        let mut posted = posted.lock().unwrap();
+        posted.push(identity);
+        assert_eq!(call.data()["attempt"], posted.len());
+    });
+    let listed = posts(&app, host::LIST_DEVICES);
+    app.wait_for(DEVICES).unwrap();
+    app.press(DEVICES).unwrap();
+    assert_eq!(listed.load(Ordering::SeqCst), 1);
+    send_devices(&mut app, devices);
+    app.wait_for("role:button[Cerrar]").unwrap();
+    app.settle();
+    (app, revoked)
+}
+
+fn ask_to_revoke(app: &mut Headless, button: &str) {
+    app.run_for(ARMED).unwrap();
+    app.press(button).unwrap();
+    app.wait_for(REVOKE_QUESTION).unwrap();
+}
+
+#[test]
+fn the_devices_say_who_they_are_and_close() {
+    let devices = fixtures::devices("devices");
+    let (mut app, _) = open_devices(&devices[..2]);
+    for text in [
+        "Pueden volver a conectarse sin pedir permiso.",
+        "iPhone · Safari",
+        "Android · Chrome",
+    ] {
+        app.wait_for(text).unwrap();
+    }
+    app.send_host_event(host::LANGUAGE, json!("en")).unwrap();
+    app.wait_for("They can reconnect without asking for permission.")
+        .unwrap();
+    app.send_host_event(host::LANGUAGE, json!("es")).unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("iPhone · Safari", GONE).unwrap();
+
+    send_devices(&mut app, &[]);
+    app.press(DEVICES).unwrap();
+    app.wait_for("No hay dispositivos autorizados.").unwrap();
+    // A phone is approved while it's open
+    send_devices(&mut app, &devices[..1]);
+    app.wait_for("iPhone · Safari").unwrap();
+    app.wait_for_gone("No hay dispositivos autorizados.", GONE)
+        .unwrap();
+
+    // Closing the window closes it too
+    app.send_host_event(host::CLOSED, json!(null)).unwrap();
+    app.wait_for_gone("iPhone · Safari", GONE).unwrap();
+}
+
+#[test]
+fn devices_that_cannot_be_read_are_not_an_empty_list() {
+    let (mut app, _) = open_devices(&[]);
+    app.send_host_event(host::DEVICES, json!(null)).unwrap();
+    app.wait_for("No se pudieron leer los dispositivos.")
+        .unwrap();
+    assert!(!app.screen().shows("No hay dispositivos autorizados."));
+    let listed = posts(&app, host::LIST_DEVICES);
+    app.press("role:button[Reintentar]").unwrap();
+    assert_eq!(listed.load(Ordering::SeqCst), 1);
+    send_devices(&mut app, &fixtures::devices("devices"));
+    app.wait_for("iPhone · Safari").unwrap();
+}
+
+#[test]
+fn a_long_list_scrolls_in_its_frame_and_the_keyboard_reaches_the_last() {
+    let devices: Vec<_> = (0..20)
+        .map(|n| DeviceEntry {
+            identity: format!("device-{n}"),
+            device: format!("Teléfono {n} {}", "larguísimo ".repeat(9)),
+            ..fixtures::devices("devices")[0].clone()
+        })
+        .collect();
+    let (mut app, revoked) = open_devices(&devices);
+    for node in app.screen().layout_nodes() {
+        if node
+            .text
+            .is_some_and(|text| text.text.text.starts_with("Teléfono"))
+        {
+            let (at, size) = (node.bounds.origin, node.bounds.size);
+            assert!(at.x.0 + size.width.0 <= 415.0, "{:?}", node.bounds);
+            assert!(size.height.0 < 38.0, "{:?}", node.bounds);
+        }
+    }
+    // Back from the button that closes it
+    app.run_for(ARMED).unwrap();
+    app.press_key("shift+tab").unwrap();
+    app.press_key("return").unwrap();
+    app.wait_for(REVOKE_QUESTION).unwrap();
+    app.run_for(ARMED).unwrap();
+    app.press(REVOKE).unwrap();
+    assert_eq!(*revoked.lock().unwrap(), ["device-19"]);
+}
+
+#[test]
+fn only_the_confirmed_device_is_revoked_and_its_question_waits_for_the_app() {
+    let mut devices = fixtures::devices("devices");
+    // The other Android
+    devices.pop();
+    let all = devices.clone();
+    let (mut app, revoked) = open_devices(&devices);
+
+    for cancel in ["button", "escape", "window"] {
+        ask_to_revoke(&mut app, REVOKE_ANDROID);
+        app.wait_for("Chrome en Android").unwrap();
+        // The second click of a double click, and keys that were on their way
+        app.pause_clock().unwrap();
+        app.press(REVOKE).unwrap();
+        app.press_key("return").unwrap();
+        app.press_key("space").unwrap();
+        app.resume_clock().unwrap();
+        app.run_for(ARMED).unwrap();
+        match cancel {
+            "button" => app.press(CANCEL).unwrap(),
+            "escape" => app.press_key("escape").unwrap(),
+            _ => app.send_host_event(host::CLOSED, json!(null)).unwrap(),
+        }
+        app.wait_for_gone(REVOKE_QUESTION, GONE).unwrap();
+        assert!(revoked.lock().unwrap().is_empty(), "{cancel} revoked it");
+    }
+    app.press(DEVICES).unwrap();
+
+    ask_to_revoke(&mut app, REVOKE_ANDROID);
+    app.run_for(ARMED).unwrap();
+    app.press(REVOKE).unwrap();
+    app.press(REVOKE).unwrap();
+    app.press(CANCEL).unwrap();
+    app.press_key("escape").unwrap();
+    assert_eq!(*revoked.lock().unwrap(), ["fixture-android"]);
+    assert!(app.screen().shows(REVOKE_QUESTION), "nobody answered yet");
+
+    devices.remove(1);
+    send_devices(&mut app, &devices);
+    app.wait_for_gone(REVOKE_QUESTION, GONE).unwrap();
+    app.wait_for_gone("Android · Chrome", GONE).unwrap();
+    assert!(app.screen().shows("iPhone · Safari"));
+
+    // It comes back approved again, and nothing asks by itself
+    send_devices(&mut app, &all);
+    app.wait_for("Android · Chrome").unwrap();
+    app.run_for(ARMED).unwrap();
+    assert!(!app.screen().shows(REVOKE_QUESTION));
+    assert_eq!(revoked.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn devices_that_look_the_same_are_told_apart_without_their_identity() {
+    let mut devices = fixtures::devices("devices");
+    let (mut app, revoked) = open_devices(&devices);
+    for name in [
+        "iPad · Safari · #2",
+        "iPad · Safari · #3",
+        "Android · Chrome · #1",
+        "Android · Chrome · #4",
+        "iPhone · Safari",
+    ] {
+        app.wait_for(&format!("role:button[Revocar {name}]"))
+            .unwrap();
+    }
+    let shown = texts(&app);
+    let dated = |tag: &str| {
+        shown
+            .iter()
+            .any(|text| text.starts_with("Autorizado el ") && text.ends_with(tag))
+    };
+    assert!(dated(" · #2") && dated(" · #3"), "{shown:?}");
+
+    ask_to_revoke(&mut app, "role:button[Revocar iPad · Safari · #3]");
+    app.wait_for("#3 · Safari en iPad").unwrap();
+    // The list changes behind, and the question and its device keep their number
+    devices.reverse();
+    let other = devices
+        .iter()
+        .position(|device| device.identity == "fixture-gemelo-1");
+    devices.remove(other.unwrap());
+    send_devices(&mut app, &devices);
+    app.settle();
+    assert!(app.screen().shows("#3 · Safari en iPad"));
+    app.run_for(ARMED).unwrap();
+    app.press(REVOKE).unwrap();
+    assert_eq!(*revoked.lock().unwrap(), ["fixture-gemelo-2"]);
+    end_revocation(&mut app, 1, false);
+    app.settle();
+    app.press(CANCEL).unwrap();
+    app.wait_for("role:button[Revocar iPad · Safari · #3]")
+        .unwrap();
+
+    // The only one now, it needs no more than its name once the list opens again
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("iPad · Safari", GONE).unwrap();
+    app.press(DEVICES).unwrap();
+    app.wait_for("role:button[Revocar iPad · Safari]").unwrap();
+    assert!(!texts(&app).iter().any(|text| text.contains("gemelo")));
+}
+
+#[test]
+fn a_revocation_that_fails_says_so_and_can_be_tried_again() {
+    let (mut app, revoked) = open_devices(&fixtures::devices("devices"));
+    ask_to_revoke(&mut app, REVOKE_IPHONE);
+    app.run_for(ARMED).unwrap();
+    app.press(REVOKE).unwrap();
+    end_revocation(&mut app, 7, false);
+    app.settle();
+    assert!(!app.screen().shows(REVOKE_FAILED));
+    end_revocation(&mut app, 1, false);
+    app.wait_for(REVOKE_FAILED).unwrap();
+    app.press(REVOKE).unwrap();
+    assert_eq!(revoked.lock().unwrap().len(), 2);
+    end_revocation(&mut app, 2, false);
+    app.settle();
+    app.press(CANCEL).unwrap();
+    app.wait_for_gone(REVOKE_QUESTION, GONE).unwrap();
+
+    ask_to_revoke(&mut app, REVOKE_IPHONE);
+    assert!(app
+        .screen()
+        .shows("Se cerrará cualquier sesión de este dispositivo."));
+}
+
+#[test]
+fn a_revocation_ends_with_its_answer_and_not_with_the_list() {
+    let devices = fixtures::devices("devices");
+    let (mut app, revoked) = open_devices(&devices);
+    let listed = posts(&app, host::LIST_DEVICES);
+    let revoke = |app: &mut Headless| {
+        ask_to_revoke(app, REVOKE_IPHONE);
+        app.run_for(ARMED).unwrap();
+        app.press(REVOKE).unwrap();
+    };
+
+    // The list never says it's gone, or the phone was approved again meanwhile
+    for (attempt, list) in [(1, None), (2, Some(&devices))] {
+        revoke(&mut app);
+        if let Some(list) = list {
+            send_devices(&mut app, list);
+        }
+        app.settle();
+        assert!(app.screen().shows(REVOKE_QUESTION));
+        end_revocation(&mut app, attempt, true);
+        app.wait_for_gone(REVOKE_QUESTION, GONE).unwrap();
+        assert_eq!(listed.load(Ordering::SeqCst), attempt as usize);
+        assert!(app.screen().shows("iPhone · Safari"));
+    }
+
+    // The window closes and the same question opens again: what the one before got is not for it
+    for (attempt, late) in [(3, false), (5, true)] {
+        revoke(&mut app);
+        app.send_host_event(host::CLOSED, json!(null)).unwrap();
+        app.wait_for_gone(REVOKE_QUESTION, GONE).unwrap();
+        app.press(DEVICES).unwrap();
+        ask_to_revoke(&mut app, REVOKE_IPHONE);
+        end_revocation(&mut app, attempt, late);
+        app.run_for(ARMED).unwrap();
+        assert!(app.screen().shows(REVOKE_QUESTION) && !app.screen().shows(REVOKE_FAILED));
+        app.press(REVOKE).unwrap();
+        end_revocation(&mut app, attempt, late);
+        app.settle();
+        assert!(app.screen().shows(REVOKE_QUESTION) && !app.screen().shows(REVOKE_FAILED));
+        end_revocation(&mut app, attempt + 1, true);
+        app.wait_for_gone(REVOKE_QUESTION, GONE).unwrap();
+    }
+    assert_eq!(revoked.lock().unwrap().len(), 6);
+}
+
+#[test]
+fn the_second_click_that_rejects_a_request_does_not_cancel_a_revocation() {
+    let (mut app, revoked) = open_devices(&fixtures::devices("devices"));
+    let answers = answers(&app);
+    // One the user opens takes a click at once
+    ask_to_revoke(&mut app, REVOKE_IPHONE);
+    app.press(CANCEL).unwrap();
+    app.wait_for_gone(REVOKE_QUESTION, GONE).unwrap();
+
+    for (id, cancel) in [("a", "button"), ("b", "key"), ("c", "escape")] {
+        ask_to_revoke(&mut app, REVOKE_IPHONE);
+        ask(&mut app, id, "Firefox");
+        app.wait_for("Firefox en iPhone").unwrap();
+        app.wait_for_gone(REVOKE_QUESTION, GONE).unwrap();
+        app.run_for(ARMED).unwrap();
+        app.press(REJECT).unwrap();
+        app.wait_for(REVOKE_QUESTION).unwrap();
+        app.pause_clock().unwrap();
+        app.press(CANCEL).unwrap();
+        assert!(app.screen().shows(REVOKE_QUESTION), "it was cancelled");
+        match cancel {
+            "button" => {
+                app.resume_clock().unwrap();
+                app.run_for(ARMED).unwrap();
+                app.press(CANCEL).unwrap();
+            }
+            "key" => {
+                app.press_key("tab").unwrap();
+                app.press_key("return").unwrap();
+                app.resume_clock().unwrap();
+            }
+            _ => {
+                app.press_key("escape").unwrap();
+                app.resume_clock().unwrap();
+            }
+        }
+        app.wait_for_gone(REVOKE_QUESTION, GONE)
+            .unwrap_or_else(|error| panic!("{cancel}: {error}"));
+    }
+    assert_eq!(
+        *answers.lock().unwrap(),
+        ["a", "b", "c"].map(|id| answered(id, false))
+    );
+    assert!(revoked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_request_goes_before_a_revocation_and_answers_only_itself() {
+    let devices = fixtures::devices("devices");
+    let (mut app, revoked) = open_devices(&devices[..2]);
+    let answers = answers(&app);
+    ask_to_revoke(&mut app, REVOKE_IPHONE);
+    app.run_for(ARMED).unwrap();
+
+    ask(&mut app, "a", "Firefox");
+    app.wait_for("Firefox en iPhone").unwrap();
+    app.wait_for_gone(REVOKE_QUESTION, GONE).unwrap();
+    // The list changes behind, and the question is still about the same device
+    let mut changed = devices[1..5].to_vec();
+    changed.push(devices[0].clone());
+    send_devices(&mut app, &changed);
+    app.run_for(ARMED).unwrap();
+    for key in ["return", "space", "escape"] {
+        app.press_key(key).unwrap();
+    }
+    assert!(app.screen().shows("Firefox en iPhone"));
+    // Its second click falls where the question comes back
+    app.press(AUTHORIZE).unwrap();
+    app.pause_clock().unwrap();
+    app.resume_clock().unwrap();
+    app.wait_for(REVOKE_QUESTION).unwrap();
+    app.press(REVOKE).unwrap();
+    assert_eq!(*answers.lock().unwrap(), [answered("a", true)]);
+    assert!(revoked.lock().unwrap().is_empty());
+
+    app.run_for(ARMED).unwrap();
+    assert!(app.screen().shows("Safari en iPhone"));
+    app.press(REVOKE).unwrap();
+    assert_eq!(*revoked.lock().unwrap(), ["fixture-iphone"]);
+
+    // The app answers while another request waits
+    ask(&mut app, "b", "Opera");
+    app.wait_for("Opera en iPhone").unwrap();
+    send_devices(&mut app, &devices[1..2]);
+    app.send_host_event(host::APPROVAL_EXPIRED, json!("b"))
+        .unwrap();
+    app.wait_for_gone("Opera en iPhone", GONE).unwrap();
+    app.run_for(ARMED).unwrap();
+    assert!(!app.screen().shows(REVOKE_QUESTION));
+    ask_to_revoke(&mut app, REVOKE_ANDROID);
+}
+
+const SETTINGS: &str = "role:button[Ajustes]";
+const LANGUAGE: &str = "role:combobox[Idioma]";
+const OPTIONS: &str = "role:listbox[Idioma]";
+const ENGLISH: &str = "role:option[Inglés]";
+const SPANISH: &str = "role:option[Español]";
+const AUTOSTART: &str = "role:switch[Iniciar Conduit con el sistema]";
+const CHECK: &str = "role:button[Buscar actualizaciones]";
+const CHECKING: &str = "role:button[Buscando…]";
+const UP_TO_DATE: &str = "Tienes la última versión.";
+/// Longer than the list takes to go
+const FADED: Duration = Duration::from_millis(200);
+const NOT_CHANGED: &str = "No se pudo cambiar este ajuste.";
+
+/// What the window posted as `name`
+fn posted(app: &Headless, name: &str) -> Arc<Mutex<Vec<serde_json::Value>>> {
+    let posted = Arc::new(Mutex::new(Vec::new()));
+    let posts = posted.clone();
+    app.host().handle(name, move |call| {
+        posts.lock().unwrap().push(call.data().clone());
+    });
+    posted
+}
+
+fn open_settings(app: &mut Headless) {
+    app.wait_for(SETTINGS).unwrap();
+    app.press(SETTINGS).unwrap();
+    app.wait_for(LANGUAGE).unwrap();
+    app.send_host_event(host::AUTOSTART, json!({ "enabled": false }))
+        .unwrap();
+    app.settle();
+}
+
+fn is_on(app: &Headless) -> bool {
+    app.screen().accessibility_state(AUTOSTART).unwrap().checked == Some(Checked::True)
+}
+
+#[test]
+fn the_settings_open_here_and_close_with_their_button_escape_or_the_window() {
+    let mut app = start("connected");
+    app.send_host_event(host::VERSION, json!("0.3.0")).unwrap();
+    let read = posts(&app, host::READ_AUTOSTART);
+    for (opened, close) in ["button", "escape", "window"].into_iter().enumerate() {
+        open_settings(&mut app);
+        assert_eq!(read.load(Ordering::SeqCst), opened + 1);
+        assert!(app.screen().shows("Conduit 0.3.0"));
+        match close {
+            "button" => app.press("role:button[Cerrar] >> nth=0").unwrap(),
+            "escape" => app.press_key("escape").unwrap(),
+            _ => app.send_host_event(host::CLOSED, json!(null)).unwrap(),
+        }
+        app.wait_for_gone(LANGUAGE, GONE).unwrap();
+    }
+
+    open_settings(&mut app);
+    app.press("role:button[GitHub]").unwrap();
+    assert_eq!(
+        app.screen().opened_urls(),
+        ["https://github.com/JosueGalRe/shoma"]
+    );
+}
+
+#[test]
+fn the_language_changes_once_the_app_has_it() {
+    let mut app = start("connected");
+    let chosen = posted(&app, host::SET_LANGUAGE);
+    open_settings(&mut app);
+    app.press(LANGUAGE).unwrap();
+    app.wait_for(ENGLISH).unwrap();
+    assert!(app.screen().selected(SPANISH).unwrap());
+    app.press(ENGLISH).unwrap();
+    app.wait_for_gone(OPTIONS, GONE).unwrap();
+    assert_eq!(*chosen.lock().unwrap(), ["en"]);
+    assert!(app.screen().shows("Español"), "nobody stored it yet");
+
+    app.send_host_event(host::LANGUAGE, json!("en")).unwrap();
+    app.wait_for("role:combobox[Language]").unwrap();
+    assert!(app.screen().shows("English") && app.screen().shows("Settings"));
+    // The one it has already asks for nothing
+    app.press("role:combobox[Language]").unwrap();
+    app.wait_for("role:option[English]").unwrap();
+    app.press("role:option[English]").unwrap();
+    app.wait_for_gone("role:listbox[Language]", GONE).unwrap();
+    assert_eq!(chosen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_keyboard_chooses_a_language_and_escape_closes_the_list_first() {
+    let mut app = start("connected");
+    let chosen = posted(&app, host::SET_LANGUAGE);
+    open_settings(&mut app);
+    // From the button that closes the settings to the language
+    for _ in 0..2 {
+        app.press_key("tab").unwrap();
+    }
+    for open in ["return", "space", "down", "up"] {
+        app.press_key(open).unwrap();
+        app.wait_for(OPTIONS)
+            .unwrap_or_else(|error| panic!("{open}: {error}"));
+        app.settle();
+        app.press_key("down").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone(OPTIONS, GONE).unwrap();
+        assert!(app.screen().shows("Ajustes"), "{open}");
+        assert!(chosen.lock().unwrap().is_empty(), "{open}");
+    }
+
+    // The one in use has the keyboard at once
+    app.press_key("return").unwrap();
+    app.wait_for(OPTIONS).unwrap();
+    app.press_key("return").unwrap();
+    app.wait_for_gone(OPTIONS, GONE).unwrap();
+    assert!(chosen.lock().unwrap().is_empty());
+
+    app.press_key("tab").unwrap();
+    app.press_key("shift+tab").unwrap();
+    app.press_key("return").unwrap();
+    app.wait_for(OPTIONS).unwrap();
+    app.press_key("tab").unwrap();
+    app.wait_for_gone(OPTIONS, GONE).unwrap();
+    app.press_key("return").unwrap();
+    app.wait_for(OPTIONS).unwrap();
+    for key in ["end", "up", "up", "home", "down"] {
+        app.press_key(key).unwrap();
+    }
+    app.press_key("return").unwrap();
+    app.wait_for_gone(OPTIONS, GONE).unwrap();
+    assert_eq!(*chosen.lock().unwrap(), ["en"]);
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone(LANGUAGE, GONE).unwrap();
+}
+
+#[test]
+fn the_switch_shows_what_the_system_has() {
+    let mut app = start("connected");
+    let changes = posted(&app, host::SET_AUTOSTART);
+    let answer = |app: &mut Headless, enabled: Option<bool>, attempt: u64, failed: bool| {
+        let read = json!({ "enabled": enabled, "attempt": attempt, "failed": failed });
+        app.send_host_event(host::AUTOSTART, read).unwrap();
+        app.settle();
+    };
+    open_settings(&mut app);
+    app.press(AUTOSTART).unwrap();
+    app.press(AUTOSTART).unwrap();
+    app.settle();
+    assert_eq!(
+        *changes.lock().unwrap(),
+        [json!({ "enable": true, "attempt": 1 })]
+    );
+    assert!(!is_on(&app), "nobody answered yet");
+    answer(&mut app, Some(false), 1, true);
+    app.wait_for(NOT_CHANGED).unwrap();
+    assert!(!is_on(&app));
+
+    app.press(AUTOSTART).unwrap();
+    app.wait_for_gone(NOT_CHANGED, GONE).unwrap();
+    answer(&mut app, Some(true), 2, false);
+    assert!(is_on(&app));
+    app.press(AUTOSTART).unwrap();
+    assert_eq!(changes.lock().unwrap()[2]["enable"], false);
+
+    // Closed before the answer: the state counts, its failure doesn't
+    app.press_key("escape").unwrap();
+    app.wait_for_gone(LANGUAGE, GONE).unwrap();
+    app.press(SETTINGS).unwrap();
+    app.wait_for(LANGUAGE).unwrap();
+    answer(&mut app, Some(true), 3, true);
+    assert!(is_on(&app) && !app.screen().shows(NOT_CHANGED));
+
+    app.send_host_event(host::AUTOSTART, json!({ "enabled": null }))
+        .unwrap();
+    app.wait_for("No se pudo leer este ajuste.").unwrap();
+    app.press_key("tab").unwrap();
+    assert!(!is_on(&app));
+    assert_eq!(changes.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn a_check_for_updates_always_says_how_it_ended() {
+    let mut app = start("connected");
+    let checks = posted(&app, host::CHECK_UPDATE);
+    let answer = |app: &mut Headless, attempt: u64, failed: bool, version: Option<&str>| {
+        let checked = json!({ "attempt": attempt, "failed": failed, "version": version });
+        app.send_host_event(host::UPDATE_CHECKED, checked).unwrap();
+        app.settle();
+    };
+    open_settings(&mut app);
+    let before = app.screen().layout(CHECK).unwrap();
+    for (attempt, failed, version, text) in [
+        (1, false, None, UP_TO_DATE),
+        (2, true, None, "No se pudo buscar."),
+        (3, false, Some("0.3.1"), "Versión 0.3.1 disponible."),
+    ] {
+        app.press(CHECK).unwrap();
+        app.wait_for(CHECKING).unwrap();
+        app.press(CHECKING).unwrap();
+        assert_eq!(checks.lock().unwrap().len(), attempt);
+        answer(&mut app, attempt as u64, failed, version);
+        app.wait_for(text).unwrap();
+        assert_eq!(app.screen().layout(CHECK).unwrap(), before);
+    }
+
+    // Closed meanwhile: what it finds is not for the settings that open next
+    app.press(CHECK).unwrap();
+    app.send_host_event(host::CLOSED, json!(null)).unwrap();
+    app.wait_for_gone(LANGUAGE, GONE).unwrap();
+    open_settings(&mut app);
+    app.wait_for(CHECK).unwrap();
+    answer(&mut app, 4, true, None);
+    assert!(!app.screen().shows("No se pudo buscar."));
+    app.press(CHECK).unwrap();
+    answer(&mut app, 4, true, None);
+    app.wait_for(CHECKING).unwrap();
+    answer(&mut app, 5, false, None);
+    app.wait_for(UP_TO_DATE).unwrap();
+}
+
+#[test]
+fn a_check_nobody_answers_ends_and_leaves_the_next_one_alone() {
+    let failed = "No se pudo buscar.";
+    let mut app = start("connected");
+    let checks = posted(&app, host::CHECK_UPDATE);
+    let found = |app: &mut Headless, attempt: u64| {
+        let checked = json!({ "attempt": attempt, "failed": false, "version": "0.3.1" });
+        app.send_host_event(host::UPDATE_CHECKED, checked).unwrap();
+        app.settle();
+    };
+    open_settings(&mut app);
+    app.press(CHECK).unwrap();
+    // The webview's own answer comes by then
+    app.run_for(Duration::from_secs(31)).unwrap();
+    assert!(app.screen().matches(CHECKING).unwrap());
+    app.run_for(Duration::from_secs(5)).unwrap();
+    assert!(app.screen().matches(CHECK).unwrap() && app.screen().shows(failed));
+    found(&mut app, 1);
+    assert!(app.screen().shows(failed), "too late");
+
+    // Neither the end of the second one, answered, nor of the third, closed, is for the fourth
+    app.press(CHECK).unwrap();
+    app.run_for(Duration::from_secs(20)).unwrap();
+    found(&mut app, 2);
+    app.wait_for("Versión 0.3.1 disponible.").unwrap();
+    app.press(CHECK).unwrap();
+    app.run_for(Duration::from_secs(10)).unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone(LANGUAGE, GONE).unwrap();
+    open_settings(&mut app);
+    app.press(CHECK).unwrap();
+    app.run_for(Duration::from_secs(30)).unwrap();
+    assert!(app.screen().matches(CHECKING).unwrap());
+    assert!(!app.screen().shows(failed));
+    app.run_for(Duration::from_secs(6)).unwrap();
+    assert!(app.screen().shows(failed));
+    assert_eq!(*checks.lock().unwrap(), [1, 2, 3, 4]);
+}
+
+#[test]
+fn the_list_that_opens_again_before_it_is_gone_starts_over() {
+    let mut app = start("connected");
+    let chosen = posted(&app, host::SET_LANGUAGE);
+    let opacity = |app: &Headless, language: &str| {
+        let style = app.screen().view_style(&format!("id:chosen-{language}"));
+        style.unwrap().unwrap().opacity
+    };
+    open_settings(&mut app);
+    for _ in 0..2 {
+        app.press_key("tab").unwrap();
+    }
+    app.press_key("return").unwrap();
+    app.wait_for(OPTIONS).unwrap();
+    app.run_for(ARMED).unwrap();
+    app.pause_clock().unwrap();
+
+    // Escape forgets where the keyboard was: it's back on Spanish, which asks for nothing,
+    // too when it never moved
+    for key in ["down", "escape", "return", "escape", "return"] {
+        app.press_key(key).unwrap();
+        assert!(app.screen().matches(OPTIONS).unwrap(), "{key}");
+    }
+    app.run_for(FADED).unwrap();
+    assert!(
+        app.screen().matches(OPTIONS).unwrap(),
+        "the old fade took it"
+    );
+    app.press_key("return").unwrap();
+    app.run_for(FADED).unwrap();
+    assert!(!app.screen().matches(OPTIONS).unwrap());
+    assert!(chosen.lock().unwrap().is_empty());
+
+    // The new language arrives while the list fades
+    for key in ["return", "down", "return"] {
+        app.press_key(key).unwrap();
+    }
+    app.send_host_event(host::LANGUAGE, json!("en")).unwrap();
+    app.press_key("return").unwrap();
+    assert_eq!((opacity(&app, "en"), opacity(&app, "es")), (1.0, 0.0));
+    app.run_for(FADED).unwrap();
+    app.press_key("return").unwrap();
+    assert_eq!(*chosen.lock().unwrap(), ["en"], "English has the keyboard");
+    app.press_key("return").unwrap();
+    app.press_key("up").unwrap();
+    app.press_key("return").unwrap();
+    assert_eq!(*chosen.lock().unwrap(), ["en", "es"]);
+}
+
+#[test]
+fn a_request_goes_before_the_settings_and_their_list() {
+    let mut app = start("connected");
+    let answers = answers(&app);
+    let (chosen, checks) = (
+        posts(&app, host::SET_LANGUAGE),
+        posts(&app, host::CHECK_UPDATE),
+    );
+    for (id, button) in [("a", AUTHORIZE), ("b", REJECT)] {
+        if id == "a" {
+            open_settings(&mut app);
+        }
+        app.press(LANGUAGE).unwrap();
+        app.wait_for(OPTIONS).unwrap();
+        app.settle();
+        ask(&mut app, id, "Firefox");
+        app.wait_for("Firefox en iPhone").unwrap();
+        app.wait_for_gone(OPTIONS, GONE).unwrap();
+        app.run_for(ARMED).unwrap();
+        for key in ["down", "return", "space", "escape"] {
+            app.press_key(key).unwrap();
+        }
+        assert!(app.screen().shows("Firefox en iPhone"));
+        app.press(button).unwrap();
+        app.pause_clock().unwrap();
+        // The second click falls on these
+        app.press(CHECK).unwrap();
+        app.press("role:button[GitHub]").unwrap();
+        app.resume_clock().unwrap();
+        app.wait_for_gone("Firefox en iPhone", GONE).unwrap();
+        assert!(app.screen().matches(LANGUAGE).unwrap(), "they closed");
+        app.run_for(ARMED).unwrap();
+    }
+    assert_eq!(
+        *answers.lock().unwrap(),
+        [answered("a", true), answered("b", false)]
+    );
+    assert_eq!(chosen.load(Ordering::SeqCst), 0);
+    assert_eq!(checks.load(Ordering::SeqCst), 0);
+    assert!(app.screen().opened_urls().is_empty());
+    app.press(CHECK).unwrap();
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_settings_fit_their_panel_in_both_languages() {
+    for language in ["es", "en"] {
+        let mut app = start("connected");
+        app.send_host_event(host::VERSION, json!("0.3.0")).unwrap();
+        open_settings(&mut app);
+        app.press(AUTOSTART).unwrap();
+        let read = json!({ "enabled": false, "attempt": 1, "failed": true });
+        app.send_host_event(host::AUTOSTART, read).unwrap();
+        app.press(CHECK).unwrap();
+        let checked = json!({ "attempt": 2, "failed": false, "version": "10.10.10-beta.1" });
+        app.send_host_event(host::UPDATE_CHECKED, checked).unwrap();
+        app.send_host_event(host::LANGUAGE, json!(language))
+            .unwrap();
+        app.settle();
+        for (prefix, right) in [
+            ("No se pudo cambiar", 489.0),
+            ("Couldn’t change", 489.0),
+            ("Versión 10", 298.0),
+            ("Version 10", 298.0),
+            ("Conduit 0", 298.0),
+            ("GitHub", 298.0),
+        ] {
+            for node in app.screen().layout_nodes() {
+                if node
+                    .text
+                    .is_some_and(|text| text.text.text.starts_with(prefix))
+                {
+                    let (at, size) = (node.bounds.origin, node.bounds.size);
+                    assert!(at.x.0 + size.width.0 <= right, "{prefix} {:?}", node.bounds);
+                    assert!(
+                        at.y.0 + size.height.0 <= 339.0,
+                        "{prefix} {:?}",
+                        node.bounds
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// The platform's side of the view: what it has to mount, and then to run on its main thread
@@ -855,6 +1622,26 @@ mod delivery {
         assert!(native::show(app.handle()));
         view.wait_for("726 384").unwrap();
         view.wait_for("id:qr").unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_closed_with_the_devices_open_comes_up_for_a_request_without_them() {
+        let (mut view, app) = hidden();
+        assert!(native::show(app.handle()));
+        view.press(DEVICES).unwrap();
+        send_devices(&mut view, &fixtures::devices("devices"));
+        ask_to_revoke(&mut view, REVOKE_IPHONE);
+
+        native::closed(app.handle());
+        let answer = asked(&app);
+        view.wait_for("Solicitud de conexión").unwrap();
+        view.settle();
+        assert!(on_screen(&app));
+        assert!(!view.screen().shows("iPhone · Safari"));
+        answer.abort();
+        let _ = answer.await;
+        view.run_for(ARMED).unwrap();
+        assert!(!view.screen().shows(REVOKE_QUESTION));
     }
 
     /// What the view says it has drawn, kept from the app until the test passes it on
