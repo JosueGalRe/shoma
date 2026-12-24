@@ -1,8 +1,8 @@
 //! What `--nsh` has of AppKit's on macOS: the menu bar, and the app hiding or being minimized. It needs the main thread, so
 //! this runs without the test harness.
 //!
-//! It creates an `NSApplication`, with a menu bar and no window: Tauri's windows here are mocks. Run it only in a macOS guest,
-//! with `--in-macos-guest`; without it, it does nothing.
+//! It creates an `NSApplication`, with a menu bar and no window. Run it only in a macOS guest, with `--in-macos-guest`;
+//! without it, it does nothing.
 
 #[cfg(not(all(native_window, target_os = "macos")))]
 fn main() {}
@@ -14,7 +14,7 @@ fn main() {
         println!("close_menu: skipped, no test ran. It only runs in a macOS guest, with --in-macos-guest alone.");
         return;
     }
-    macos::only_close_window_and_minimize_change();
+    macos::the_menu_is_tauris_but_for_close_window_and_minimize();
     macos::the_menu_speaks_the_windows_language_and_does_the_same();
     macos::the_window_follows_the_app_as_it_hides();
     macos::the_code_goes_as_the_window_is_minimized();
@@ -28,9 +28,8 @@ mod macos {
     use std::sync::{mpsc, Arc};
 
     use conduit::{
-        approvals::Approvals,
-        desktop::{termination, Desktop, Main},
-        native::{self, app::App, app_hiding, View},
+        desktop::{termination, testing, Main},
+        native::{self, app::App, app_hiding},
         preferences::PreferencesFile,
         tray::Language,
     };
@@ -47,11 +46,6 @@ mod macos {
             NSWindowDidDeminiaturizeNotification, NSWindowDidMiniaturizeNotification,
         },
         objc2_foundation::{NSNotificationCenter, NSNotificationName, NSPoint, NSString},
-    };
-    use tauri::{
-        test::{mock_app, mock_builder, mock_context, noop_assets},
-        window::WindowBuilder,
-        Manager,
     };
     use tray_icon::menu::MenuEvent;
 
@@ -100,12 +94,11 @@ mod macos {
 
     /// With the notifications AppKit posts for ⌘H and the Dock, as no app of this process hides
     pub fn the_window_follows_the_app_as_it_hides() {
-        let app = mock_app();
-        app.manage(Approvals::default());
-        app.manage(View::new(HostChannel::new()));
-        WindowBuilder::new(&app, "native").build().unwrap();
-        app_hiding::follow(app.handle());
-        let shows_code = || app.state::<View>().presence().shows_code();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let preferences = PreferencesFile::new(None);
+        let (app, _) = testing::app(runtime.handle(), HostChannel::new(), preferences);
+        app_hiding::follow(&app);
+        let shows_code = || app.view().unwrap().presence().shows_code();
         let post = |name: &NSNotificationName| {
             // SAFETY: AppKit's own names, on its thread
             unsafe { NSNotificationCenter::defaultCenter().postNotificationName_object(name, None) }
@@ -118,27 +111,26 @@ mod macos {
             )
         };
 
-        native::show(app.handle());
+        native::show(&app);
         assert!(shows_code());
         post(hid);
-        assert!(!shows_code() && app.state::<View>().presence().is_open());
+        assert!(!shows_code() && app.view().unwrap().presence().is_open());
         post(unhid);
         assert!(shows_code());
-        native::closed(app.handle());
+        native::closed(&app);
         post(hid);
         post(unhid);
         assert!(!shows_code(), "it was closed");
     }
 
-    /// As AppKit posts them. Tauri only tells of a new size, which a window that is minimized doesn't get.
+    /// As AppKit posts them. Tao only tells of a new size, which a window that is minimized doesn't get.
     pub fn the_code_goes_as_the_window_is_minimized() {
-        let app = mock_app();
-        app.manage(Approvals::default());
-        app.manage(View::new(HostChannel::new()));
-        WindowBuilder::new(&app, "native").build().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let preferences = PreferencesFile::new(None);
+        let (app, _) = testing::app(runtime.handle(), HostChannel::new(), preferences);
         let (window, other) = (NSObject::new(), NSObject::new());
-        app_hiding::follow_minimizing(app.handle(), &window);
-        let shows_code = || app.state::<View>().presence().shows_code();
+        app_hiding::follow_minimizing(&app, &window);
+        let shows_code = || app.view().unwrap().presence().shows_code();
         let post = |name: &NSNotificationName, sender: &NSObject| {
             let center = NSNotificationCenter::defaultCenter();
             // SAFETY: AppKit's own names, on its thread
@@ -152,11 +144,11 @@ mod macos {
             )
         };
 
-        native::show(app.handle());
+        native::show(&app);
         post(minimized, &other);
         assert!(shows_code(), "another window's");
         post(minimized, &window);
-        assert!(!shows_code() && app.state::<View>().presence().is_open());
+        assert!(!shows_code() && app.view().unwrap().presence().is_open());
         post(restored, &window);
         assert!(shows_code());
     }
@@ -165,12 +157,8 @@ mod macos {
     pub fn the_app_without_tauri_is_asked_before_it_terminates() {
         let _event_loop = tao::event_loop::EventLoopBuilder::<()>::with_user_event().build();
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let app = Desktop::new(
-            || {},
-            runtime.handle().clone(),
-            HostChannel::new(),
-            PreferencesFile::new(None),
-        );
+        let preferences = PreferencesFile::new(None);
+        let (app, _) = testing::app(runtime.handle(), HostChannel::new(), preferences);
         termination::ask(&app);
         let may = || {
             let ns_app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
@@ -196,69 +184,98 @@ mod macos {
         assert!(matches!(app.next(), Some(Main::Quit)));
     }
 
-    pub fn only_close_window_and_minimize_change() {
+    const COMMAND: NSEventModifierFlags = NSEventModifierFlags::Command;
+    const OPTION: NSEventModifierFlags = COMMAND.union(NSEventModifierFlags::Option);
+    const SHIFT: NSEventModifierFlags = COMMAND.union(NSEventModifierFlags::Shift);
+    const CONTROL: NSEventModifierFlags = COMMAND.union(NSEventModifierFlags::Control);
+    /// What an item does that isn't AppKit's
+    const OWN: &str = "customAction:";
+
+    /// The default menu bar of Tauri 2, which is what users have had: each item with its shortcut and its action. The titles
+    /// that end in a space go on with the app's name, and the empty ones are separators.
+    const MENU: [(&str, &str, &str, NSEventModifierFlags, &str); 20] = [
+        (
+            "Shoma Conduit",
+            "About ",
+            "",
+            COMMAND,
+            "customShowAboutPanel:",
+        ),
+        ("Shoma Conduit", "", "", COMMAND, ""),
+        ("Shoma Conduit", "", "", COMMAND, ""),
+        ("Shoma Conduit", "Hide ", "h", COMMAND, "hide:"),
+        (
+            "Shoma Conduit",
+            "Hide Others",
+            "h",
+            OPTION,
+            "hideOtherApplications:",
+        ),
+        ("Shoma Conduit", "", "", COMMAND, ""),
+        ("Shoma Conduit", "Quit ", "q", COMMAND, "terminate:"),
+        ("File", "Close Window", "w", COMMAND, OWN),
+        ("Edit", "Undo", "z", COMMAND, "undo:"),
+        ("Edit", "Redo", "z", SHIFT, "redo:"),
+        ("Edit", "", "", COMMAND, ""),
+        ("Edit", "Cut", "x", COMMAND, "cut:"),
+        ("Edit", "Copy", "c", COMMAND, "copy:"),
+        ("Edit", "Paste", "v", COMMAND, "paste:"),
+        ("Edit", "Select All", "a", COMMAND, "selectAll:"),
+        (
+            "View",
+            "Toggle Full Screen",
+            "f",
+            CONTROL,
+            "toggleFullScreen:",
+        ),
+        ("Window", "Minimize", "m", COMMAND, OWN),
+        ("Window", "Zoom", "", COMMAND, "performZoom:"),
+        ("Window", "", "", COMMAND, ""),
+        ("Window", "Close Window", "", COMMAND, OWN),
+    ];
+
+    pub fn the_menu_is_tauris_but_for_close_window_and_minimize() {
         let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
         app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
-
-        let _default = mock_builder()
-            .enable_macos_default_menu(true)
-            .build(mock_context(noop_assets()))
-            .unwrap();
-        let before = menu_bar(&app);
-        let _native = conduit::native::close_menu::install(mock_builder())
-            .build(mock_context(noop_assets()))
-            .unwrap();
-        let after = menu_bar(&app);
-
-        assert_eq!(before.len(), after.len());
-        let mut closes = Vec::new();
-        for (before, after) in before.iter().zip(&after) {
-            assert_eq!(before.path, after.path);
-            if before.action == "performClose:" {
-                closes.push((before, after));
-            } else {
-                assert_eq!(before, after);
-            }
-        }
-        assert_eq!(closes.len(), 2, "File's and Window's");
-        assert!(closes
+        let _menu = conduit::desktop::menu::install().unwrap();
+        let bar = app.mainMenu().expect("a menu bar");
+        let titles: Vec<_> = bar
+            .itemArray()
             .iter()
-            .all(|(_, after)| after.action != "performClose:"));
+            .map(|item| item.title().to_string())
+            .collect();
+        assert_eq!(
+            titles,
+            ["Shoma Conduit", "File", "Edit", "View", "Window", "Help"]
+        );
+        let first = bar.itemAtIndex(0).and_then(|item| item.submenu()).unwrap();
+        let services = first.itemAtIndex(2).unwrap();
+        assert!(services.title().to_string() == "Services" && services.submenu().is_some());
 
-        let command_w = |item: &&Item| {
-            item.key.eq_ignore_ascii_case("w") && item.modifiers == NSEventModifierFlags::Command
-        };
-        let shortcuts: Vec<_> = after.iter().filter(command_w).collect();
-        assert_eq!(shortcuts, [closes[0].1], "⌘W belongs to one item");
-        assert!(closes[1].1.key.is_empty());
-
-        // The one without Tauri has the same, but for the app's name and what "Minimize" does
-        let _desktop = conduit::desktop::menu::install().unwrap();
-        let named = |items: &[Item]| -> Vec<Item> {
-            let first = format!("/{}/", items[0].path.split('/').nth(1).unwrap());
-            let rename = |item: &Item| Item {
-                path: item.path.replacen(&first, "/Conduit/", 1),
-                ..item.clone()
-            };
-            items.iter().map(rename).collect()
-        };
-        let (desktop, tauris) = (named(&menu_bar(&app)), named(&after));
-        assert_eq!(desktop.len(), tauris.len());
-        let mut minimizes = 0;
-        for (desktop, tauris) in desktop.iter().zip(&tauris) {
-            if tauris.action == "performMiniaturize:" {
-                minimizes += 1;
-                assert_ne!(desktop.action, tauris.action);
-                let same = Item {
-                    action: tauris.action.clone(),
-                    ..desktop.clone()
-                };
-                assert_eq!(&same, tauris, "only what it does");
-            } else {
-                assert_eq!(desktop, tauris);
+        let found = menu_bar(&app);
+        let mut left = found.iter();
+        for (menu, title, key, modifiers, action) in MENU {
+            let path = format!("/{menu}/{title}");
+            let is_named = title.ends_with(' ');
+            // In this order. AppKit may add its own among them.
+            let item = left
+                .find(|item| {
+                    item.path == path || is_named && item.path.starts_with(path.trim_end())
+                })
+                .unwrap_or_else(|| panic!("{path} isn't in its place: {found:#?}"));
+            assert_eq!((&*item.key, &*item.action), (key, action), "{path}");
+            assert!(key.is_empty() || item.modifiers == modifiers, "{path}");
+        }
+        // Nothing twice, so ⌘W belongs to one item, and AppKit's own "Close Window" and "Minimize" are gone
+        let actions = MENU.map(|(.., action)| action);
+        for item in &found {
+            assert!(!["performClose:", "performMiniaturize:"].contains(&&*item.action));
+            let times = |action: &str| actions.iter().filter(|known| **known == action).count();
+            let same = found.iter().filter(|other| other.action == item.action);
+            if !item.action.is_empty() && times(&item.action) > 0 {
+                assert_eq!(same.count(), times(&item.action), "{}", item.path);
             }
         }
-        assert_eq!(minimizes, 1);
     }
 
     /// Nothing here has a window: only which of Conduit's items the shortcuts and the clicks choose

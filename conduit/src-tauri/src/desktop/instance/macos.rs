@@ -604,7 +604,56 @@ mod tests {
         assert!(owns());
     }
 
-    /// The real plugin, in an app that never starts, with an identifier of its own: an older version of Conduit
+    /// An older version on the other side of `id`: `shown` gets the arguments and the directory it was told, each time it
+    /// shows its window. It ends with `end`.
+    fn is_heard_by_an_older_version(
+        id: &str,
+        shown: &mpsc::Receiver<(Vec<String>, String)>,
+        end: impl FnOnce(),
+    ) {
+        let claim = || super::super::claim(id).unwrap();
+        assert!(matches!(claim(), Claim::Taken));
+        let (args, cwd) = shown.recv_timeout(PATIENCE).unwrap();
+        assert_eq!((args, cwd), (vec!["conduit".to_string()], String::new()));
+        assert!(shown.try_recv().is_err(), "once");
+        end();
+        assert!(!Places::of(id).socket.exists());
+        assert!(matches!(claim(), Claim::Owner(_)));
+    }
+
+    /// Conduit 0.3.0 and before, with what tauri-plugin-single-instance 2.5.5 does there: its socket's name, that it reads a
+    /// message to its end and splits it, and that it closes without an answer
+    #[test]
+    fn a_published_version_hears_it() {
+        assert_eq!(
+            Places::of("com.shoma.conduit").socket,
+            Path::new("/tmp/com_shoma_conduit_si.sock")
+        );
+        let id = id();
+        let socket = Places::of(&id).socket;
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (shows, shown) = mpsc::channel();
+        let hears = std::thread::spawn(move || loop {
+            let mut heard = String::new();
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.read_to_string(&mut heard).unwrap();
+            if heard == "end" {
+                return;
+            }
+            let (cwd, args) = heard.split_once("\0\0").unwrap_or_default();
+            let args = args.split('\0').map(String::from).collect();
+            shows.send((args, cwd.to_string())).unwrap();
+        });
+        is_heard_by_an_older_version(&id, &shown, || {
+            let mut stream = UnixStream::connect(&socket).unwrap();
+            stream.write_all(b"end").unwrap();
+            drop(stream);
+            hears.join().unwrap();
+            fs::remove_file(&socket).unwrap();
+        });
+    }
+
+    /// The real plugin, in an app that never starts, with an identifier of its own. It goes with the plugin.
     #[test]
     fn an_older_version_hears_it() {
         use tauri::test::{mock_builder, mock_context, noop_assets};
@@ -634,13 +683,8 @@ mod tests {
         let heard = shown.recv_timeout(PATIENCE).unwrap();
         assert_eq!(heard, (vec![String::new()], String::new()));
 
-        let claim = || super::super::claim(&id).unwrap();
-        assert!(matches!(claim(), Claim::Taken));
-        let (args, cwd) = shown.recv_timeout(PATIENCE).unwrap();
-        assert_eq!((args, cwd), (vec!["conduit".to_string()], String::new()));
-        assert!(shown.try_recv().is_err(), "once");
-        tauri_plugin_single_instance::destroy(app.handle());
-        assert!(!socket.exists());
-        assert!(matches!(claim(), Claim::Owner(_)));
+        is_heard_by_an_older_version(&id, &shown, || {
+            tauri_plugin_single_instance::destroy(app.handle());
+        });
     }
 }

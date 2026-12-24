@@ -3,9 +3,6 @@
 #![cfg(native_window)]
 
 use std::{
-    cell::Cell,
-    ffi::c_void,
-    ptr::NonNull,
     rc::Rc,
     sync::mpsc,
     time::{Duration, SystemTime},
@@ -13,13 +10,12 @@ use std::{
 
 use conduit::{
     approvals,
-    desktop::{Desktop, Main},
-    host::Host,
-    native::{
-        self,
-        app::{App, LogicalSize, PhysicalSize, Window},
-        fixtures, host, root,
+    desktop::{
+        testing::{self, turn, FakeWindow, Handle, Screen},
+        Desktop, Main,
     },
+    host::Host,
+    native::{self, app::App, fixtures, host, root},
     preferences::PreferencesFile,
     tray::Language,
 };
@@ -39,90 +35,6 @@ const GONE: Duration = Duration::from_secs(5);
 const ARMED: Duration = Duration::from_millis(600);
 const CODE: &str = "726 384";
 const REQUEST: &str = "Safari en iPhone";
-
-#[derive(Default)]
-struct Screen {
-    visible: Cell<bool>,
-    minimized: Cell<bool>,
-    focused: Cell<bool>,
-    fronted: Cell<usize>,
-    minimizes: Cell<usize>,
-}
-
-struct FakeWindow {
-    screen: Rc<Screen>,
-    app: Desktop,
-}
-
-impl FakeWindow {
-    /// The view hears that it goes before it does
-    fn leaves(&self) {
-        let shows_code = self.app.view().unwrap().presence().shows_code();
-        assert!(!shows_code, "it goes with the view still showing the code");
-        self.screen.focused.set(false);
-    }
-}
-
-impl Window for FakeWindow {
-    fn handle(&self) -> Option<NonNull<c_void>> {
-        None
-    }
-
-    fn show(&self) {
-        self.screen.visible.set(true);
-    }
-
-    /// One in the Dock stays there: AppKit takes it off the screen, where it no longer is
-    fn hide(&self) {
-        self.leaves();
-        self.screen.visible.set(false);
-    }
-
-    fn close(&self) {
-        self.app.close();
-    }
-
-    fn minimize(&self) {
-        self.leaves();
-        self.screen.minimized.set(true);
-        self.screen.minimizes.set(self.screen.minimizes.get() + 1);
-    }
-
-    fn unminimize(&self) {
-        self.screen.minimized.set(false);
-    }
-
-    fn focus(&self) {
-        self.screen.focused.set(true);
-        self.screen.fronted.set(self.screen.fronted.get() + 1);
-    }
-
-    fn is_focused(&self) -> bool {
-        self.screen.focused.get()
-    }
-
-    fn is_visible(&self) -> bool {
-        self.screen.visible.get()
-    }
-
-    fn is_minimized(&self) -> bool {
-        self.screen.minimized.get()
-    }
-
-    fn drag(&self) {}
-
-    fn center(&self) {}
-
-    fn inner_size(&self) -> Option<PhysicalSize> {
-        None
-    }
-
-    fn resize(&self, _: LogicalSize) {}
-
-    fn room(&self) -> Option<LogicalSize> {
-        None
-    }
-}
 
 /// Conduit as it starts: connected, and with its window hidden
 struct Conduit {
@@ -152,10 +64,7 @@ impl Conduit {
             PreferencesFile::new(None),
         );
         let screen = Rc::<Screen>::default();
-        app.set_window(Some(Rc::new(FakeWindow {
-            screen: screen.clone(),
-            app: app.clone(),
-        })));
+        app.set_window(Some(Rc::new(FakeWindow::new(&app, screen.clone()))));
         for (name, take) in [
             (
                 host::PRESENTABLE,
@@ -164,9 +73,7 @@ impl Conduit {
             (host::APPROVAL_ANSWER, native::answer_approval),
             (host::SPEAKS, native::speaks),
         ] {
-            let app = app.clone();
-            view.host()
-                .handle(name, move |call| take(&app, call.data()));
+            testing::hear(&app, view.host(), name, take);
         }
 
         let mut conduit = Self {
@@ -199,7 +106,7 @@ impl Conduit {
         self.view.settle();
         // One look may find what several left
         while self.woken.try_recv().is_ok() {}
-        let goes_on = std::iter::from_fn(|| self.app.next()).all(|main| self.app.handle(main));
+        let goes_on = turn(&self.app);
         self.view.settle();
         goes_on
     }
@@ -227,6 +134,22 @@ impl Conduit {
             approvals::request(&app, &approvals, "iPhone", "Safari", || {}).await
         })
     }
+}
+
+/// Or a test would leave its app behind, with what it answers
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_holds_the_app_once_its_view_goes() {
+    let mut conduit = Conduit::start();
+    conduit.app.handle(Main::Show);
+    let answer = conduit.ask();
+    conduit.view.wait_for(REQUEST).unwrap();
+    answer.abort();
+    let _ = answer.await;
+    assert!(conduit.turn());
+    let app = Handle::of(&conduit.app);
+    assert!(app.app().is_some());
+    drop(conduit);
+    assert!(app.app().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

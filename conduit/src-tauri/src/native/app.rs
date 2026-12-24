@@ -1,4 +1,4 @@
-//! What the native window needs from the app it's in: `desktop/`, or Tauri's (`tauri_app.rs`) for the fixtures and tests.
+//! What the native window needs from the app it's in, which is `desktop/`.
 
 use std::{ffi::c_void, ptr::NonNull, rc::Rc, sync::Arc};
 
@@ -11,8 +11,8 @@ use crate::{
     updates::{self, Updates},
 };
 
-pub type LogicalSize = tauri::LogicalSize<f64>;
-pub type PhysicalSize = tauri::PhysicalSize<u32>;
+pub type LogicalSize = tao::dpi::LogicalSize<f64>;
+pub type PhysicalSize = tao::dpi::PhysicalSize<u32>;
 
 /// The app, from any thread
 pub trait App: Clone + Send + Sync + 'static {

@@ -1,13 +1,11 @@
 //! The main window drawn with NSH, in this process and on the same `ConnectionManager` (feature `nsh`). It knows its app
-//! only as `app::App`: Conduit's own (`desktop/`), or Tauri's in the fixtures and the tests.
+//! only as `app::App`, which `desktop/` is.
 
 pub mod app;
 #[cfg(target_os = "macos")]
 pub mod app_hiding;
 mod approval;
 mod art;
-#[cfg(all(target_os = "macos", feature = "nsh-fixtures"))]
-pub mod close_menu;
 mod controls;
 mod copy;
 mod devices;
@@ -19,8 +17,6 @@ mod presence;
 mod qr;
 mod settings;
 mod state;
-#[cfg(any(feature = "nsh-fixtures", all(test, target_os = "macos")))]
-mod tauri_app;
 mod update;
 mod view;
 
@@ -156,6 +152,29 @@ pub struct View {
     autostart: Mutex<()>,
     /// Held to change the language, read it and send it, for the same
     language: Mutex<()>,
+    #[cfg(feature = "nsh-fixtures")]
+    turns: Mutex<Turns>,
+}
+
+/// Counts each time the window opens or closes, for the user or for a request, for the fixtures: how it is now doesn't
+/// tell what it went through
+#[cfg(feature = "nsh-fixtures")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Turns {
+    last: u64,
+    closed: u64,
+}
+
+#[cfg(feature = "nsh-fixtures")]
+impl Turns {
+    /// Which of them was the last time it closed
+    pub fn closed(self) -> u64 {
+        self.closed
+    }
+
+    pub fn has_opened_since(self) -> bool {
+        self.last != self.closed
+    }
 }
 
 impl View {
@@ -167,6 +186,22 @@ impl View {
             devices: Mutex::default(),
             autostart: Mutex::default(),
             language: Mutex::default(),
+            #[cfg(feature = "nsh-fixtures")]
+            turns: Mutex::default(),
+        }
+    }
+
+    #[cfg(feature = "nsh-fixtures")]
+    pub fn turns(&self) -> Turns {
+        *self.turns.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[cfg(feature = "nsh-fixtures")]
+    fn turned(&self, closes: bool) {
+        let mut turns = self.turns.lock().unwrap_or_else(PoisonError::into_inner);
+        turns.last += 1;
+        if closes {
+            turns.closed = turns.last;
         }
     }
 
@@ -237,6 +272,8 @@ fn on_main<A: App>(app: &A, act: impl FnOnce(&A, &dyn Window, &View) + Send + 's
 pub fn show<A: App>(app: &A) {
     on_main(app, |_, window, view| {
         view.update(Presence::opened);
+        #[cfg(feature = "nsh-fixtures")]
+        view.turned(false);
         present(window);
     });
 }
@@ -271,6 +308,8 @@ pub fn presentable<A: App>(app: &A, drawn: &Value) {
             view.update(|presence| presence.interrupts(front));
         }
         view.update(Presence::request_shown);
+        #[cfg(feature = "nsh-fixtures")]
+        view.turned(false);
         present(window);
     });
 }
@@ -290,7 +329,11 @@ pub fn request_over<A: App>(app: &A) {
             presence.returns_to(front, app_hiding::own_process(), in_other_window)
         });
         match view.update(Presence::requests_over) {
-            Some(Leave::Hide) => window.hide(),
+            Some(Leave::Hide) => {
+                window.hide();
+                #[cfg(feature = "nsh-fixtures")]
+                view.turned(true);
+            }
             Some(Leave::Minimize) => window.minimize(),
             None => {}
         }
@@ -372,6 +415,8 @@ pub fn changed<A: App>(app: &A, change: Change) {
 pub fn closed<A: App>(app: &A) {
     on_main(app, |_, _, view| {
         view.update(Presence::closed);
+        #[cfg(feature = "nsh-fixtures")]
+        view.turned(true);
         view.send_drawn(host::CLOSED, Value::Null);
     });
 }
@@ -680,7 +725,17 @@ fn open<A: App>(
     app: &A,
     on_request: impl Fn(&A, &HostCall, Request) + Clone + Send + Sync + 'static,
 ) -> Result<HostChannel, Box<dyn Error>> {
-    let window = app.window().ok_or("the native window has no window")?;
+    let channel = answer(app, on_request)?;
+    put_view(app)?;
+
+    Ok(channel)
+}
+
+/// Hears the view from before there's one: what's the window's here, and the rest in `on_request`
+fn answer<A: App>(
+    app: &A,
+    on_request: impl Fn(&A, &HostCall, Request) + Clone + Send + Sync + 'static,
+) -> Result<HostChannel, Box<dyn Error>> {
     let view = app.view().ok_or("the native window has no view")?;
     let channel = view.channel.clone();
     let handle = app.clone();
@@ -710,8 +765,15 @@ fn open<A: App>(
         on_request(&handle, call, request);
     });
 
+    Ok(channel)
+}
+
+/// The view itself, on NSH. Main thread only.
+pub(crate) fn put_view<A: App>(app: &A) -> Result<(), Box<dyn Error>> {
+    let window = app.window().ok_or("the native window has no window")?;
+    let view = app.view().ok_or("the native window has no view")?;
     let options = AppOptions {
-        host: channel.clone(),
+        host: view.channel.clone(),
         // Or it paints a background behind the rounded corners
         #[cfg(target_os = "macos")]
         transparent: true,
@@ -733,7 +795,7 @@ fn open<A: App>(
         }
     }
 
-    Ok(channel)
+    Ok(())
 }
 
 /// The handlers live in the channel, so none may hold it: it would never be dropped
@@ -753,12 +815,16 @@ pub fn shutdown() {
         return;
     };
     let native = ManuallyDrop::into_inner(native);
-    let channel = native.view.host();
+    stop_answering(&native.view.host());
+    native.view.stop();
+    native.detach();
+}
+
+/// The handlers hold the app, and the app the channel they're in: neither would go
+pub fn stop_answering(channel: &HostChannel) {
     for (name, _) in REQUESTS {
         channel.remove_handler(name);
     }
-    native.view.stop();
-    native.detach();
 }
 
 fn with_native(act: impl FnOnce(&Native)) {
@@ -1055,13 +1121,13 @@ mod tests {
             objc2_foundation::NSNotificationCenter,
         };
 
-        use tauri::{window::WindowBuilder, Manager};
+        use crate::{desktop::testing, preferences::PreferencesFile};
 
-        let app = tauri::test::mock_app();
-        app.manage(View::new(HostChannel::new()));
-        WindowBuilder::new(&app, "native").build().unwrap();
-        app_hiding::follow(app.handle());
-        let view = app.state::<View>();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let preferences = PreferencesFile::new(None);
+        let (app, _) = testing::app(runtime.handle(), HostChannel::new(), preferences);
+        app_hiding::follow(&app);
+        let view = app.view().unwrap();
         let interrupt = || view.update(|presence| presence.interrupts(Some(2)));
         let returns_to = || view.update(|presence| presence.returns_to(Some(1), 1, false));
 

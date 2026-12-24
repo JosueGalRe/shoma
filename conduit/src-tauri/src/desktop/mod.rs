@@ -3,6 +3,8 @@
 //!
 //! `Desktop` is the app to everyone else: `native::app::App` for the window, and `host::Host` for the connection.
 
+#[cfg(feature = "nsh-fixtures")]
+pub mod fixture;
 pub mod in_tauri;
 pub mod instance;
 #[cfg(target_os = "macos")]
@@ -10,6 +12,8 @@ pub mod menu;
 mod system;
 #[cfg(target_os = "macos")]
 pub mod termination;
+#[cfg(any(test, feature = "nsh-fixtures"))]
+pub mod testing;
 mod tray;
 mod window;
 
@@ -209,6 +213,27 @@ impl Desktop {
     /// The window from here on, or none at the end. On the main thread.
     pub fn set_window(&self, window: Option<Rc<dyn Window>>) {
         WINDOW.set(window);
+    }
+
+    /// The window goes, with its view. Tao can't hear of it at the end of its loop: its own goes with the process.
+    fn release_window(&self) {
+        let window = self.window();
+        if let Some(window) = &window {
+            window.hide();
+        }
+        native::shutdown();
+        self.set_window(None);
+        std::mem::forget(window);
+    }
+
+    /// Conduit's own items of any menu
+    fn hear_menus(&self) {
+        let asks = self.clone();
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+            if let Some(main) = Main::of_menu(event.id().as_ref()) {
+                asks.post(main);
+            }
+        })));
     }
 
     fn queue(&self) -> MutexGuard<'_, Queue> {
@@ -504,7 +529,15 @@ pub fn create(
     runtime: tokio::runtime::Handle,
     preferences: PreferencesFile,
 ) -> (EventLoop<()>, Desktop) {
-    let event_loop = EventLoopBuilder::<()>::with_user_event().build();
+    create_from(EventLoopBuilder::with_user_event(), runtime, preferences)
+}
+
+fn create_from(
+    mut builder: EventLoopBuilder<()>,
+    runtime: tokio::runtime::Handle,
+    preferences: PreferencesFile,
+) -> (EventLoop<()>, Desktop) {
+    let event_loop = builder.build();
     let proxy = event_loop.create_proxy();
     let app = Desktop::new(
         // Nobody is left to hear it after the end
@@ -607,12 +640,7 @@ impl Running {
         native::setup(app, &start.loom_web_url, &version())?;
         self.tray = Some(Tray::new()?);
 
-        let asks = app.clone();
-        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            if let Some(main) = Main::of_menu(event.id().as_ref()) {
-                asks.post(main);
-            }
-        })));
+        app.hear_menus();
         let asks = app.clone();
         TrayIconEvent::set_event_handler(Some(move |event| {
             if tray::shows(&event) {
@@ -653,14 +681,7 @@ impl Running {
             return;
         };
         self.is_ending = true;
-        let window = self.app.window();
-        if let Some(window) = &window {
-            window.hide();
-        }
-        native::shutdown();
-        self.app.set_window(None);
-        // Tao can't hear of its end from here: it goes with the process
-        std::mem::forget(window);
+        self.app.release_window();
         self.tray = None;
         self.app.finish();
         runtime.shutdown_timeout(ENDING);

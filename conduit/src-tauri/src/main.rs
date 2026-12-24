@@ -320,11 +320,9 @@ fn main() {
         if let Some(fixture) = find_fixture(&args) {
             init_fixture_logging();
             let language = find_arg(&args, "--language");
-            if let Err(error) = conduit::native::fixtures::run(context(), &fixture, language) {
-                eprintln!("{error}");
-                std::process::exit(2);
-            }
-            return;
+            let Err(error) = conduit::desktop::fixture::run(&fixture, language);
+            eprintln!("{error}");
+            std::process::exit(2);
         }
     }
 

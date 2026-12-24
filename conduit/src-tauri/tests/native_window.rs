@@ -1593,90 +1593,43 @@ fn the_app_hears_the_language_the_window_speaks() {
     }
 }
 
-/// Requests from the app to the window and back, and the webview's. Tauri's test runtime is only a dependency on macOS.
-#[cfg(target_os = "macos")]
+/// Requests from the app to the window and back
 mod delivery {
     use conduit::{
-        approvals::{self, Approvals},
-        host::{self as app_host, Host, TauriHost},
-        native::{self, answer_approval, app_hiding},
+        approvals,
+        desktop::{
+            testing::{self, turn, Handle},
+            Desktop,
+        },
+        native::{self, answer_approval, app::App},
         preferences::{Choice, Preference, Preferences, PreferencesFile},
-        webview_window::{self, Requests},
-    };
-    use nsh_platform_macos::{
-        objc2_app_kit::{NSApplicationDidHideNotification, NSApplicationDidUnhideNotification},
-        objc2_foundation::NSNotificationCenter,
-    };
-    use tauri::{
-        test::{mock_app, MockRuntime},
-        window::WindowBuilder,
-        App, AppHandle, Listener, Manager,
     };
 
     use super::*;
 
-    /// Gives the native window the requests, as `desktop::Desktop` does
-    struct NativeHost(AppHandle<MockRuntime>);
-
-    impl Host for NativeHost {
-        fn emit(&self, _: &str, _: serde_json::Value) -> app_host::Result {
-            Ok(())
-        }
-        fn notify(&self, _: &str, _: &str) {}
-        fn approval_coming(&self) {}
-        fn send_approval(&self, event: &str, payload: serde_json::Value) {
-            native::send_approval(&self.0, event, payload);
-        }
-        fn approval_over(&self) {
-            native::request_over(&self.0);
-        }
-    }
-
-    fn app(view: &Headless) -> App<MockRuntime> {
-        let app = mock_app();
-        app.manage(Requests::default());
-        app.manage(Approvals::default());
-        app.manage(native::View::new(view.host().clone()));
-        webview_window::listening(
-            app.handle(),
-            vec![approvals::REQUESTED.into(), approvals::EXPIRED.into()],
-        );
-        let handle = app.handle().clone();
-        view.host().handle(host::PRESENTABLE, move |call| {
-            native::presentable(&handle, call.data());
-        });
+    /// The app of this thread
+    fn app(view: &Headless, preferences: PreferencesFile) -> Desktop {
+        let runtime = tokio::runtime::Handle::current();
+        let (app, _) = testing::app(&runtime, view.host().clone(), preferences);
+        testing::hear(&app, view.host(), host::PRESENTABLE, native::presentable);
         app
     }
 
-    fn heard(app: &App<MockRuntime>, event: &str) -> Arc<Mutex<Vec<String>>> {
-        let heard = Arc::new(Mutex::new(Vec::new()));
-        let payloads = heard.clone();
-        app.listen(event.to_string(), move |event| {
-            payloads.lock().unwrap().push(event.payload().to_string());
-        });
-        heard
-    }
-
     /// As the manager asks for a device, with `notify` in place of its notification
-    async fn request(app: &AppHandle<MockRuntime>, notify: impl FnOnce()) -> bool {
-        let host = NativeHost(app.clone());
-        let approvals = app.state::<Approvals>();
-        approvals::request(&host, &approvals, "iPhone", "Safari", notify).await
+    async fn request(app: &Desktop, notify: impl FnOnce()) -> bool {
+        approvals::request(app, app.approvals(), "iPhone", "Safari", notify).await
     }
 
-    fn asked(app: &App<MockRuntime>) -> tokio::task::JoinHandle<bool> {
-        let handle = app.handle().clone();
+    fn asked(app: &Desktop) -> tokio::task::JoinHandle<bool> {
+        let handle = app.clone();
         tokio::spawn(async move { request(&handle, || {}).await })
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn the_window_asks_and_answers() {
         let mut view = start("connected");
-        let app = app(&view);
-        let handle = app.handle().clone();
-        view.host().handle(host::APPROVAL_ANSWER, move |call| {
-            answer_approval(&handle, call.data());
-        });
+        let app = app(&view, PreferencesFile::new(None));
+        testing::hear(&app, view.host(), host::APPROVAL_ANSWER, answer_approval);
 
         for (button, approved) in [(AUTHORIZE, true), (REJECT, false)] {
             let answer = asked(&app);
@@ -1694,15 +1647,18 @@ mod delivery {
         answer.abort();
         view.wait_for_gone("Safari en iPhone", GONE).unwrap();
 
-        assert!(!app.state::<Approvals>().is_waiting());
+        assert!(!app.approvals().is_waiting());
     }
 
-    fn on_screen(app: &App<MockRuntime>) -> bool {
-        app.state::<native::View>().presence().on_screen()
+    /// Once the app has done what others left for it
+    fn on_screen(app: &Desktop) -> bool {
+        assert!(turn(app));
+        app.view().unwrap().presence().on_screen()
     }
 
-    fn is_open(app: &App<MockRuntime>) -> bool {
-        app.state::<native::View>().presence().is_open()
+    fn is_open(app: &Desktop) -> bool {
+        assert!(turn(app));
+        app.view().unwrap().presence().is_open()
     }
 
     fn shows_code(view: &Headless) -> bool {
@@ -1710,18 +1666,27 @@ mod delivery {
     }
 
     /// An app that is connected, with its window hidden as `--autostart` leaves it
-    fn hidden() -> (Headless, App<MockRuntime>) {
+    fn hidden() -> (Headless, Desktop) {
         let mut view = start("connected");
         view.send_host_event(host::CODE_VISIBLE, json!(false))
             .unwrap();
         view.wait_for_gone("726 384", GONE).unwrap();
-        let app = app(&view);
-        WindowBuilder::new(&app, "native").build().unwrap();
-        let handle = app.handle().clone();
-        view.host().handle(host::APPROVAL_ANSWER, move |call| {
-            answer_approval(&handle, call.data());
-        });
+        let app = app(&view, PreferencesFile::new(None));
+        testing::hear(&app, view.host(), host::APPROVAL_ANSWER, answer_approval);
         (view, app)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nothing_holds_the_app_once_its_view_goes() {
+        let (mut view, app) = hidden();
+        let answer = asked(&app);
+        view.wait_for("Safari en iPhone").unwrap();
+        answer.abort();
+        let _ = answer.await;
+        assert!(turn(&app));
+        let handle = Handle::of(&app);
+        drop((view, app));
+        assert!(handle.app().is_none());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1753,7 +1718,7 @@ mod delivery {
             assert!(!shows_code(&view));
         }
 
-        native::show(app.handle());
+        native::show(&app);
         view.wait_for("726 384").unwrap();
         view.wait_for("id:qr").unwrap();
     }
@@ -1764,13 +1729,13 @@ mod delivery {
         let release = fixtures::release("update-flow").unwrap();
         for stage in [Stage::Offered, Stage::Downloading { percent: Some(40) }] {
             let release = release.clone();
-            native::send_update(app.handle(), Some(&Status { release, stage }));
+            native::send_update(&app, Some(&Status { release, stage }));
             view.settle();
             assert!(!on_screen(&app));
         }
-        native::show(app.handle());
+        native::show(&app);
         view.wait_for("40\u{a0}%").unwrap();
-        native::closed(app.handle());
+        native::closed(&app);
         view.wait_for_gone(BAR, GONE).unwrap();
         assert!(!on_screen(&app));
     }
@@ -1778,12 +1743,12 @@ mod delivery {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_window_closed_with_the_devices_open_comes_up_for_a_request_without_them() {
         let (mut view, app) = hidden();
-        native::show(app.handle());
+        native::show(&app);
         view.press(DEVICES).unwrap();
         send_devices(&mut view, &fixtures::devices("devices"));
         ask_to_revoke(&mut view, REVOKE_IPHONE);
 
-        native::closed(app.handle());
+        native::closed(&app);
         let answer = asked(&app);
         view.wait_for("Solicitud de conexión").unwrap();
         view.settle();
@@ -1807,7 +1772,7 @@ mod delivery {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_window_just_closed_comes_up_only_once_the_code_is_gone() {
         let (mut view, app) = hidden();
-        native::show(app.handle());
+        native::show(&app);
         view.wait_for("726 384").unwrap();
         let revisions = held_back(&view);
         let mut drawn = || {
@@ -1817,28 +1782,28 @@ mod delivery {
         };
 
         // It closes, and at once a phone asks
-        native::closed(app.handle());
+        native::closed(&app);
         let answer = asked(&app);
         let (closed, code) = drawn();
         assert!(!on_screen(&app), "it came up before the view had drawn");
         assert!(!code, "the view said so with the code still drawn");
-        native::presentable(app.handle(), &closed);
+        native::presentable(&app, &closed);
         assert!(on_screen(&app));
         answer.abort();
         let _ = answer.await;
         assert!(!on_screen(&app));
 
         // It closes between the request and the view's word, which no longer counts
-        native::show(app.handle());
+        native::show(&app);
         let answer = asked(&app);
         let (open, code) = drawn();
         assert!(code);
-        native::closed(app.handle());
-        native::presentable(app.handle(), &open);
+        native::closed(&app);
+        native::presentable(&app, &open);
         assert!(!on_screen(&app), "the view had drawn the code");
         let (closed, code) = drawn();
         assert!(!code);
-        native::presentable(app.handle(), &closed);
+        native::presentable(&app, &closed);
         assert!(on_screen(&app));
         answer.abort();
     }
@@ -1852,21 +1817,21 @@ mod delivery {
         let revision = revisions.recv_timeout(GONE).unwrap();
         answer.abort();
         let _ = answer.await;
-        native::presentable(app.handle(), &revision);
+        native::presentable(&app, &revision);
         view.settle();
         for revision in revisions.try_iter() {
-            native::presentable(app.handle(), &revision);
+            native::presentable(&app, &revision);
         }
         assert!(!on_screen(&app));
 
         // Nor does its word, or one asked for after it, bring the next one's, registered but not drawn yet
         let view = std::cell::RefCell::new(view);
-        let request = request(app.handle(), || {
-            assert!(app.state::<Approvals>().is_waiting());
-            native::presentable(app.handle(), &revision);
+        let request = request(&app, || {
+            assert!(app.approvals().is_waiting());
+            native::presentable(&app, &revision);
             view.borrow_mut().settle();
             for revision in revisions.try_iter() {
-                native::presentable(app.handle(), &revision);
+                native::presentable(&app, &revision);
             }
             assert!(!on_screen(&app), "it came up with nothing to answer");
         });
@@ -1874,14 +1839,14 @@ mod delivery {
         assert!(futures::poll!(&mut request).is_pending());
         view.borrow_mut().wait_for("Safari en iPhone").unwrap();
         assert!(!on_screen(&app));
-        native::presentable(app.handle(), &revisions.recv_timeout(GONE).unwrap());
+        native::presentable(&app, &revisions.recv_timeout(GONE).unwrap());
         assert!(on_screen(&app));
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_hidden_window_hides_again_when_nobody_answers() {
         let (view, app) = hidden();
-        let request = request(app.handle(), || {
+        let request = request(&app, || {
             assert!(!on_screen(&app));
         });
         assert!(!request.await);
@@ -1895,6 +1860,12 @@ mod delivery {
             let answer = asked(&app);
             view.wait_for("Safari en iPhone").unwrap();
             view.run_for(ARMED).unwrap();
+            // The window is up for it before the user does anything
+            let started = std::time::Instant::now();
+            while !on_screen(&app) {
+                assert!(started.elapsed() < GONE, "the request didn't show it");
+                view.settle();
+            }
             during();
             view.press(REJECT).unwrap();
             view.wait_for_gone("Safari en iPhone", GONE).unwrap();
@@ -1902,7 +1873,7 @@ mod delivery {
         };
 
         // From the tray or the Dock
-        let answer = request(&|| native::show(app.handle()));
+        let answer = request(&|| native::show(&app));
         assert!(!answer.await.unwrap());
         assert!(on_screen(&app) && is_open(&app));
 
@@ -1911,23 +1882,29 @@ mod delivery {
         assert!(!answer.await.unwrap());
         assert!(on_screen(&app));
 
-        let answer = request(&|| native::closed(app.handle()));
+        let answer = request(&|| native::closed(&app));
         assert!(!answer.await.unwrap());
         assert!(!on_screen(&app));
 
-        native::show(app.handle());
-        native::resized(app.handle(), true);
-        let answer = request(&|| native::resized(app.handle(), false));
+        native::show(&app);
+        native::resized(&app, true);
+        let answer = request(&|| native::resized(&app, false));
         assert!(!answer.await.unwrap());
         assert!(!on_screen(&app), "it was minimized");
         view.settle();
         assert!(!shows_code(&view));
-        native::resized(app.handle(), false);
+        native::resized(&app, false);
         view.wait_for("726 384").unwrap();
     }
 
     /// What AppKit posts as ⌘H, the menu, the Dock or a request hide the app or bring it back
+    #[cfg(target_os = "macos")]
     fn app_hides(hidden: bool) {
+        use nsh_platform_macos::{
+            objc2_app_kit::{NSApplicationDidHideNotification, NSApplicationDidUnhideNotification},
+            objc2_foundation::NSNotificationCenter,
+        };
+
         // SAFETY: AppKit's own names, and the center takes posts from any thread
         unsafe {
             let name = if hidden {
@@ -1940,7 +1917,8 @@ mod delivery {
     }
 
     /// The request's window comes up, which is what brings the hidden app back
-    async fn brought_back(app: &App<MockRuntime>) {
+    #[cfg(target_os = "macos")]
+    async fn brought_back(app: &Desktop) {
         tokio::time::timeout(GONE, async {
             while !on_screen(app) {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1951,11 +1929,12 @@ mod delivery {
         app_hides(false);
     }
 
+    #[cfg(target_os = "macos")]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_request_leaves_an_app_hidden_with_command_h_as_it_was() {
         let (mut view, app) = hidden();
-        app_hiding::follow(app.handle());
-        native::show(app.handle());
+        native::app_hiding::follow(&app);
+        native::show(&app);
         view.wait_for("726 384").unwrap();
 
         // Hidden before the request, whose window brings the app back
@@ -1995,7 +1974,7 @@ mod delivery {
         let answer = asked(&app);
         brought_back(&app).await;
         view.wait_for("Safari en iPhone").unwrap();
-        native::show(app.handle());
+        native::show(&app);
         view.run_for(ARMED).unwrap();
         view.press(REJECT).unwrap();
         assert!(!answer.await.unwrap());
@@ -2003,15 +1982,14 @@ mod delivery {
         view.wait_for("726 384").unwrap();
     }
 
-    #[test]
-    fn the_window_reads_what_the_webview_exported_and_does_without_it() {
+    #[tokio::test]
+    async fn the_window_reads_what_the_webview_exported_and_does_without_it() {
         let dir = std::env::temp_dir().join(format!("conduit-test-{}", uuid::Uuid::new_v4()));
         let path = dir.join("preferences.json");
         let open = || {
             let view = start("connected");
-            let app = app(&view);
-            app.manage(PreferencesFile::new(Some(path.clone())));
-            native::send_language(app.handle(), None);
+            let app = app(&view, PreferencesFile::new(Some(path.clone())));
+            native::send_language(&app, None);
             (view, app)
         };
 
@@ -2032,15 +2010,15 @@ mod delivery {
         });
         let (mut view, app) = open();
         view.wait_for("Connection code").unwrap();
-        let preferences = app.state::<PreferencesFile>();
+        let preferences = app.preferences();
         assert_eq!(preferences.read().dismissed_version.unwrap().value, "9.9.9");
-        native::send_language(app.handle(), Some("es"));
+        native::send_language(&app, Some("es"));
         view.wait_for("Código de conexión").unwrap();
 
         // It can't be stored, and the window speaks it anyway
         let next = dir.join("preferences.tmp");
         std::fs::create_dir_all(next.join("kept")).unwrap();
-        native::send_language(app.handle(), Some("en"));
+        native::send_language(&app, Some("en"));
         view.wait_for("Connection code").unwrap();
         let stored = PreferencesFile::new(Some(path.clone())).read();
         assert_eq!(stored.language.unwrap().value, "es");
@@ -2053,52 +2031,6 @@ mod delivery {
         let (mut view, _app) = open();
         view.wait_for("Connection code").unwrap();
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn in_tauris_app_only_the_webview_asks() {
-        let mut view = start("connected");
-        let app = app(&view);
-        let (requested, expired) = (
-            heard(&app, approvals::REQUESTED),
-            heard(&app, approvals::EXPIRED),
-        );
-
-        let handle = app.handle().clone();
-        let before = requested.clone();
-        let answer = tokio::spawn(async move {
-            let notify = || assert!(before.lock().unwrap().is_empty(), "asked before notifying");
-            let host = TauriHost(handle.clone());
-            approvals::request(
-                &host,
-                &handle.state::<Approvals>(),
-                "iPhone",
-                "Safari",
-                notify,
-            )
-            .await
-        });
-        tokio::time::timeout(GONE, async {
-            while requested.lock().unwrap().is_empty() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("the webview wasn't asked");
-        let request: serde_json::Value =
-            serde_json::from_str(&requested.lock().unwrap()[0]).unwrap();
-        assert_eq!(
-            (&request["device"], &request["browser"]),
-            (&json!("iPhone"), &json!("Safari"))
-        );
-        let id = request["approvalId"].as_str().unwrap();
-        assert!(app.state::<Approvals>().resolve(id, true));
-        assert!(answer.await.unwrap());
-
-        view.settle();
-        assert!(!view.screen().shows("Safari en iPhone"));
-        assert_eq!(requested.lock().unwrap().len(), 1);
-        assert!(expired.lock().unwrap().is_empty());
     }
 }
 

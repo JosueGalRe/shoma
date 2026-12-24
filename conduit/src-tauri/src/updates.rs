@@ -933,68 +933,20 @@ mod tests {
         assert_eq!(percent(u64::MAX / 2, Some(u64::MAX)), Some(1));
     }
 
-    /// The app's own system and Tauri's updater, which the webview still has, on the same releases of a server in this
-    /// process
+    /// The app's own system on the releases of a server in this process, and Tauri's updater on the same ones while the
+    /// webview has it (`tauris`)
     #[cfg(target_os = "macos")]
     mod with_an_updater {
         use std::path::PathBuf;
 
-        use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
-        use tauri_plugin_updater::UpdaterExt;
-
         use super::*;
+        use crate::desktop::{testing, Desktop};
         use crate::preferences::PreferencesFile;
         use crate::updater::testing::{
             encoded, latest, serve, serve_with, target, Server, KEY, SETUP, UNVERSIONED, VERSION,
         };
 
-        type Native = App<tauri::AppHandle<MockRuntime>>;
-
-        /// The same system, but with Tauri's updater
-        struct Plugin(Native);
-
-        impl System for Plugin {
-            type Update = tauri_plugin_updater::Update;
-
-            async fn check(&self) -> Result<Option<Self::Update>> {
-                let updater = self.0.app.updater_builder().no_proxy().build()?;
-
-                Ok(updater.check().await?)
-            }
-            fn release(update: &Self::Update) -> Release {
-                Release {
-                    version: update.version.clone(),
-                    date: update.date.map(|date| date.unix_timestamp()),
-                    notes: update.body.clone(),
-                }
-            }
-            async fn download(
-                &self,
-                update: &Self::Update,
-                on_chunk: impl FnMut(usize, Option<u64>) + Send,
-            ) -> Result<Vec<u8>> {
-                Ok(update.download(on_chunk, || {}).await?)
-            }
-            fn installable(&self) -> Result<()> {
-                self.0.installable()
-            }
-            fn install(&self, _: &Self::Update, _: &[u8]) -> Result<()> {
-                unreachable!("`Counted` installs");
-            }
-            fn restart(&self, _: Closed) {
-                unreachable!("`Counted` restarts");
-            }
-            async fn close_approvals(&self) -> Closed {
-                Approvals::default().close().await
-            }
-            fn show(&self, _: Option<&Status>) {}
-            fn is_dismissed(&self, version: &str) -> bool {
-                self.0.is_dismissed(version)
-            }
-            fn dismiss(&self, version: &str) {
-                self.0.dismiss(version);
-            }
-        }
+        type Native = App<Desktop>;
 
         /// The installation and the restart only count
         struct Counted<S> {
@@ -1046,24 +998,12 @@ mod tests {
 
         /// Conduit 1.0.0 with its preferences in `preferences`
         fn native(url: &str, preferences: Option<PathBuf>) -> Native {
-            let mut context = mock_context(noop_assets());
-            context.package_info_mut().version = "1.0.0".parse().unwrap();
-            context.config_mut().plugins.0.insert(
-                "updater".into(),
-                json!({
-                    "dangerousInsecureTransportProtocol": true,
-                    "endpoints": [url],
-                    "pubkey": encoded(KEY),
-                }),
-            );
-            let app = mock_builder()
-                .plugin(tauri_plugin_updater::Builder::new().build())
-                .manage(PreferencesFile::new(preferences))
-                .build(context)
-                .unwrap();
+            let runtime = tokio::runtime::Handle::current();
+            let preferences = PreferencesFile::new(preferences);
+            let (app, _) = testing::app(&runtime, nsh_engine::HostChannel::new(), preferences);
 
             App {
-                app: app.handle().clone(),
+                app,
                 updater: Updater::on(url),
             }
         }
@@ -1168,7 +1108,7 @@ mod tests {
         /// Both end as `expected` with what the server has
         async fn both_end_as(expected: Expected, what: &str, server: Server) {
             let ours = update(native(&server.url, None)).await;
-            let theirs = update(Plugin(native(&server.url, None))).await;
+            let theirs = update(tauris::Plugin::on(&server.url)).await;
             assert_eq!(ours, theirs, "{what}");
             let (offers, installs, stage) = match expected {
                 Expected::Error => (Err(()), 0, None),
@@ -1275,11 +1215,92 @@ mod tests {
         async fn only_ours_refuses_a_signature_without_a_version() {
             let manifest = |url: &str| latest(url, VERSION, UNVERSIONED.signature);
             let server = serve(manifest, SETUP.bytes, SETUP.bytes.len(), false).await;
-            let theirs = update(Plugin(native(&server.url, None))).await;
+            let theirs = update(tauris::Plugin::on(&server.url)).await;
             assert_eq!(theirs.installed, [SETUP.bytes]);
             let ours = update(native(&server.url, None)).await;
             assert!(ours.installed.is_empty());
             assert_eq!(ours.status.unwrap().stage, FAILED);
+        }
+
+        /// It goes when the app in Tauri does, with the lines that name it above
+        mod tauris {
+            use tauri::{
+                test::{mock_builder, mock_context, noop_assets, MockRuntime},
+                AppHandle,
+            };
+            use tauri_plugin_updater::UpdaterExt;
+
+            use super::*;
+
+            /// The webview's updater, in Conduit 1.0.0
+            pub struct Plugin(AppHandle<MockRuntime>);
+
+            impl Plugin {
+                pub fn on(url: &str) -> Self {
+                    let mut context = mock_context(noop_assets());
+                    context.package_info_mut().version = "1.0.0".parse().unwrap();
+                    context.config_mut().plugins.0.insert(
+                        "updater".into(),
+                        json!({
+                            "dangerousInsecureTransportProtocol": true,
+                            "endpoints": [url],
+                            "pubkey": encoded(KEY),
+                        }),
+                    );
+                    let app = mock_builder()
+                        .plugin(tauri_plugin_updater::Builder::new().build())
+                        .build(context)
+                        .unwrap();
+
+                    Self(app.handle().clone())
+                }
+            }
+
+            impl System for Plugin {
+                type Update = tauri_plugin_updater::Update;
+
+                async fn check(&self) -> Result<Option<Self::Update>> {
+                    let updater = self.0.updater_builder().no_proxy().build()?;
+
+                    Ok(updater.check().await?)
+                }
+                fn release(update: &Self::Update) -> Release {
+                    Release {
+                        version: update.version.clone(),
+                        date: update.date.map(|date| date.unix_timestamp()),
+                        notes: update.body.clone(),
+                    }
+                }
+                async fn download(
+                    &self,
+                    update: &Self::Update,
+                    on_chunk: impl FnMut(usize, Option<u64>) + Send,
+                ) -> Result<Vec<u8>> {
+                    Ok(update.download(on_chunk, || {}).await?)
+                }
+                fn installable(&self) -> Result<()> {
+                    unreachable!("`Counted` tells");
+                }
+                fn install(&self, _: &Self::Update, _: &[u8]) -> Result<()> {
+                    unreachable!("`Counted` installs");
+                }
+                fn restart(&self, _: Closed) {
+                    unreachable!("`Counted` restarts");
+                }
+                async fn close_approvals(&self) -> Closed {
+                    unreachable!("`Counted` closes them");
+                }
+                fn show(&self, _: Option<&Status>) {
+                    unreachable!("`Counted` shows");
+                }
+                /// Without a dismissed version, as `native` without preferences
+                fn is_dismissed(&self, _: &str) -> bool {
+                    false
+                }
+                fn dismiss(&self, _: &str) {
+                    unreachable!("nobody dismisses it");
+                }
+            }
         }
     }
 }

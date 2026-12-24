@@ -1,4 +1,5 @@
-//! `--fixture <state>`: the native window on synthetic data, with no manager, network, tray or stored data. For QA.
+//! The synthetic data of `--fixture <state>` (`desktop/fixture.rs`), and what answers the window in the place of the
+//! manager, the network, the system and the stored data. For QA.
 
 use std::{
     error::Error,
@@ -9,18 +10,16 @@ use std::{
     time::Duration,
 };
 
-use nsh_engine::{HostChannel, HostSender};
+use nsh_engine::HostSender;
 use serde_json::{json, Value};
-use tauri::{window::WindowBuilder, AppHandle, Context, Manager, WindowEvent};
+use tokio::runtime::Handle;
 
 use super::{
-    answer_update,
-    app::{App, Change},
-    art, changed, host, on_main, open, presentable, request_over, send, send_approval, send_update,
-    show, shutdown, tauri_app, Request, View,
+    answer, answer_approval, answer_update, app::App, host, on_main, presentable, request_over, send,
+    send_approval, send_update, Request,
 };
 use crate::{
-    approvals::{self, Approvals, Closed},
+    approvals::{self, Closed},
     persistence::DeviceEntry,
     updates::{self, Release, Status, System, Updates},
 };
@@ -156,8 +155,8 @@ pub fn release(name: &str) -> Option<Release> {
 }
 
 /// The updater, the installer and the restart: nothing here leaves the memory
-struct Simulated {
-    app: AppHandle,
+struct Simulated<A> {
+    app: A,
     name: String,
     /// In place of the preferences
     dismissed: Mutex<Option<String>>,
@@ -165,7 +164,7 @@ struct Simulated {
     restarted: AtomicBool,
 }
 
-impl System for Simulated {
+impl<A: App> System for Simulated<A> {
     type Update = Release;
 
     async fn check(&self) -> updates::Result<Option<Release>> {
@@ -235,11 +234,13 @@ impl System for Simulated {
         on_main(&app, |_, window, _| window.close());
         let version = release(&self.name).map(|release| release.version);
         send_update(&app, None);
-        send(&app.state::<View>().channel, host::VERSION, json!(version));
+        if let Some(view) = app.view() {
+            send(&view.channel, host::VERSION, json!(version));
+        }
     }
 
     async fn close_approvals(&self) -> Closed {
-        self.app.state::<Approvals>().close().await
+        self.app.approvals().close().await
     }
 
     fn show(&self, status: Option<&Status>) {
@@ -264,19 +265,19 @@ impl System for Simulated {
     }
 }
 
-impl Simulated {
+impl<A: App> Simulated<A> {
     /// As a phone does: for up to a minute
     fn ask_for_approval(&self) {
         let app = self.app.clone();
-        tauri::async_runtime::spawn(async move {
+        self.app.runtime().spawn(async move {
             let requested = |id: &str| {
                 let [mut request, _] = approvals();
                 request["approvalId"] = id.into();
                 send_approval(&app, approvals::REQUESTED, request);
             };
             let expired = |id: &str| send_approval(&app, approvals::EXPIRED, id.into());
-            let approvals = app.state::<Approvals>();
-            let approved = approvals
+            let approved = app
+                .approvals()
                 .ask(Duration::from_secs(60), requested, expired)
                 .await;
             tracing::info!(approved, "fixture: the request is over");
@@ -286,7 +287,7 @@ impl Simulated {
 }
 
 /// Starts as the app does: with a check nobody asked for. `settings-update` has its version already dismissed.
-fn start_updates(app: &AppHandle, name: &str) -> Arc<Updates<Simulated>> {
+fn start_updates<A: App>(app: &A, name: &str) -> Arc<Updates<Simulated<A>>> {
     let updates = Arc::new(Updates::new(Simulated {
         app: app.clone(),
         name: name.into(),
@@ -296,7 +297,7 @@ fn start_updates(app: &AppHandle, name: &str) -> Arc<Updates<Simulated>> {
     }));
     let accepts = ["update-downloading", "update-unknown-size"].contains(&name);
     let checking = updates.clone();
-    tauri::async_runtime::spawn(async move {
+    app.runtime().spawn(async move {
         checking.check().await;
         if accepts {
             checking.install(NEW_VERSION).await;
@@ -306,164 +307,111 @@ fn start_updates(app: &AppHandle, name: &str) -> Arc<Updates<Simulated>> {
     updates
 }
 
-/// The window, hidden and still empty, for `open`. Main thread only.
-fn create(app: &AppHandle) -> Result<(), Box<dyn Error>> {
-    let builder = WindowBuilder::new(app, tauri_app::LABEL)
-        .title("Sho'ma Conduit")
-        .inner_size(f64::from(art::WIDTH), f64::from(art::HEIGHT))
-        .resizable(false)
-        .maximizable(false)
-        .decorations(false)
-        .shadow(true)
-        .center()
-        .visible(false);
-    // The view draws the rounded corners there
-    #[cfg(target_os = "macos")]
-    let builder = builder.transparent(true);
-    let window = builder.build()?;
-    app.manage(View::new(HostChannel::new()));
+/// An error for a `name` that isn't one of `NAMES`
+pub fn check(name: &str) -> Result<(), String> {
+    if connection(name).is_some() {
+        return Ok(());
+    }
 
-    let handle = app.clone();
-    window.on_window_event(move |event| {
-        let change = match event {
-            WindowEvent::CloseRequested { .. } => Change::Closing,
-            WindowEvent::Resized(size) => Change::Resized(*size),
-            WindowEvent::ScaleFactorChanged { .. } => Change::Rescaled,
-            _ => return,
-        };
-        changed(&handle, change);
-    });
-
-    Ok(())
+    Err(format!(
+        "unknown fixture {name:?}; use one of {}",
+        NAMES.join(", ")
+    ))
 }
 
-/// Runs the app with only the native window. Retry goes through connecting to connected. Devices are revoked from
-/// memory, except in `revoke-error`; `devices-unreadable` reads them the second time it tries. Starting with the system
-/// is a value in memory, which `settings-error` can't change. The updates are the app's own on a `Simulated` system:
-/// only `settings-update` and the `update-` ones find one. Closing the window of these hides it for 5 s.
-pub fn run(
-    mut context: Context,
+/// Answers the window, has `put_view` put the view in it and tells that all of the state `name`. Retry goes through
+/// connecting to connected. Devices are revoked from memory, except in `revoke-error`; `devices-unreadable` reads them
+/// the second time it tries. Starting with the system is a value in memory, which `settings-error` can't change. The
+/// updates are the app's own on a `Simulated` system: only `settings-update` and the `update-` ones find one.
+pub fn start<A: App>(
+    app: &A,
     name: &str,
-    language: Option<String>,
+    language: Option<&str>,
+    put_view: impl FnOnce(&A) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
-    let Some(state) = connection(name) else {
-        return Err(format!("unknown fixture {name:?}; use one of {}", NAMES.join(", ")).into());
-    };
-    let asks = name == "approval";
+    check(name)?;
     let readable = name != "devices-unreadable";
     let revokes = name != "revoke-error";
     let settings_work = name != "settings-error";
     let autostart = Arc::new(AtomicBool::new(false));
     let unreadable = Arc::new(AtomicBool::new(!readable));
     let seen = devices(name);
-    let name = name.to_string();
-    let comes_back = release(&name).is_some();
     let devices = Arc::new(Mutex::new(seen.clone()));
-    context.config_mut().app.windows.clear();
-
-    let builder = tauri::Builder::default();
-    #[cfg(target_os = "macos")]
-    let builder = super::close_menu::install(builder);
-    builder
-        .manage(Approvals::default())
-        .on_window_event(move |window, event| {
-            if let (true, WindowEvent::CloseRequested { api, .. }) = (comes_back, event) {
-                api.prevent_close();
-                let _ = window.hide();
-                let app = window.app_handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                    show(&app);
-                });
+    let updates = start_updates(app, name);
+    let channel = answer(app, move |app, call, request| match request {
+        Request::Retry => retry(&app.runtime(), call.sender()),
+        // Always in its turn, so that the end of the window is seen after it
+        Request::Close => {
+            let app = app.clone();
+            app.runtime()
+                .spawn(async move { on_main(&app, |_, window, _| window.close()) });
+        }
+        Request::ApprovalAnswer => {
+            tracing::info!(answer = %call.data(), "fixture: answered");
+            answer_approval(app, call.data());
+        }
+        Request::ListDevices => {
+            let list = devices.lock().unwrap_or_else(PoisonError::into_inner);
+            let list = (!unreadable.swap(false, Ordering::SeqCst)).then(|| list.clone());
+            let _ = call.sender().send(host::DEVICES, json!(list));
+        }
+        Request::RevokeDevice => {
+            let (sender, data) = (call.sender(), call.data());
+            if revokes {
+                let mut list = devices.lock().unwrap_or_else(PoisonError::into_inner);
+                list.retain(|device| data["identity"] != *device.identity);
+                let _ = sender.send(host::DEVICES, json!(*list));
             }
-        })
-        .setup(move |app| {
-            let updates = start_updates(app.handle(), &name);
-            create(app.handle())?;
-            let channel = open(app.handle(), move |app, call, request| match request {
-                Request::Retry => retry(call.sender()),
-                Request::Close if comes_back => on_main(app, |_, window, _| window.close()),
-                Request::Close => app.exit(0),
-                Request::ApprovalAnswer => {
-                    tracing::info!(answer = %call.data(), "fixture: answered");
-                    let id = call.data()["approvalId"].as_str().unwrap_or_default();
-                    let approved = call.data()["approved"] == true;
-                    app.state::<Approvals>().resolve(id, approved);
-                }
-                Request::ListDevices => {
-                    let list = devices.lock().unwrap_or_else(PoisonError::into_inner);
-                    let list = (!unreadable.swap(false, Ordering::SeqCst)).then(|| list.clone());
-                    let _ = call.sender().send(host::DEVICES, json!(list));
-                }
-                Request::RevokeDevice => {
-                    let (sender, data) = (call.sender(), call.data());
-                    if revokes {
-                        let mut list = devices.lock().unwrap_or_else(PoisonError::into_inner);
-                        list.retain(|device| data["identity"] != *device.identity);
-                        let _ = sender.send(host::DEVICES, json!(*list));
-                    }
-                    let ended = json!({ "attempt": data["attempt"], "revoked": revokes });
-                    let _ = sender.send(host::REVOKE_ENDED, ended);
-                }
-                Request::SetLanguage => {
-                    let _ = call.sender().send(host::LANGUAGE, call.data().clone());
-                }
-                Request::ReadAutostart => {
-                    let read = json!({ "enabled": autostart.load(Ordering::SeqCst) });
-                    let _ = call.sender().send(host::AUTOSTART, read);
-                }
-                Request::SetAutostart => {
-                    let change = call.data();
-                    if settings_work {
-                        autostart.store(change["enable"] == true, Ordering::SeqCst);
-                    }
-                    let read = json!({
-                        "enabled": autostart.load(Ordering::SeqCst),
-                        "attempt": change["attempt"],
-                        "failed": !settings_work,
-                    });
-                    let _ = call.sender().send(host::AUTOSTART, read);
-                }
-                Request::CheckUpdate | Request::InstallUpdate | Request::DismissUpdate => {
-                    answer_update(&app.runtime(), &updates, call, request);
-                }
-                Request::Presentable => presentable(app, call.data()),
-                Request::Drag | Request::TextScale | Request::Speaks => {}
-            })?;
-            send(&channel, host::WEB_URL, WEB_URL.into());
-            send(&channel, host::VERSION, VERSION.into());
-            send(&channel, host::CODE, CODE.into());
-            send(&channel, host::CONNECTION, state);
-            if let Some(language) = language {
-                send(&channel, host::LANGUAGE, language.into());
+            let ended = json!({ "attempt": data["attempt"], "revoked": revokes });
+            let _ = sender.send(host::REVOKE_ENDED, ended);
+        }
+        Request::SetLanguage => {
+            let _ = call.sender().send(host::LANGUAGE, call.data().clone());
+        }
+        Request::ReadAutostart => {
+            let read = json!({ "enabled": autostart.load(Ordering::SeqCst) });
+            let _ = call.sender().send(host::AUTOSTART, read);
+        }
+        Request::SetAutostart => {
+            let change = call.data();
+            if settings_work {
+                autostart.store(change["enable"] == true, Ordering::SeqCst);
             }
-            if readable {
-                send(&channel, host::DEVICES, json!(seen));
-            }
-            if asks {
-                for request in approvals() {
-                    send(&channel, host::APPROVAL_REQUESTED, request);
-                }
-            }
-            show(app.handle());
-
-            Ok(())
-        })
-        .build(context)?
-        .run(|_app, event| match event {
-            #[cfg(target_os = "macos")]
-            tauri::RunEvent::Reopen { .. } => {
-                show(_app);
-            }
-            tauri::RunEvent::Exit => shutdown(),
-            _ => {}
-        });
+            let read = json!({
+                "enabled": autostart.load(Ordering::SeqCst),
+                "attempt": change["attempt"],
+                "failed": !settings_work,
+            });
+            let _ = call.sender().send(host::AUTOSTART, read);
+        }
+        Request::CheckUpdate | Request::InstallUpdate | Request::DismissUpdate => {
+            answer_update(&app.runtime(), &updates, call, request);
+        }
+        Request::Presentable => presentable(app, call.data()),
+        Request::Drag | Request::TextScale | Request::Speaks => {}
+    })?;
+    put_view(app)?;
+    send(&channel, host::WEB_URL, WEB_URL.into());
+    send(&channel, host::VERSION, VERSION.into());
+    send(&channel, host::CODE, CODE.into());
+    send(&channel, host::CONNECTION, json!(connection(name)));
+    if let Some(language) = language {
+        send(&channel, host::LANGUAGE, language.into());
+    }
+    if readable {
+        send(&channel, host::DEVICES, json!(seen));
+    }
+    if name == "approval" {
+        for request in approvals() {
+            send(&channel, host::APPROVAL_REQUESTED, request);
+        }
+    }
 
     Ok(())
 }
 
-fn retry(sender: HostSender) {
-    tauri::async_runtime::spawn(async move {
+fn retry(runtime: &Handle, sender: HostSender) {
+    runtime.spawn(async move {
         for name in ["connecting", "connected"] {
             if let Some(state) = connection(name) {
                 let _ = sender.send(host::CONNECTION, state);
