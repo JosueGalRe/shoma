@@ -137,6 +137,17 @@ async fn reconnect_now(
     Ok(())
 }
 
+/// Only to stderr, so a fixture leaves nothing in the user's own directory
+#[cfg(all(native_window, feature = "nsh-fixtures"))]
+fn init_fixture_logging() {
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("conduit=info"));
+    fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+}
+
 fn init_logging() -> tracing_appender::non_blocking::WorkerGuard {
     let log_dir = dirs::data_dir()
         .unwrap_or_else(|| std::env::temp_dir())
@@ -208,6 +219,14 @@ fn find_arg(args: &[String], flag: &str) -> Option<String> {
     args.iter()
         .position(|arg| arg == flag)
         .and_then(|i| args.get(i + 1).cloned())
+}
+
+/// The state `--fixture` asks for. Without one it's an unknown state, not a normal start on the user's own data.
+#[cfg(all(native_window, feature = "nsh-fixtures"))]
+fn find_fixture(args: &[String]) -> Option<String> {
+    args.iter()
+        .any(|arg| arg == "--fixture" || arg.starts_with("--fixture="))
+        .then(|| find_arg(args, "--fixture").unwrap_or_default())
 }
 
 fn read_env_file(key: &str) -> Option<String> {
@@ -307,13 +326,13 @@ fn spawn_daily_update_check(app: tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 fn main() {
     set_app_user_model_id();
-    let _log_guard = init_logging();
     let context = tauri::generate_context!();
 
     #[cfg(all(native_window, feature = "nsh-fixtures"))]
     {
         let args: Vec<String> = std::env::args().collect();
-        if let Some(fixture) = find_arg(&args, "--fixture") {
+        if let Some(fixture) = find_fixture(&args) {
+            init_fixture_logging();
             let language = find_arg(&args, "--language");
             if let Err(error) = conduit::native::fixtures::run(context, &fixture, language) {
                 eprintln!("{error}");
@@ -323,6 +342,7 @@ fn main() {
         }
     }
 
+    let _log_guard = init_logging();
     let (hub_http_url, hub_ws_url) = resolve_hub_urls();
     let loom_web_url = resolve_loom_web_url();
     tracing::info!("Rift HTTP URL: {hub_http_url}");
@@ -454,4 +474,36 @@ fn main() {
         tauri::RunEvent::Exit => conduit::native::shutdown(),
         _ => {}
     });
+}
+
+#[cfg(all(test, native_window, feature = "nsh-fixtures"))]
+mod tests {
+    use conduit::native::fixtures;
+
+    use super::*;
+
+    #[test]
+    fn a_fixture_without_a_known_state_never_starts_conduit() {
+        let find = |args: &str| {
+            let args: Vec<_> = args.split(' ').map(String::from).collect();
+            find_fixture(&args)
+        };
+        for args in [
+            "conduit --fixture",
+            "conduit --nsh --fixture",
+            "conduit --fixture --language es",
+            "conduit --fixture=connected",
+            "conduit --fixture other",
+        ] {
+            let state = find(args).expect(args);
+            assert!(fixtures::connection(&state).is_none(), "{args}");
+        }
+        assert_eq!(
+            find("conduit --fixture connected --language es").as_deref(),
+            Some("connected")
+        );
+        for args in ["conduit", "conduit --nsh --language es"] {
+            assert_eq!(find(args), None, "{args}");
+        }
+    }
 }

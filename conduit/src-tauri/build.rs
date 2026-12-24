@@ -6,5 +6,13 @@ fn main() {
         println!("cargo:rustc-cfg=native_window");
     }
 
+    // Whoever has the key builds what the users get
+    println!("cargo:rerun-if-env-changed=TAURI_SIGNING_PRIVATE_KEY");
+    let signs = std::env::var("TAURI_SIGNING_PRIVATE_KEY").is_ok_and(|key| !key.is_empty());
+    assert!(
+        !signs || std::env::var_os("CARGO_FEATURE_NSH_FIXTURES").is_none(),
+        "`nsh-fixtures` is only for QA, never for a signed build"
+    );
+
     tauri_build::build()
 }
