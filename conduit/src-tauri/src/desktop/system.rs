@@ -13,7 +13,7 @@ use super::{IDENTIFIER, NAME};
 #[cfg(target_os = "macos")]
 use crate::installation;
 
-/// The same entry as tauri-plugin-autostart's in Tauri's app: by user, and only with `--autostart`
+/// The same entry as tauri-plugin-autostart's, which Conduit had until 0.3.0: by user, and only with `--autostart`
 fn auto_launch(executable: &Path) -> Result<AutoLaunch, String> {
     let mut builder = AutoLaunchBuilder::new();
     builder
@@ -105,8 +105,8 @@ pub fn relaunch() {
     }
 }
 
-/// Through Launch Services, as Tauri does: the new version is no child of this one. If they won't, its executable, which
-/// may have another name than this one's. `run` starts a command, and says whether it went well if it's told to wait.
+/// Through Launch Services: the new version is no child of this one. If they won't, its executable, which may have another
+/// name than this one's. `run` starts a command, and says whether it went well if it's told to wait.
 #[cfg(target_os = "macos")]
 fn relaunch_from(
     executable: &Path,
@@ -141,7 +141,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn it_starts_with_the_system_as_tauris_app_does() {
+    fn it_starts_with_the_system_as_it_did_in_0_3_0() {
         #[cfg(target_os = "macos")]
         let path = "/Applications/Shoma Conduit.app/Contents/MacOS/conduit";
         #[cfg(windows)]
@@ -149,7 +149,6 @@ mod tests {
         let entry = auto_launch(Path::new(path)).unwrap();
         assert_eq!(entry.get_app_name(), "Shoma Conduit");
         assert_eq!(entry.get_app_path(), path);
-        // Never `--nsh`: what the system starts is still Tauri's app
         assert_eq!(entry.get_args(), ["--autostart"]);
     }
 

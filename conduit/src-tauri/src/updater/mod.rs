@@ -1,8 +1,8 @@
 //! Finds the versions Conduit publishes, and downloads, verifies and installs one. It knows nothing of the app it runs
 //! in: `updates.rs` decides when, and gives it what only the app can do.
 //!
-//! Reads what Tauri's updater reads (`latest.json`, its packages and its signatures), so both can update to the same
-//! release.
+//! Reads what Tauri's updater, which Conduit had up to 0.3.0, reads: `latest.json`, its packages and its signatures. So
+//! both can update to the same release.
 //!
 //! Adapted from tauri-plugin-updater 2.14.1 (`src/updater.rs`), under the MIT license in `LICENSE_MIT`:
 // Copyright 2019-2023 Tauri Programme within The Commons Conservancy

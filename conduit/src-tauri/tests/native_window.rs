@@ -1687,7 +1687,7 @@ mod delivery {
             Desktop,
         },
         native::{self, answer_approval, app::App},
-        preferences::{Choice, Preference, Preferences, PreferencesFile},
+        preferences::{Preference, PreferencesFile},
     };
 
     use super::*;
@@ -2068,7 +2068,7 @@ mod delivery {
     }
 
     #[tokio::test]
-    async fn the_window_reads_what_the_webview_exported_and_does_without_it() {
+    async fn the_window_reads_what_was_chosen_and_does_without_it() {
         let dir = std::env::temp_dir().join(format!("conduit-test-{}", uuid::Uuid::new_v4()));
         let path = dir.join("preferences.json");
         let open = || {
@@ -2084,15 +2084,14 @@ mod delivery {
         assert!(view.screen().shows("Código de conexión"));
         assert!(!path.exists());
 
-        // From a version whose webview gave the app its copy
-        let choice = |value: &str| Choice {
-            value: value.into(),
-            at: 0,
-        };
-        PreferencesFile::new(Some(path.clone())).import(Preferences {
-            language: Some(choice("en")),
-            dismissed_version: Some(choice("9.9.9")),
+        // As a Conduit with a webview left what was in it, with no moment
+        let stored = json!({
+            "language": "en",
+            "dismissedVersion": "9.9.9",
+            "chosenAt": { "language": 0, "dismissedVersion": 0 },
         });
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, stored.to_string()).unwrap();
         let (mut view, app) = open();
         view.wait_for("Connection code").unwrap();
         let preferences = app.preferences();

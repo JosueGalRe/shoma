@@ -1,11 +1,9 @@
-//! Conduit without Tauri: the native window, the tray, the menu bar and the services on an event loop of its own, with
-//! no webview. It's what `--nsh` starts (feature `nsh`); without that flag it's still Tauri's app.
+//! Conduit's app: the native window, the tray, the menu bar and the services on one event loop.
 //!
 //! `Desktop` is the app to everyone else: `native::app::App` for the window, and `host::Host` for the connection.
 
 #[cfg(feature = "nsh-fixtures")]
 pub mod fixture;
-pub mod in_tauri;
 pub mod instance;
 #[cfg(target_os = "macos")]
 pub mod menu;
@@ -60,7 +58,7 @@ use tray::Tray;
 /// As in `tauri.conf.json`: other Conduits, the system's entry and the notifications go by them
 const IDENTIFIER: &str = "com.shoma.conduit";
 const NAME: &str = "Shoma Conduit";
-/// The executable's icon, where Tauri's build puts it
+/// The executable's icon, where `build.rs` puts it
 #[cfg(windows)]
 const ICON: u16 = 32512;
 
@@ -507,8 +505,7 @@ struct Running {
     is_ending: bool,
 }
 
-/// Becomes the only Conduit, before either host starts anything two of them would share. Otherwise gives the code to exit
-/// with.
+/// Becomes the only Conduit, before it starts anything two of them would share. Otherwise gives the code to exit with.
 pub fn claim() -> Result<Instance, i32> {
     match instance::claim(IDENTIFIER) {
         Ok(Claim::Owner(instance)) => Ok(instance),
@@ -556,7 +553,7 @@ fn create_from(
 
 /// Runs Conduit until the user quits
 pub fn run(start: Start, instance: Instance) -> ! {
-    tracing::info!("running on Tao, without Tauri or a webview");
+    tracing::info!("running on Tao");
     let runtime = Runtime::new().expect("the threads of the services start");
     let preferences = PreferencesFile::new(persistence::preferences_path().ok());
     let (event_loop, app) = create(runtime.handle().clone(), preferences);

@@ -1,5 +1,5 @@
-# One build of Conduit, bundled apart from it, as a release will make them (`nsh`, without the fixtures). It publishes and
-# keeps nothing: only `release`, in conduit.yml, does. Once a tag calls this, that job must stop compiling.
+# One build of Conduit, bundled apart from it, as a release makes them (without the fixtures). It publishes and
+# keeps nothing on `main`. For a tag, conduit.yml calls it, and its `publish` signs and publishes what's handed over.
 name: Conduit packages
 
 on:
@@ -10,8 +10,17 @@ on:
       - '.github/workflows/conduit-packages.yml'
       - 'scripts/release-conduit-packages*'
       - 'conduit/src-tauri/build.rs'
-      - 'conduit/src-tauri/native.conf.json'
+      - 'conduit/src-tauri/tauri.conf.json'
+      - 'conduit/src-tauri/windows-app-manifest.xml'
+      - 'conduit/src-tauri/.cargo/**'
       - 'conduit/src-tauri/nsis/**'
+  # For a tag, from conduit.yml
+  workflow_call:
+    outputs:
+      macos:
+        value: ${{ jobs.packages.outputs.macos }}
+      windows:
+        value: ${{ jobs.packages.outputs.windows }}
 
 permissions:
   contents: read
@@ -41,6 +50,10 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundles: nsis
             executable: conduit.exe
+    # Each job of the matrix sets only its own
+    outputs:
+      macos: ${{ steps.check.outputs.macos }}
+      windows: ${{ steps.check.outputs.windows }}
     env:
       # Its objects come with the crate, so Windows needs no NASM
       AWS_LC_SYS_PREBUILT_NASM: 1
@@ -79,33 +92,43 @@ jobs:
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Install frontend dependencies
-        run: pnpm install
-
       - name: Test the check of the packages
         run: bun test ../scripts/release-conduit-packages.test.ts ../scripts/release-conduit-packages-minimum.test.ts
 
-      # Without a cache or anything already compiled. With the signal, `build.rs` refuses the fixtures, or no `nsh`.
+      # Without a cache or anything already compiled. With the signal, `build.rs` refuses the fixtures. In `src-tauri`, where
+      # Cargo reads the macOS it's for.
       - name: Compile Conduit
+        working-directory: conduit/src-tauri
         env:
           CONDUIT_NATIVE_PACKAGE: 1
         run: |
-          test ! -e src-tauri/target
-          pnpm dlx @tauri-apps/cli@2.13.0 build --no-bundle --features nsh --target "$TARGET" -- --locked
+          test ! -e target
+          cargo build --release --locked --bin conduit --target "$TARGET"
           mkdir "$RUNNER_TEMP/compiled"
-          cp "src-tauri/target/$TARGET/release/$EXECUTABLE" "$RUNNER_TEMP/compiled/$EXECUTABLE"
+          cp "target/$TARGET/release/$EXECUTABLE" "$RUNNER_TEMP/compiled/$EXECUTABLE"
 
-      # `native.conf.json` is what only the native packages have, until `tauri.conf.json` is theirs. `-vv` is for `makensis`.
+      # Tauri's CLI is only a tool: nothing of it is in Conduit. `-vv` is for `makensis`.
       - name: Bundle it
         run: |
-          pnpm dlx @tauri-apps/cli@2.13.0 bundle -vv --no-sign --features nsh --target "$TARGET" --bundles "$BUNDLES" \
-            --config src-tauri/native.conf.json | tee "$RUNNER_TEMP/bundle.log"
+          pnpm dlx @tauri-apps/cli@2.13.0 bundle -vv --no-sign --target "$TARGET" --bundles "$BUNDLES" |
+            tee "$RUNNER_TEMP/bundle.log"
 
-      - name: Check that the installer refuses an old Windows first
+      - name: Check what the installer does first, and that it brings no WebView2
         if: matrix.system == 'windows'
         run: bun ../scripts/release-conduit-packages-minimum.ts "$RUNNER_TEMP/bundle.log"
 
       - name: Check the packages
+        id: check
         run: |
           bun ../scripts/release-conduit-packages.ts "$SYSTEM" "$RUNNER_TEMP/compiled/$EXECUTABLE" \
-            "src-tauri/target/$TARGET/release/bundle"
+            "src-tauri/target/$TARGET/release/bundle" "$RUNNER_TEMP/handover"
+
+      - name: Hand them over
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: conduit-package-${{ matrix.system }}
+          path: ${{ runner.temp }}/handover/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

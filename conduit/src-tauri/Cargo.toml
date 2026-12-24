@@ -5,7 +5,8 @@ edition = "2021"
 build = "build.rs"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+static_vcruntime = "3"
+tauri-winres = "0.3"
 
 [dependencies]
 aes = "0.9"
@@ -21,14 +22,6 @@ rsa = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.11"
-tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
-tauri-plugin-autostart = "2"
-tauri-plugin-dialog = "2"
-tauri-plugin-notification = "2"
-tauri-plugin-process = "2"
-tauri-plugin-shell = "2"
-tauri-plugin-single-instance = "2"
-tauri-plugin-updater = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["time", "rt", "sync", "macros", "net", "io-util", "rt-multi-thread"] }
 tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
@@ -39,79 +32,39 @@ url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 whoami = "2"
 
+# The app and its window, only for the platforms Conduit ships on
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+auto-launch = "0.6"
 irelia = { version = "0.11.2", features = ["rest", "ws"] }
-
-# The native window (feature `nsh`), only for the platforms Conduit ships on
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.minisign-verify]
-version = "0.3"
-optional = true
-
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.nsh-core]
-version = "0.10.1"
-optional = true
-
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.nsh-engine]
-version = "0.10.1"
-default-features = false
-optional = true
-
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.nsh-testing]
-version = "0.10.1"
-default-features = false
-optional = true
-
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.qrcodegen]
-version = "1.8"
-optional = true
-
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.semver]
-version = "1"
-features = ["serde"]
-optional = true
-
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.tempfile]
-version = "3"
-optional = true
-
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.auto-launch]
-version = "0.6"
-optional = true
-
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.notify-rust]
-version = "4"
-optional = true
-
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.tao]
-version = "0.38"
-default-features = false
-optional = true
-
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.tray-icon]
-version = "0.27"
-default-features = false
-optional = true
-
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.time]
-version = "0.3"
-features = ["local-offset", "parsing"]
-optional = true
+minisign-verify = "0.3"
+notify-rust = "4"
+nsh-core = "0.10.1"
+nsh-engine = { version = "0.10.1", default-features = false }
+# Only for `nsh-fixtures`
+nsh-testing = { version = "0.10.1", default-features = false, optional = true }
+qrcodegen = "1.8"
+semver = { version = "1", features = ["serde"] }
+tao = { version = "0.38", default-features = false }
+tempfile = "3"
+time = { version = "0.3", features = ["local-offset", "parsing"] }
+tray-icon = { version = "0.27", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-block2 = { version = "0.6", optional = true }
-flate2 = { version = "1", optional = true }
-libc = { version = "0.2", optional = true }
-nsh-platform-macos = { version = "0.10.1", default-features = false, optional = true }
-osakit = { version = "0.3", features = ["full"], optional = true }
+block2 = "0.6"
+flate2 = "1"
+libc = "0.2"
+nsh-platform-macos = { version = "0.10.1", default-features = false }
+osakit = { version = "0.3", features = ["full"] }
 plist = "1"
-png = { version = "0.18", optional = true }
-tar = { version = "0.4", optional = true }
+png = "0.18"
+tar = "0.4"
 
 [target.'cfg(windows)'.dependencies]
-nsh-platform-windows = { version = "0.10.1", default-features = false, optional = true }
+nsh-platform-windows = { version = "0.10.1", default-features = false }
 windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
+  "Win32_Security",
   "Win32_System_DataExchange",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_LibraryLoader",
@@ -128,45 +81,9 @@ rqrr = { version = "0.9", default-features = false }
 tempfile = "3"
 tokio-test = "0.4"
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-tauri = { version = "2", features = ["test", "unstable"] }
-
 [features]
-custom-protocol = ["tauri/custom-protocol"]
-# `--nsh`: Conduit drawn with NSH, without Tauri or a webview (macOS and Windows)
-nsh = [
-  "dep:auto-launch",
-  "dep:block2",
-  "dep:flate2",
-  "dep:libc",
-  "dep:minisign-verify",
-  "dep:notify-rust",
-  "dep:nsh-core",
-  "dep:nsh-engine",
-  "dep:nsh-platform-macos",
-  "dep:nsh-platform-windows",
-  "dep:osakit",
-  "dep:png",
-  "dep:qrcodegen",
-  "dep:semver",
-  "dep:tao",
-  "dep:tar",
-  "dep:tempfile",
-  "dep:time",
-  "dep:tray-icon",
-]
-# Only for QA, never in a release. `--fixture <state>`: the native window with synthetic data and no network
-nsh-fixtures = ["nsh", "dep:nsh-testing"]
-
-# The updater, without the rest of the app or Tauri
-[[test]]
-name = "signed_packages"
-required-features = ["nsh"]
-
-# What a release has to pass before it's published. An example, so that no build of the app has it.
-[[example]]
-name = "release_preflight"
-required-features = ["nsh"]
+# Only for QA, never in a release. `--fixture <state>`: the window with synthetic data and no network
+nsh-fixtures = ["dep:nsh-testing"]
 
 [[test]]
 name = "native_window"
@@ -178,10 +95,6 @@ required-features = ["nsh-fixtures"]
 
 [[test]]
 name = "fixtures"
-required-features = ["nsh-fixtures"]
-
-[[test]]
-name = "in_tauri"
 required-features = ["nsh-fixtures"]
 
 [[test]]

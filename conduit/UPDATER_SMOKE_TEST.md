@@ -1,78 +1,80 @@
-# Tauri updater smoke test
+# Updater smoke test
 
-Manual end-to-end smoke test for verifying Conduit update detection, prompting, installation, and relaunch behavior.
+How to check that Conduit finds, offers and installs an update, and opens again.
 
-## Prerequisites
+**Never publish a version to try the updater.** Every installed Conduit reads the `latest.json` of the latest GitHub release, so a published version is offered to every user, and no client goes back to an older one. There's no test channel, and no flag or variable to change the address or the key. So the test has two parts: one with synthetic data, at any time, and one with a release that was already going to be published.
 
-- Two release versions are needed:
-  - Version N-1: the already-installed baseline, for example `conduit-v0.1.0`.
-  - Version N: the update target, for example `conduit-v0.1.1`.
-- Tauri updater signing secrets must be configured for the release workflow so updater artifacts and signatures are published.
-- The updater endpoint in `conduit/src-tauri/tauri.conf.json` must point at the GitHub release `latest.json` asset.
-- Use a clean machine or remove any existing Conduit install before starting, so the installed baseline is known.
+| What                                                                                          | Where                                                                                                          | Needs the owner's authorization |
+| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| The tests that CI selects (its step for macOS and Windows in `.github/workflows/conduit.yml`) | Any Mac or Windows, or CI                                                                                      | No                              |
+| `signed_packages` or `cargo test` whole, and the fixtures                                     | A guest: some tests start `osascript` or ask Windows's shell to open a file, and the fixtures open a window    | No                              |
+| `release-conduit.sh --dry-run`                                                                | The Mac that releases. It changes no file, but fetches from GitHub and uses the session of `gh`                | Yes                             |
+| `release-conduit.sh`                                                                          | The same Mac. It runs `cargo test` without filters, so also the tests that start `osascript`, and it publishes | Yes, for that version           |
 
-## Steps
+## With synthetic data
 
-1. Build and install version N-1.
-   - Check out the baseline tag, for example `conduit-v0.1.0`.
-   - Build the Conduit bundle for the target platform.
-   - Install the generated app or installer.
-   - Launch it once and verify the running app reports version `0.1.0`.
+Nothing here is published, signed or installed. In a guest, from `conduit/src-tauri/`:
 
-2. Bump Conduit to version N.
-   - Update `version` in `conduit/src-tauri/tauri.conf.json`, for example from `0.1.0` to `0.1.1`.
-   - Commit the version bump.
+```bash
+cargo test --locked --features nsh-fixtures --test signed_packages
+cargo run --locked --features nsh-fixtures -- --fixture update-flow
+```
 
-3. Push the version N tag.
-   - Create and push the release tag, for example `conduit-v0.1.1`.
+- `signed_packages` checks the manifest, the signatures, the versions and the replacement of an `.app`, with packages made of text and a throwaway key.
+- `update-flow` goes from the offer to the restart, all in memory. The other fixtures of an update are `update-plain`, `update-downloading`, `update-unknown-size`, `update-error`, `update-not-installed`, `update-approval` and `settings-update`. They have no tray, stored data or single instance.
 
-4. Wait for the release workflow to publish.
-   - Confirm the workflow completes successfully.
-   - Open the GitHub release for `conduit-v0.1.1`.
-   - Verify `latest.json` exists in the release assets.
+In `update-flow`:
 
-5. Open the installed version N-1 app.
-   - Launch the already-installed `0.1.0` build.
-   - Verify it detects version `0.1.1` and shows the updater prompt.
+1. The offer has the version, the date and the notes, which scroll.
+2. **Later** closes it, and it doesn't come back by itself. **Check for updates**, in the settings, offers it again.
+3. **Install now** shows the progress of the download and then the installation. The window goes, comes back 5 s later, and the settings say the new version.
 
-6. Verify the updater prompt content.
-   - Confirm the prompt shows the correct update version.
-   - Confirm the prompt shows the expected release date.
-   - Confirm the prompt shows the expected release notes.
+This proves neither the real installer nor the update from a published version.
 
-7. Test dismissing the update.
-   - Click **Later**.
-   - Verify the prompt dismisses.
-   - Verify the prompt does not reappear during the same app session for the same version.
+## With an authorized release
 
-8. Test prompt behavior after restart.
-   - Quit and restart the installed `0.1.0` app.
-   - Verify the updater prompt reappears unless version `0.1.1` was explicitly dismissed according to the current app behavior.
+Only when the owner has decided to publish that version, for its own sake. Here N is that version and N−1 the latest one before it. For the first native version N−1 is 0.3.0, and N is whichever later one the owner says: the publisher refuses 0.3.0 and anything before it.
 
-9. Start installation.
-   - Click **Install now**.
-   - Verify a progress bar appears and advances while the update downloads and installs.
+### Before
 
-10. Verify relaunch.
-    - Wait for the installer to finish.
-    - Verify the app relaunches automatically into the updated build.
+1. Finish the QA of the packages' code in guests, and have CI and `conduit-packages.yml` green on `main`.
+2. In a clean guest of each system, install N−1 from its GitHub release, not from a build. Open it, link a phone, change the language, and turn on starting with the system.
+3. From a Mac, on a clean `main` level with `origin/main` and with `gh` signed in, rehearse it:
 
-11. Verify the running version.
-    - Confirm the relaunched app reports version `0.1.1`.
-    - Restart once more and confirm no update prompt appears for `0.1.1`.
+   ```bash
+   ./scripts/release-conduit.sh --bump minor --dry-run
+   ```
 
-## Fallback validation
+   `--bump` is `patch`, `minor` or `major`, whichever gives N from the latest `conduit-v*` tag. It must end without errors and leave the worktree clean. Check the version, the tag and the notes, which users read in the offer.
 
-If a live updater test cannot be run, manually validate the published `latest.json` release asset before treating the release as update-ready.
+### Publish
 
-1. Download `latest.json` from the GitHub release assets.
-2. Verify `version` matches version N, for example `0.1.1`.
-3. Verify the release date is present and valid.
-4. Verify release notes/body content is present and matches the intended release.
-5. Verify every expected platform entry exists under `platforms`.
-6. For each platform entry, verify:
-   - `url` points to the correct updater artifact in the release.
-   - `signature` is present and non-empty.
-7. Confirm the artifact URLs are downloadable and correspond to the same version as `latest.json`.
+**This offers the version to every user.** The same command without `--dry-run`:
 
-Fallback validation only checks release metadata and signatures. It does not replace a live install/update/relaunch smoke test before shipping to users.
+```bash
+./scripts/release-conduit.sh --bump minor
+```
+
+It sets the version in `package.json`, `Cargo.toml`, `Cargo.lock` and `tauri.conf.json`, writes the notes in `CHANGELOG.md`, runs `cargo check` and the whole `cargo test`, commits, tags and pushes. Then it waits for the `publish` job and checks the release: its notes, its packages and `latest.json`. Don't edit a version or create the tag by hand.
+
+If it fails, it undoes nothing. Before running it again, see whether the tag was pushed: the next version would count from it.
+
+### After
+
+In the guests of step 2, with N−1:
+
+1. Quit it from the tray (**Quit**): closing the window leaves it running, and opening it again would only show it. Open it. It looks for updates by itself and offers N, with its date and notes.
+2. **Later** closes the offer. Quit it from the tray and open it again: it doesn't offer N by itself.
+3. **Settings → Check for updates** offers N again. Then **Install now** shows the progress, and Conduit opens again by itself.
+4. The settings say N, and checking again finds nothing newer.
+5. The code, the linked phone and starting with the system are as they were.
+
+## The first native version
+
+It's the first one after 0.3.0, the last with a webview (`lastClassicVersion` in `scripts/release-conduit-utils.ts`; confirm it before the rehearsal). Besides all of the above:
+
+- The first line of the notes is the one about macOS 14. The script writes it, there and in every native version after, and refuses a release without it. Don't write it by hand.
+- The offer, the progress and the installation are 0.3.0's own, in its webview. The first update that the native window makes is the one after.
+- The language is the system's again, and no version counts as left for later: 0.3.0 kept both in its webview, and nothing reads them. The rest of step 5 stays.
+- 0.3.0 offers it on any system. On macOS 13 or older it would replace the app with one that doesn't open: only the notes say so. On a Windows older than 10 1809 the installer refuses and changes nothing, but 0.3.0 has already closed and has to be opened again.
+- If Conduit was started by the system, it comes back without its window, only in the tray.

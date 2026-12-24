@@ -1,9 +1,11 @@
 import {
   chmodSync,
   cpSync,
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -22,17 +24,19 @@ import {
   checkArchive,
   checkExecutable,
   checkMachO,
+  checkNeeds,
   checkPackages,
   checkPayload,
   checkPe,
   checkVersions,
+  handOver,
   packageNames,
-  withBundleType,
+  receive,
 } from './release-conduit-packages.ts'
+import { findUpdaterPackages } from './release-conduit-utils.ts'
 
 const { version } = config
-const mark = '__TAURI_BUNDLE_TYPE_VAR_UNK'
-const executable = Buffer.from(`compiled ${mark} and the rest`)
+const executable = Buffer.from('compiled and the rest')
 const directories: string[] = []
 /** 0100000c, in decimal: the formatter and the linter want other letters */
 const arm64 = 16_777_228
@@ -51,38 +55,85 @@ function temporary(): string {
   return directory
 }
 
-describe('the executable', () => {
-  test('only changes in the kind of package', () => {
-    const installed = withBundleType(executable)
+function digest(text: string): string {
+  return new Bun.CryptoHasher('sha256').update(text).digest('hex')
+}
 
-    expect(installed.toString()).toBe(executable.toString().replace('_UNK', '_NSS'))
-    expect(executable.includes('_UNK')).toBe(true)
-    checkExecutable(installed, installed)
+/** The same thing said by a job, but for these values */
+function edit(said: string, values: object): string {
+  return JSON.stringify({ ...JSON.parse(said), ...values })
+}
 
-    const other = Buffer.from(installed)
+/** It isn't received, with nothing left to sign */
+function refuse(
+  error: string,
+  said: { macos: string | undefined; windows: string | undefined },
+  { commit, downloads, tag }: { commit: string; downloads: string; tag: string },
+): void {
+  const directory = join(temporary(), 'signing')
 
-    other[0] = 0
+  expect(() => {
+    receive(said, downloads, { commit, directory, tag })
+  }).toThrow(error)
 
-    for (const wrong of [executable, other, installed.subarray(1), Buffer.alloc(0)]) {
-      expect(() => {
-        checkExecutable(wrong, installed)
-      }).toThrow('the package has the executable')
-    }
-  })
+  expect(existsSync(directory)).toBe(false)
+}
 
-  test('has one mark for the kind of package', () => {
+test('the executable is the one that was compiled, to the last byte', () => {
+  checkExecutable(Buffer.from(executable), executable)
+
+  const other = Buffer.from(executable)
+
+  other[0] = 0
+
+  for (const wrong of [other, executable.subarray(1), Buffer.concat([executable, Buffer.alloc(1)]), Buffer.alloc(0)]) {
     expect(() => {
-      withBundleType(Buffer.from('none'))
-    }).toThrow('no mark')
+      checkExecutable(wrong, executable)
+    }).toThrow('the package has the executable')
+  }
+})
 
-    expect(() => {
-      withBundleType(Buffer.from(mark + mark))
-    }).toThrow('more than one mark')
+function readConduit(path: string): string {
+  return readFileSync(join(import.meta.dir, '../conduit/src-tauri', path), 'utf8')
+}
+
+test('Conduit has no webview, and is compiled for the macOS it says', () => {
+  expect(readConduit('Cargo.lock')).not.toMatch(
+    /^name = "(?:tauri|tauri-(?:build|codegen|macros|plugin.*|runtime.*|utils)|webview2.*|wry)"$/m,
+  )
+
+  expect(readConduit('Cargo.lock')).toContain('name = "tao"')
+
+  expect(readConduit('.cargo/config.toml')).toContain(
+    `MACOSX_DEPLOYMENT_TARGET = "${config.bundle.macOS.minimumSystemVersion}"`,
+  )
+
+  expect(config.bundle.macOS.minimumSystemVersion).toBe('14.0')
+
+  expect(config.bundle.windows).toEqual({
+    nsis: { installerHooks: 'nsis/minimum-windows.nsh' },
+    webviewInstallMode: { type: 'skip' },
   })
 })
 
-// A header, a load command that isn't it, and the one with the minimum macOS
-function machO(processor: number, [major, minor, patch] = [11, 0, 0], platform = 1): Buffer {
+/** One more library in a program of `machO` */
+function withLibrary(file: Buffer, path: string, load = 12): Buffer {
+  const command = Buffer.alloc(24 + Math.ceil((path.length + 1) / 8) * 8)
+
+  command.writeUInt32LE(load, 0)
+  command.writeUInt32LE(command.length, 4)
+  command.writeUInt32LE(24, 8)
+  command.write(path, 24, 'latin1')
+
+  const result = Buffer.concat([file, command])
+
+  result.writeUInt32LE(file.readUInt32LE(16) + 1, 16)
+
+  return result
+}
+
+// A header, a load command that isn't it, the one with the minimum macOS, and a library
+function machO(processor: number, [major, minor, patch] = [14, 0, 0], platform = 1): Buffer {
   const file = Buffer.alloc(72)
 
   file.writeUInt32LE(4_277_009_103, 0)
@@ -95,7 +146,7 @@ function machO(processor: number, [major, minor, patch] = [11, 0, 0], platform =
   file.writeUInt32LE(platform, 56)
   file.writeUInt32LE(major * 0x1_00_00 + minor * 0x1_00 + patch, 60)
 
-  return file
+  return withLibrary(file, '/usr/lib/libSystem.B.dylib')
 }
 
 describe('the macOS executable', () => {
@@ -103,21 +154,21 @@ describe('the macOS executable', () => {
     checkMachO(machO(arm64))
 
     for (const [found, major, minor, patch, platform] of [
-      ['macOS 11.1', 11, 1, 0, 1],
-      ['macOS 11.0.1', 11, 0, 1, 1],
-      ['macOS 14.0', 14, 0, 0, 1],
-      ['another system 11.0', 11, 0, 0, 2],
+      ['macOS 14.1', 14, 1, 0, 1],
+      ['macOS 14.0.1', 14, 0, 1, 1],
+      ['macOS 11.0', 11, 0, 0, 1],
+      ['another system 14.0', 14, 0, 0, 2],
     ] as const) {
       expect(() => {
         checkMachO(machO(arm64, [major, minor, patch], platform))
-      }).toThrow(`what the executable is for: ["${found}"]. Expected: ["macOS 11.0"]`)
+      }).toThrow(`what the executable is for: ["${found}"]. Expected: ["macOS 14.0"]`)
     }
 
     const none = machO(arm64)
-    const two = Buffer.concat([none, none.subarray(48)])
+    const two = Buffer.concat([none, none.subarray(48, 72)])
 
     none.writeUInt32LE(27, 48)
-    two.writeUInt32LE(3, 16)
+    two.writeUInt32LE(4, 16)
 
     for (const wrong of [none, two]) {
       expect(() => {
@@ -129,6 +180,27 @@ describe('the macOS executable', () => {
       checkMachO(machO(0x01_00_00_07))
     }).toThrow("isn't for arm64")
   })
+
+  test('opens with no webview, however it asks for it', () => {
+    const webkit = '/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit'
+
+    // As NSH has it, for a component Conduit doesn't use
+    checkMachO(Buffer.concat([machO(arm64), Buffer.from(webkit)]))
+
+    for (const load of [12, 32, 2_147_483_672, 2_147_483_679, 2_147_483_683]) {
+      expect(() => {
+        checkMachO(withLibrary(machO(arm64), webkit, load))
+      }).toThrow(`the webview the executable opens with: ["${webkit}"]`)
+    }
+
+    const alone = machO(arm64)
+
+    alone.writeUInt32LE(2, 16)
+
+    expect(() => {
+      checkMachO(alone)
+    }).toThrow('read wrong')
+  })
 })
 
 function pe(machine: number): Buffer {
@@ -139,6 +211,71 @@ function pe(machine: number): Buffer {
   header.writeUInt16LE(machine, 0x44)
 
   return header
+}
+
+/** A program of one section, which has the names of its libraries, and a list of resources with these types and ids */
+function program({
+  imports = ['kernel32.dll', 'api-ms-win-crt-heap-l1-1-0.dll'],
+  later = [],
+  manifest = 'Microsoft.Windows.Common-Controls',
+  resources = [
+    [14, 32_512],
+    [16, 1],
+    [24, 1],
+  ],
+}: {
+  imports?: string[]
+  later?: string[]
+  manifest?: string
+  resources?: [number, number][]
+}): Buffer {
+  const file = Buffer.alloc(5120)
+  // Where it is in the file, and once it's loaded
+  const [raw, address] = [1024, 12_288]
+  let text = 2560
+
+  pe(0x86_64).copy(file)
+  file.writeUInt16LE(1, 0x46)
+  file.writeUInt16LE(240, 0x54)
+  file.writeUInt32LE(address, 0x58 + 240 + 12)
+  file.writeUInt32LE(4096, 0x58 + 240 + 16)
+  file.writeUInt32LE(raw, 0x58 + 240 + 20)
+
+  for (const [index, start, names, size, name] of [
+    [1, 0, imports, 20, 12],
+    [13, 1024, later, 32, 4],
+  ] as const) {
+    if (names.length > 0) {
+      file.writeUInt32LE(address + start, 0x58 + 112 + index * 8)
+    }
+
+    for (const [at, library] of names.entries()) {
+      file.writeUInt32LE(address + text, raw + start + at * size + name)
+      file.write(`${library}\0`, raw + text, 'latin1')
+      text += library.length + 1
+    }
+  }
+
+  file.write(manifest, raw + text, 'latin1')
+
+  if (resources.length > 0) {
+    const root = raw + 2048
+
+    file.writeUInt32LE(address + 2048, 0x58 + 112 + 16)
+    file.writeUInt16LE(resources.length, root + 14)
+
+    for (const [index, [type, id]] of resources.entries()) {
+      const under = 256 + index * 0x20
+
+      file.writeUInt32LE(type, root + 16 + index * 8)
+      file.writeUInt32LE(0x80_00_00_00 + under, root + 20 + index * 8)
+      file.writeUInt16LE(1, root + under + 14)
+      file.writeUInt32LE(id, root + under + 16)
+      file.writeUInt32LE(0x80_00_00_00 + 512, root + under + 20)
+    }
+  }
+
+  return file
 }
 
 function list(...paths: string[]): string {
@@ -167,6 +304,44 @@ describe('the Windows programs', () => {
     ] as const) {
       expect(() => {
         checkPe(file, 'x64', 'it')
+      }).toThrow(error)
+    }
+  })
+
+  test('need nothing that a Windows may not have, and have their icon and manifest', () => {
+    checkNeeds(program({}))
+    checkNeeds(program({ later: ['dwmapi.dll'] }))
+
+    for (const library of ['VCRUNTIME140.dll', 'vcruntime140_1.dll', 'MSVCP140.dll', 'CONCRT140.dll', 'WebView2Loader.dll']) {
+      for (const wrong of [
+        { imports: ['kernel32.dll', library] },
+        { imports: [library, 'kernel32.dll'] },
+        { later: [library] },
+      ]) {
+        expect(() => {
+          checkNeeds(program(wrong))
+        }).toThrow(`may not have: ["${library}"]`)
+      }
+    }
+
+    for (const [error, wrong] of [
+      ['imports nothing', { imports: [] }],
+      ['no resources', { resources: [] }],
+      ['no icon 32512', { resources: [[24, 1]] }],
+      [
+        'no icon 32512',
+        {
+          resources: [
+            [14, 1],
+            [24, 1],
+          ],
+        },
+      ],
+      ['no manifest', { resources: [[14, 32_512]] }],
+      ['Common Controls', { manifest: 'another' }],
+    ] satisfies [string, Parameters<typeof program>[0]][]) {
+      expect(() => {
+        checkNeeds(program(wrong))
       }).toThrow(error)
     }
   })
@@ -211,6 +386,18 @@ describe('the Windows programs', () => {
         checkPayload(list(...wrong))
       }).toThrow('what the installer has')
     }
+
+    // What the installer would bring, download with, or leave for the app
+    for (const wrong of [
+      String.raw`$PLUGINSDIR\NSISdl.dll`,
+      String.raw`$TEMP\MicrosoftEdgeWebview2Setup.exe`,
+      String.raw`$PLUGINSDIR\MicrosoftEdgeWebView2RuntimeInstaller.exe`,
+      'WebView2Loader.dll',
+    ]) {
+      expect(() => {
+        checkPayload(list(own, `Path = ${wrong}`, 'Path = conduit.exe', 'Path = uninstall.exe'))
+      }).toThrow('what the installer has for WebView2')
+    }
   })
 })
 
@@ -246,6 +433,259 @@ test('there is no other package', () => {
   }
 })
 
+describe('the packages, from the jobs that make them to the one that signs them', () => {
+  const tag = `conduit-v${version}`
+  const commit = 'a'.repeat(40)
+  const dmg = `Shoma.Conduit_${version}_aarch64.dmg`
+  const macos = 'Shoma.Conduit_aarch64.app.tar.gz'
+  const windows = `Shoma.Conduit_${version}_x64-setup.exe`
+  const targets = { macos: 'aarch64-apple-darwin', windows: 'x86_64-pc-windows-msvc' }
+  const places = [
+    ['macos', dmg],
+    ['macos', macos],
+    ['windows', windows],
+  ] as const
+
+  /** What a job says of what it leaves in `directory`. Each package has its own name in it. */
+  const make = (
+    system: 'macos' | 'windows',
+    { directory = join(temporary(), 'made'), from = commit, target }: { directory?: string; from?: string; target?: string },
+  ): string => {
+    const bundle = temporary()
+    const names = packageNames[system]
+
+    for (const name of names) {
+      mkdirSync(join(bundle, name, '..'), { recursive: true })
+      writeFileSync(join(bundle, name), name)
+    }
+
+    return handOver(system, { bundle, commit: from, digests: names.map(digest), directory, target })
+  }
+
+  /** What each job left, in its own directory, as it's downloaded */
+  const download = (): { downloads: string; said: { macos: string; windows: string } } => {
+    const downloads = temporary()
+    const [first, second] = (['macos', 'windows'] as const).map((system) => {
+      return make(system, { directory: join(downloads, system), target: targets[system] })
+    })
+
+    return { downloads, said: { macos: first ?? '', windows: second ?? '' } }
+  }
+
+  test('arrive with the names they are published with', () => {
+    const { downloads, said } = download()
+    const directory = join(temporary(), 'signing')
+
+    receive(said, downloads, { commit, directory, tag })
+
+    const names = readdirSync(directory)
+
+    expect(names.toSorted()).toEqual([dmg, macos, windows].toSorted())
+    expect(findUpdaterPackages([...names, `${macos}.sig`, `${windows}.sig`, 'latest.json'], version).errors).toEqual([])
+
+    // Which one each is
+    expect(readFileSync(join(directory, dmg)).toString()).toEndWith('.dmg')
+    expect(readFileSync(join(directory, macos)).toString()).toEndWith('.app.tar.gz')
+    expect(readFileSync(join(directory, windows)).toString()).toEndWith('-setup.exe')
+
+    // Only new, so there's nothing else in it
+    expect(() => {
+      receive(said, downloads, { commit, directory, tag })
+    }).toThrow('EEXIST')
+  })
+
+  test("aren't handed over if they changed since they were checked", () => {
+    const bundle = temporary()
+    const [name = ''] = packageNames.windows
+
+    mkdirSync(join(bundle, 'nsis'))
+    writeFileSync(join(bundle, name), 'another')
+
+    expect(() => {
+      handOver('windows', {
+        bundle,
+        commit,
+        digests: [digest(name)],
+        directory: join(temporary(), 'made'),
+        target: targets.windows,
+      })
+    }).toThrow('changed as it was checked')
+  })
+
+  test("aren't handed over, nor anything said of them, if they were compiled for something else", () => {
+    for (const [system, target] of [
+      ['macos', undefined],
+      ['macos', ''],
+      ['macos', targets.windows],
+      ['macos', 'x86_64-apple-darwin'],
+      ['windows', undefined],
+      ['windows', targets.macos],
+      ['windows', 'x86_64-pc-windows-gnu'],
+      ['windows', `${targets.windows} `],
+    ] as const) {
+      const directory = join(temporary(), 'made')
+
+      expect(() => {
+        make(system, { directory, target })
+      }).toThrow(`compiled for ${target ?? 'an unknown target'}, not ${targets[system]}`)
+
+      expect(existsSync(directory)).toBe(false)
+    }
+  })
+
+  test('have nothing missing, added, changed or in the place of another', () => {
+    const wrongs: [string, (downloads: string) => void][] = [
+      ...places.flatMap(([system, name]): [string, (downloads: string) => void][] => {
+        const elsewhere = system === 'macos' ? 'windows' : 'macos'
+
+        return [
+          [
+            `the packages received from the ${system} job`,
+            (downloads): void => {
+              rmSync(join(downloads, system, name))
+            },
+          ],
+          [
+            'job made',
+            (downloads): void => {
+              writeFileSync(join(downloads, system, name), 'another')
+            },
+          ],
+          [
+            `${name} is a link`,
+            (downloads): void => {
+              const other = join(temporary(), 'other')
+
+              renameSync(join(downloads, system, name), other)
+              symlinkSync(other, join(downloads, system, name))
+            },
+          ],
+          [
+            `${name} is a link`,
+            (downloads): void => {
+              linkSync(join(downloads, system, name), join(temporary(), 'other'))
+            },
+          ],
+          [
+            `${name} is a link, or not a file`,
+            (downloads): void => {
+              rmSync(join(downloads, system, name))
+              mkdirSync(join(downloads, system, name))
+            },
+          ],
+          // The same name and bytes, which together would be one file
+          [
+            `the packages received from the ${elsewhere} job`,
+            (downloads): void => {
+              cpSync(join(downloads, system, name), join(downloads, elsewhere, name))
+            },
+          ],
+          [
+            'the packages received from the macos job',
+            (downloads): void => {
+              renameSync(join(downloads, system, name), join(downloads, elsewhere, name))
+            },
+          ],
+        ]
+      }),
+      ...(['macos', 'windows'] as const).flatMap((system): [string, (downloads: string) => void][] => {
+        return [
+          ...['SHA256SUMS', `${macos}.sig`, 'latest.json', '.hidden'].map((name): [string, (downloads: string) => void] => {
+            return [
+              `the packages received from the ${system} job`,
+              (downloads): void => {
+                writeFileSync(join(downloads, system, name), '')
+              },
+            ]
+          }),
+          [
+            `${system} is a link`,
+            (downloads): void => {
+              const other = join(temporary(), 'other')
+
+              renameSync(join(downloads, system), other)
+              symlinkSync(other, join(downloads, system))
+            },
+          ],
+          [
+            `${system} is a link, or not a directory`,
+            (downloads): void => {
+              rmSync(join(downloads, system), { recursive: true })
+              writeFileSync(join(downloads, system), '')
+            },
+          ],
+          [
+            'the downloads',
+            (downloads): void => {
+              rmSync(join(downloads, system), { recursive: true })
+            },
+          ],
+        ]
+      }),
+      [
+        'the downloads',
+        (downloads): void => {
+          mkdirSync(join(downloads, 'linux'))
+        },
+      ],
+      [
+        'job made',
+        (downloads): void => {
+          renameSync(join(downloads, 'macos', dmg), join(downloads, 'swap'))
+          renameSync(join(downloads, 'macos', macos), join(downloads, 'macos', dmg))
+          renameSync(join(downloads, 'swap'), join(downloads, 'macos', macos))
+        },
+      ],
+      [
+        'the packages received from the macos job',
+        (downloads): void => {
+          renameSync(join(downloads, 'macos'), join(downloads, 'swap'))
+          renameSync(join(downloads, 'windows'), join(downloads, 'macos'))
+          renameSync(join(downloads, 'swap'), join(downloads, 'windows'))
+        },
+      ],
+    ]
+
+    for (const [error, spoil] of wrongs) {
+      const { downloads, said } = download()
+
+      spoil(downloads)
+      refuse(error, said, { commit, downloads, tag })
+    }
+  })
+
+  test('are of this version, this commit and their own system', () => {
+    const { downloads, said } = download()
+    const other = 'b'.repeat(40)
+
+    for (const [error, wrong] of [
+      ['the macos job said nothing', { ...said, macos: undefined }],
+      ['the windows job said nothing', { ...said, windows: '' }],
+      ['target is x86_64-pc-windows-msvc, not aarch64-apple-darwin', { macos: said.windows, windows: said.macos }],
+      ['target is x86_64-pc-windows-msvc, not aarch64-apple-darwin', { ...said, macos: said.windows }],
+      ['target is aarch64-apple-darwin, not x86_64-pc-windows-msvc', { ...said, windows: said.macos }],
+      ['target is x86_64-apple-darwin', { ...said, macos: edit(said.macos, { target: 'x86_64-apple-darwin' }) }],
+      ['target is x86_64-pc-windows-gnu', { ...said, windows: edit(said.windows, { target: 'x86_64-pc-windows-gnu' }) }],
+      ['version is 0.0.1', { ...said, windows: edit(said.windows, { version: '0.0.1' }) }],
+      [`the macos job made: commit is ${other}`, { ...said, macos: make('macos', { from: other, target: targets.macos }) }],
+      [
+        `the windows job made: commit is ${other}`,
+        { ...said, windows: make('windows', { from: other, target: targets.windows }) },
+      ],
+      ['job made undefined', { ...said, windows: edit(said.windows, { digests: undefined }) }],
+      ['job made []', { ...said, macos: edit(said.macos, { digests: [] }) }],
+    ] as const) {
+      refuse(error, wrong, { commit, downloads, tag })
+    }
+
+    refuse(`commit is ${commit}, not ${other}`, said, { commit: other, downloads, tag })
+
+    for (const wrong of ['conduit-v0.0.1', version, `v${version}`, `${tag}-rc.1`, 'main', '']) {
+      refuse("isn't the tag of Conduit", said, { commit, downloads, tag: wrong })
+    }
+  })
+})
+
 // `plutil` and the modes are only there
 describe.if(process.platform === 'darwin')('the app', () => {
   const info = {
@@ -254,7 +694,7 @@ describe.if(process.platform === 'darwin')('the app', () => {
     CFBundleIdentifier: 'com.shoma.conduit',
     CFBundleShortVersionString: version,
     CFBundleVersion: version,
-    LSMinimumSystemVersion: '10.13',
+    LSMinimumSystemVersion: '14.0',
   }
 
   function makeApp(): string {
@@ -436,25 +876,49 @@ describe.if(process.platform === 'darwin')('the app', () => {
   })
 })
 
-// `build.rs` on its own, with an empty `tauri_build`
+// `build.rs` on its own, with nothing in what it calls for Windows
 describe.if(Bun.which('rustc') !== null)('what may be compiled', () => {
-  const nsh = { CARGO_FEATURE_NSH: '1' }
-  const fixtures = { ...nsh, CARGO_FEATURE_NSH_FIXTURES: '1' }
+  const fixtures = { CARGO_FEATURE_NSH_FIXTURES: '1' }
   const packages = { CONDUIT_NATIVE_PACKAGE: '1' }
   const signs = { TAURI_SIGNING_PRIVATE_KEY: 'synthetic' }
-  const needsNsh = 'needs the `nsh` feature'
   const onlyForQa = 'only for QA'
 
-  test('is only the native window without fixtures for a package, and no fixtures for a signed build', () => {
+  test('is only the app without fixtures for a package or a signed build', () => {
     const directory = temporary()
     const script = join(directory, 'script.exe')
-    const source = join(import.meta.dir, '../conduit/src-tauri/build.rs')
+    const root = join(import.meta.dir, '../conduit/src-tauri')
 
-    writeFileSync(join(directory, 'tauri_build.rs'), 'pub fn build() {}')
+    writeFileSync(join(directory, 'static_vcruntime.rs'), 'pub fn metabuild() { println!("the runtime is in it") }')
+
+    writeFileSync(
+      join(directory, 'tauri_winres.rs'),
+      `pub struct WindowsResource;
+       impl WindowsResource {
+         pub fn new() -> Self { Self }
+         pub fn set_icon_with_id(&mut self, path: &str, id: &str) -> &mut Self { println!("icon {path} {id}"); self }
+         pub fn set_manifest(&mut self, text: &str) -> &mut Self { println!("manifest {}", text.contains("Common-Controls")); self }
+         pub fn set(&mut self, name: &str, value: &str) -> &mut Self { println!("{name}: {value}"); self }
+         pub fn compile_for_everything(&self) -> Result<(), String> { println!("for everything"); Ok(()) }
+       }`,
+    )
 
     for (const args of [
-      ['--crate-type', 'rlib', '--out-dir', directory, join(directory, 'tauri_build.rs')],
-      ['--edition', '2021', '-L', directory, '--extern', 'tauri_build', '-o', script, source],
+      ...['static_vcruntime', 'tauri_winres'].map((name) => {
+        return ['--crate-type', 'rlib', '--out-dir', directory, join(directory, `${name}.rs`)]
+      }),
+      [
+        '--edition',
+        '2021',
+        '-L',
+        directory,
+        '--extern',
+        'static_vcruntime',
+        '--extern',
+        'tauri_winres',
+        '-o',
+        script,
+        join(root, 'build.rs'),
+      ],
     ]) {
       const { exitCode, stderr } = Bun.spawnSync(['rustc', ...args], { cwd: directory })
 
@@ -463,26 +927,39 @@ describe.if(Bun.which('rustc') !== null)('what may be compiled', () => {
     }
 
     for (const [system, env, error] of [
-      ['macos', { ...packages, ...nsh }, null],
-      ['windows', { ...packages, ...nsh }, null],
-      ['macos', packages, needsNsh],
-      ['windows', packages, needsNsh],
-      ['linux', { ...packages, ...nsh }, needsNsh],
+      ['macos', packages, null],
+      ['windows', packages, null],
+      ['linux', packages, 'only for macOS or Windows'],
       ['macos', { ...packages, ...fixtures }, onlyForQa],
+      ['windows', { ...packages, ...fixtures }, onlyForQa],
       ['macos', { ...packages, ...signs, ...fixtures }, onlyForQa],
-      ['macos', { ...packages, ...signs, ...nsh }, null],
-      // Without the signal, as before
+      ['macos', { ...packages, ...signs }, null],
+      // Without the signal
       ['macos', fixtures, null],
       ['macos', { ...fixtures, CONDUIT_NATIVE_PACKAGE: '', TAURI_SIGNING_PRIVATE_KEY: '' }, null],
       ['macos', { ...signs, ...fixtures }, onlyForQa],
       ['macos', signs, null],
-      ['linux', nsh, null],
+      ['linux', {}, null],
     ] as const) {
-      const { exitCode, stderr, stdout } = Bun.spawnSync([script], { env: { CARGO_CFG_TARGET_OS: system, ...env } })
+      const { exitCode, stderr, stdout } = Bun.spawnSync([script], { cwd: root, env: { CARGO_CFG_TARGET_OS: system, ...env } })
+      const said = stdout.toString()
 
       expect(stderr.toString()).toContain(error ?? '')
       expect(exitCode === 0).toBe(error === null)
-      expect(stdout.toString()).toContain('cargo:rerun-if-env-changed=CONDUIT_NATIVE_PACKAGE\n')
+      expect(said).toContain('cargo:rerun-if-env-changed=CONDUIT_NATIVE_PACKAGE\n')
+      expect(said.includes('cargo:rustc-cfg=native_window\n')).toBe(system !== 'linux')
+
+      for (const line of [
+        'icon icons/icon.ico 32512',
+        'manifest true',
+        'ProductName: Shoma Conduit',
+        'FileDescription: Shoma Conduit',
+        'CompanyName: shoma',
+        'for everything',
+        'the runtime is in it',
+      ]) {
+        expect(said.includes(`${line}\n`)).toBe(system === 'windows' && error === null)
+      }
     }
   }, 60_000)
 })

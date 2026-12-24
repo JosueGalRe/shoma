@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { describe, expect, spyOn, test } from 'bun:test'
@@ -15,9 +16,12 @@ import {
   generateChangelogEntry,
   groupChangelogCommits,
   insertChangelogEntry,
+  lastClassicVersion,
+  macosNotice,
   parseConduitTag,
   planVersionFileUpdates,
-  releaseJobs,
+  releaseJobsOf,
+  releaseNotes,
   validateLatestJson,
 } from './release-conduit-utils.ts'
 
@@ -37,30 +41,21 @@ interface FakeCliDeps {
 
 type CannedOutput = { exitCode: number; stderr?: string; stdout?: string }
 
-const workflow = [
-  'name: Build Conduit',
-  'on:',
-  '  push:',
-  '    tags:',
-  "      - 'conduit-v*'",
-  'jobs:',
-  '  release:',
-  `    runs-on: \${{ matrix.platform }}`,
-  '    strategy:',
-  '      matrix:',
-  '        include:',
-  "          - platform: 'macos-latest'",
-  "            args: '--target aarch64-apple-darwin'",
-  "          - platform: 'windows-latest'",
-  "            args: '--target x86_64-pc-windows-msvc --bundles nsis'",
-  '    steps: []',
-].join('\n')
+const workflowPath = '.github/workflows/conduit.yml'
+const buildPath = '.github/workflows/conduit-packages.yml'
+
+const repoFile = (path: string): string => {
+  return readFileSync(join(import.meta.dir, '..', path), 'utf8')
+}
+
+const realWorkflow = repoFile(workflowPath)
+const realBuild = repoFile(buildPath)
 
 const commandKey = (command: string, args: string[]): string => `${command} ${args.join(' ')}`
 
 
 const releaseSha = 'abcdef1234567890'
-const [macosJob, windowsJob] = releaseJobs
+const [macosJob = '', windowsJob = ''] = releaseJobsOf('0.1.17')
 
 const releaseRun = {
   conclusion: null,
@@ -152,7 +147,8 @@ const releaseViewOf = (assets: string[]): string => {
   })
 }
 
-const viewCommand = 'gh release view conduit-v0.1.17 --repo JosueGalRe/shoma --json tagName,isDraft,isPrerelease,assets,url'
+const viewCommand =
+  'gh release view conduit-v0.1.17 --repo JosueGalRe/shoma --json tagName,isDraft,isPrerelease,assets,url,body'
 const downloadCommand = (name: string): string => {
   return `gh release download conduit-v0.1.17 --repo JosueGalRe/shoma --pattern ${name} --output -`
 }
@@ -162,6 +158,7 @@ const downloadCommands = ['latest.json', `${macosPackage}.sig`, `${windowsPackag
 const createFakeCliDeps = (overrides?: {
   env?: Record<string, string | undefined>
   outputs?: Record<string, CannedOutput | CannedOutput[]>
+  build?: string
   workflow?: string
 }): FakeCliDeps => {
   const calls: CommandCall[] = []
@@ -202,7 +199,9 @@ const createFakeCliDeps = (overrides?: {
     calls,
     deps: {
       env: overrides?.env ?? {},
-      exists: (path) => path === '.github/workflows/conduit.yml',
+      exists: (path) => {
+        return path === workflowPath || path === buildPath
+      },
       readText: (path) => {
         events.push(`read:${path}`)
 
@@ -212,8 +211,12 @@ const createFakeCliDeps = (overrides?: {
           return written
         }
 
-        if (path === '.github/workflows/conduit.yml') {
-          return overrides?.workflow ?? workflow
+        if (path === workflowPath) {
+          return overrides?.workflow ?? realWorkflow
+        }
+
+        if (path === buildPath) {
+          return overrides?.build ?? realBuild
         }
 
         if (path === 'conduit/src-tauri/tauri.conf.json') {
@@ -956,11 +959,8 @@ describe('release CLI real mode', () => {
         'write:conduit/CHANGELOG.md',
         'run:pnpm exec vp fmt conduit/src-tauri/tauri.conf.json conduit/CHANGELOG.md',
         'run:cargo update -w cwd=conduit/src-tauri',
-        'run:pnpm --filter @shoma/conduit typecheck',
-        'run:pnpm --filter @shoma/conduit test',
-        'run:pnpm --filter @shoma/conduit build:frontend',
-        'run:cargo check --manifest-path conduit/src-tauri/Cargo.toml',
-        'run:cargo test --manifest-path conduit/src-tauri/Cargo.toml',
+        'run:cargo check cwd=conduit/src-tauri',
+        'run:cargo test cwd=conduit/src-tauri',
         'run:git add conduit/package.json conduit/src-tauri/Cargo.toml conduit/src-tauri/tauri.conf.json conduit/CHANGELOG.md conduit/src-tauri/Cargo.lock',
         'run:git commit -m chore(conduit): release v0.1.17',
         'run:git tag -a conduit-v0.1.17 -m Conduit v0.1.17',
@@ -982,7 +982,7 @@ describe('release CLI real mode', () => {
   test('stops on first failed strict check before commit tag or push', () => {
     const fake = createFakeCliDeps({
       outputs: {
-        'pnpm --filter @shoma/conduit build:frontend': { exitCode: 1, stderr: 'frontend build failed\n' },
+        'cargo check': { exitCode: 1, stderr: 'it does not compile\n' },
       },
     })
     const consoleCapture = captureConsole()
@@ -993,14 +993,12 @@ describe('release CLI real mode', () => {
         return commandKey(call.command, call.args)
       })
 
-      expect(consoleCapture.errors.join('\n')).toContain('Error: pnpm --filter @shoma/conduit build:frontend failed with exit code 1')
+      expect(consoleCapture.errors.join('\n')).toContain('Error: cargo check failed with exit code 1')
       expect(consoleCapture.errors.join('\n')).toContain('stdout excerpt:\n(empty)')
-      expect(consoleCapture.errors.join('\n')).toContain('stderr excerpt:\nfrontend build failed')
+      expect(consoleCapture.errors.join('\n')).toContain('stderr excerpt:\nit does not compile')
       expect(consoleCapture.errors.join('\n')).toContain('git status --short:')
-      expect(commands).toContain('pnpm --filter @shoma/conduit typecheck')
-      expect(commands).toContain('pnpm --filter @shoma/conduit test')
-      expect(commands).toContain('pnpm --filter @shoma/conduit build:frontend')
-      expect(commands).not.toContain('cargo check --manifest-path conduit/src-tauri/Cargo.toml')
+      expect(commands).toContain('cargo check')
+      expect(commands).not.toContain('cargo test')
       expect(commands).not.toContain('git add -A')
       expect(commands).not.toContain('git commit -m chore(conduit): release v0.1.17')
       expect(commands).not.toContain('git tag -a conduit-v0.1.17 -m Conduit v0.1.17')
@@ -1054,12 +1052,6 @@ const runCli = (args: string[], fake: FakeCliDeps): { exitCode: number; output: 
     consoleCapture.restore()
   }
 }
-
-const repoFile = (path: string): string => {
-  return readFileSync(join(import.meta.dir, '..', path), 'utf8')
-}
-
-const realWorkflow = repoFile('.github/workflows/conduit.yml')
 
 const verifyWith = (outputs: Record<string, CannedOutput | CannedOutput[]>): { exitCode: number; output: string } => {
   return runCli(['--bump', 'patch'], createFakeCliDeps({ outputs }))
@@ -1226,7 +1218,7 @@ describe('release jobs that take a while', () => {
   ])('gives up at the limit with %s', (_, answer) => {
     const { asked, result } = followRun(answer)
 
-    expect(asked).toBe(180)
+    expect(asked).toBe(900)
     expect(result).toContain('Timed out waiting for GitHub Actions release jobs to complete')
   })
 
@@ -1263,89 +1255,257 @@ describe('release jobs that take a while', () => {
   })
 })
 
-const preflight = (text: string): string => {
-  const { exitCode, output } = runCli(['--bump', 'patch', '--dry-run'], createFakeCliDeps({ workflow: text }))
+/** What comes of the run of a version, as GitHub tells it each time */
+const followVersion = (version: string, ...answers: string[]): string => {
+  const fake = withVersion(version, { body: macosNotice, notes: macosNotice })
+
+  fake.outputs.set(
+    jobsCommand,
+    answers.map((stdout) => {
+      return { exitCode: 0, stdout }
+    }),
+  )
+
+  const { exitCode, output } = runCli(['--bump', 'minor'], fake)
 
   return exitCode === 0 ? 'ok' : output
 }
 
-type MatrixEntry = Record<string, unknown>
+describe('the jobs of each version', () => {
+  const native = bumpVersion(lastClassicVersion, 'minor')
+  const classicJobs = [macosJob, windowsJob]
+  const publishers = ['ci', 'packages / packages (macos-latest, macos)', 'publish']
 
-/** GitHub names the jobs by the values in this order */
-const entry = (platform: string, args: string): MatrixEntry => {
-  return Object.fromEntries([
-    ['platform', platform],
-    ['args', args],
-  ])
-}
+  test('are two up to the last classic one, and one since', () => {
+    for (const version of ['0.1.17', '0.2.2', lastClassicVersion]) {
+      expect(releaseJobsOf(version)).toEqual(classicJobs)
+      expect(verify(version, {})).toBe('ok')
+      expect(verify(version, { jobs: publishers })).toContain(`ended without: ${macosJob}, ${windowsJob}`)
+    }
 
-const macosBuild = entry('macos-latest', '--target aarch64-apple-darwin')
-const windowsBuild = entry('windows-latest', '--target x86_64-pc-windows-msvc --bundles nsis')
-const { jobs: realJobs, ...realRest } = Object(Bun.YAML.parse(realWorkflow))
-const { release: realReleaseJob, ...realOtherJobs } = realJobs
+    for (const version of [bumpVersion(lastClassicVersion, 'patch'), native, '1.0.0']) {
+      expect(releaseJobsOf(version)).toEqual(['publish'])
+      expect(verify(version, { body: macosNotice, jobs: publishers, notes: macosNotice })).toBe('ok')
 
-/** The job that publishes, as it is but for its matrix and the `changes` */
-const releaseJobWith = (include: MatrixEntry[], changes: Record<string, unknown> = {}): Record<string, unknown> => {
-  return { ...realReleaseJob, strategy: { ...realReleaseJob.strategy, matrix: { include } }, ...changes }
-}
-
-/** The workflow of this repo with these jobs in that order, next to any others it has. YAML takes JSON. */
-const workflowWith = (jobs: Record<string, unknown>, changes: Record<string, unknown> = {}): string => {
-  return JSON.stringify({ ...realRest, ...changes, jobs: { ...realOtherJobs, ...jobs } })
-}
-
-describe('release workflow', () => {
-  const refusal = 'Conduit release matrix must be exactly macOS arm64 plus Windows x64 NSIS'
-  const right = releaseJobWith([macosBuild, windowsBuild])
-  // The matrix of a CI that builds the same targets, which are the right ones, and one more
-  const native = releaseJobWith([windowsBuild, macosBuild, { platform: 'ubuntu-latest' }])
-
-  test('takes the one of this repo', () => {
-    expect(preflight(realWorkflow)).toBe('ok')
-  })
-
-  test('takes another matrix before or after the one that publishes', () => {
-    for (const other of [native, right]) {
-      expect(preflight(workflowWith({ native: other, release: right }))).toBe('ok')
-      expect(preflight(workflowWith({ release: right, verify: other }))).toBe('ok')
+      expect(verify(version, { body: macosNotice, jobs: classicJobs, notes: macosNotice })).toContain('ended without: publish')
     }
   })
 
-  test('takes the two platforms in any order', () => {
-    expect(preflight(workflowWith({ release: releaseJobWith([windowsBuild, macosBuild]) }))).toBe('ok')
+  test('are waited for while the packages are made, and fail with them', () => {
+    const making = runJson('in_progress', {
+      conclusion: '',
+      name: 'packages / packages (macos-latest, macos)',
+      status: 'in_progress',
+    })
+
+    expect(followVersion(native, making, making, jobsJson({ name: 'publish' }))).toBe('ok')
+
+    // GitHub skips it if what it needs fails
+    for (const conclusion of ['skipped', 'failure', 'cancelled', 'timed_out']) {
+      expect(followVersion(native, making, jobsJson({ conclusion, name: 'publish' }))).toContain(
+        'release run 12345 failed: publish',
+      )
+    }
+
+    expect(followVersion(native, jobsJson({ name: 'publish' }, { name: 'publish' }))).toContain('found 2')
+    expect(followVersion(native, jobsJson({ name: 'packages / publish' }))).toContain('ended without: publish')
+  })
+})
+
+type Step = Record<string, unknown>
+
+/** The parts of a workflow, as they're in it, with nothing for those it doesn't have */
+const record = (value: unknown): Record<string, unknown> => {
+  return Object(value)
+}
+
+const steps = (job: unknown): Step[] => {
+  const list = record(job).steps
+
+  return Array.isArray(list) ? list.map(record) : []
+}
+
+const preflight = ({ build, workflow }: { build?: unknown; workflow?: unknown }): string => {
+  const { exitCode, output } = runCli(
+    ['--bump', 'patch', '--dry-run'],
+    // YAML takes JSON
+    createFakeCliDeps({
+      build: build === undefined ? undefined : JSON.stringify(build),
+      workflow: workflow === undefined ? undefined : JSON.stringify(workflow),
+    }),
+  )
+
+  return exitCode === 0 ? 'ok' : output
+}
+
+describe('release workflow', () => {
+  const workflow = record(Bun.YAML.parse(realWorkflow))
+  const build = record(Bun.YAML.parse(realBuild))
+  const jobs = record(workflow.jobs)
+  const packages = record(jobs.packages)
+  const publish = record(jobs.publish)
+  const making = record(record(build.jobs).packages)
+  const { include } = record(record(making.strategy).matrix)
+  const [macos, windows] = Array.isArray(include) ? include.map(record) : []
+  const tagsOnly = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/conduit-v')"
+
+  test('takes the ones of this repo, with the platforms in any order', () => {
+    expect(preflight({})).toBe('ok')
+
+    const matrix = { include: [windows, macos] }
+
+    expect(preflight({ build: { ...build, jobs: { packages: { ...making, strategy: { matrix } } } } })).toBe('ok')
   })
 
   test.each([
-    ['no macOS', releaseJobWith([windowsBuild])],
-    ['no Windows', releaseJobWith([macosBuild])],
-    ['nothing in it', releaseJobWith([])],
-    ['macOS twice', releaseJobWith([macosBuild, macosBuild])],
-    ['a third one', releaseJobWith([macosBuild, windowsBuild, entry('ubuntu-latest', '')])],
-    ['another target', releaseJobWith([entry('macos-latest', '--target x86_64-apple-darwin'), windowsBuild])],
-    ['another bundle', releaseJobWith([macosBuild, entry('windows-latest', '--target x86_64-pc-windows-msvc --bundles msi')])],
-    ['the keys the other way round', releaseJobWith([{ args: macosBuild.args, platform: macosBuild.platform }, windowsBuild])],
-    ['the arguments in a list', releaseJobWith([{ ...macosBuild, args: [macosBuild.args] }, windowsBuild])],
-    ['the platform in a list', releaseJobWith([macosBuild, { ...windowsBuild, platform: [windowsBuild.platform] }])],
+    ['no publisher', { publish: undefined }],
+    ['one that waits for nothing', { publish: { ...publish, needs: undefined } }],
+    ['one that waits for something else', { publish: { ...publish, needs: 'ci' } }],
+    ['one that goes on whatever happens', { publish: { ...publish, if: `always() && ${tagsOnly}` } }],
+    ['one for anything', { publish: { ...publish, if: undefined } }],
+    ['one with another name', { publish: { ...publish, name: 'Publish' } }],
+    ['two of them', { publish: { ...publish, strategy: { matrix: { platform: ['macos-latest', 'macos-26'] } } } }],
+    ['no packages', { packages: undefined }],
+    ['the packages of another workflow', { packages: { ...packages, uses: './.github/workflows/conduit.yml' } }],
+    ['packages for anything', { packages: { ...packages, if: undefined } }],
+  ])('refuses %s', (_, change) => {
+    expect(preflight({ workflow: { ...workflow, jobs: { ...jobs, ...change } } })).toContain('`publish` must run once')
+  })
+
+  test.each([
+    ['no concurrency', undefined],
+    ['a group of its own for each tag', { ...record(publish.concurrency), group: `conduit-publish-\${{ github.ref }}` }],
+    ['another group', { ...record(publish.concurrency), group: 'conduit' }],
+    ['only the name of the group', 'conduit-publish'],
+    ['the one before canceled', { ...record(publish.concurrency), 'cancel-in-progress': true }],
+    ['the ones that wait canceled', { ...record(publish.concurrency), queue: 'single' }],
+    ['no queue', { ...record(publish.concurrency), queue: undefined }],
+  ])('refuses a publisher with %s', (_, concurrency) => {
+    expect(preflight({ workflow: { ...workflow, jobs: { ...jobs, publish: { ...publish, concurrency } } } })).toContain(
+      '`publish` must wait for any other one',
+    )
+  })
+
+  test.each([
+    ['no macOS', { include: [windows] }],
+    ['no Windows', { include: [macos] }],
+    ['nothing in it', { include: [] }],
+    ['macOS twice', { include: [macos, macos] }],
+    ['a third one', { include: [macos, windows, { bundles: 'deb', target: 'x86_64-unknown-linux-gnu' }] }],
+    ['another target', { include: [macos, { ...windows, target: 'x86_64-pc-windows-gnu' }] }],
+    ['another bundle', { include: [macos, { ...windows, bundles: 'msi' }] }],
+    ['another runner', { include: [macos, { ...windows, platform: 'windows-2019' }] }],
+    ['the runner of the other one', { include: [{ ...macos, platform: 'windows-latest' }, windows] }],
+    ['another system', { include: [macos, { ...windows, system: 'macos' }] }],
+    ['another executable', { include: [macos, { ...windows, executable: 'other.exe' }] }],
+    ['no system', { include: [macos, { ...windows, system: undefined }] }],
+    ['another key', { include: [{ ...macos, arch: 'arm64' }, windows] }],
+    ['the keys the other way round', { include: [Object.fromEntries(Object.entries({ ...macos }).toReversed()), windows] }],
+    ...['platform', 'system', 'target', 'bundles', 'executable'].map((key) => {
+      return [`a list as ${key}`, { include: [{ ...macos, [key]: [macos?.[key]] }, windows] }] as const
+    }),
+    ['its bundles in a list', { include: [{ ...macos, bundles: ['app', 'dmg'] }, windows] }],
     // Joined, it's the text of the two
-    ['both in one', releaseJobWith([entry('macos-latest', `--target aarch64-apple-darwin)\n${windowsJob.slice(0, -1)}`)])],
-    ['another key', releaseJobWith([{ ...macosBuild, arch: 'arm64' }, windowsBuild])],
-    [
-      'another axis',
-      releaseJobWith([], { strategy: { matrix: { channel: ['stable', 'beta'], include: [macosBuild, windowsBuild] } } }),
-    ],
-    ['a name', releaseJobWith([macosBuild, windowsBuild], { name: 'Release' })],
-    ['a fixed runner', releaseJobWith([macosBuild, windowsBuild], { 'runs-on': 'macos-latest' })],
-    ['no job of that name', undefined],
-  ])('refuses %s, even with the right matrix in another job', (_, job) => {
-    expect(preflight(workflowWith({ release: job }))).toContain(refusal)
-    expect(preflight(workflowWith({ native: right, release: job }))).toContain(refusal)
-    expect(preflight(workflowWith({ release: job, verify: right }))).toContain(refusal)
+    ['both in one', { include: [{ ...macos, bundles: `app,dmg\n${String(windows?.target)} nsis` }] }],
+    ['both in one, and nothing else', { include: [{ ...macos, bundles: `app,dmg\n${String(windows?.target)} nsis` }, {}] }],
+    ['an empty one more', { include: [macos, windows, {}] }],
+    ['one of them twice', { include: [macos, windows, windows] }],
+    ['no list', { include: { macos, windows } }],
+    ['another axis', { channel: ['stable', 'beta'], include: [macos, windows] }],
+    ['no matrix', undefined],
+  ])('refuses the packages with %s', (_, matrix) => {
+    expect(preflight({ build: { ...build, jobs: { packages: { ...making, strategy: { matrix } } } } })).toContain(
+      'Conduit release matrix must be exactly macOS arm64 plus Windows x64 NSIS',
+    )
+  })
+
+  test('needs each package to be made in its own system', () => {
+    const wrong = { ...build, jobs: { packages: { ...making, 'runs-on': 'macos-latest' } } }
+
+    expect(preflight({ build: wrong })).toContain('must be exactly macOS arm64 plus Windows x64 NSIS')
+  })
+
+  test('only publishes with actions that nobody can change', () => {
+    const uses = steps(publish).flatMap((step) => {
+      return step.uses === undefined ? [] : [step.uses]
+    })
+
+    expect(uses).toHaveLength(5)
+
+    for (const action of uses) {
+      expect(action).toMatch(/^[\w-]+\/[\w-]+@[0-9a-f]{40}$/)
+    }
   })
 
   test('needs the tags to start it, not only to name them', () => {
     const on = { push: { branches: ['conduit-v*'], tags: ['v*'] } }
 
-    expect(preflight(workflowWith({ release: right }, { on }))).toContain('must trigger on conduit-v* tags')
+    expect(preflight({ workflow: { ...workflow, on } })).toContain('must trigger on conduit-v* tags')
+  })
+
+  test('only signs, publishes or writes in `publish`, with each secret in its step', () => {
+    const { publish: _, ...others } = jobs
+    const used = /secrets\.|github\.token|GITHUB_TOKEN|tauri-action|contents: write|"contents":"write"/
+    const keyed = steps(publish).filter((step) => {
+      return used.test(JSON.stringify(step))
+    })
+
+    expect(JSON.stringify(others)).not.toMatch(used)
+    expect(JSON.stringify(build)).not.toMatch(used)
+    expect(Object.keys(packages)).toEqual(['if', 'permissions', 'uses'])
+    expect(JSON.stringify({ ...publish, steps: [] }).match(new RegExp(used, 'g'))).toEqual(['"contents":"write"'])
+    expect(publish.permissions).toEqual({ contents: 'write' })
+
+    for (const job of [...Object.values(others), build]) {
+      expect(record(job).permissions).toEqual({ contents: 'read' })
+    }
+
+    expect(
+      keyed.map(({ env, name }) => {
+        return [name, Object.keys(record(env))]
+      }),
+    ).toEqual([
+      ['Sign', ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']],
+      ['Publish', ['GITHUB_TOKEN', 'MACOS', 'WINDOWS']],
+    ])
+
+    // Neither in what a step runs, which is in the log
+    for (const { run } of [...steps(publish), ...steps(making)]) {
+      expect(String(run)).not.toMatch(/\$\{\{|PRIVATE_KEY|TOKEN|set -x/)
+    }
+  })
+
+  test('goes in order, with nothing that runs after a failure', () => {
+    expect(
+      steps(publish).map(({ name }) => {
+        return name
+      }),
+    ).toEqual([
+      'Checkout code',
+      'Install Rust stable',
+      'Install Bun',
+      'Build the release preflight',
+      'Install the signer',
+      'Receive the macOS packages',
+      'Receive the Windows package',
+      'Check what was received',
+      'Sign',
+      'Publish',
+    ])
+
+    for (const step of [publish, ...steps(publish), making, ...steps(making)]) {
+      expect(Object.keys(step)).not.toContain('continue-on-error')
+      expect(String(step.if)).not.toMatch(/always|failure|cancelled|!/)
+    }
+
+    // What neither `main` nor a pull request does
+    expect([packages.if, publish.if]).toEqual([tagsOnly, tagsOnly])
+
+    expect(
+      steps(making).flatMap(({ if: condition, uses }) => {
+        return String(uses).startsWith('actions/upload-artifact') ? [condition] : []
+      }),
+    ).toEqual(["github.ref_type == 'tag'"])
   })
 })
 
@@ -1410,6 +1570,425 @@ describe('origin', () => {
       )
 
       expect(origin.acts).toBe(false)
+    }
+  })
+})
+
+interface Published {
+  body?: unknown
+  /** Those of its run, all of them right */
+  jobs?: string[]
+  notes?: unknown
+}
+
+/** GitHub and the repo with `version` about to be made after `previous`, or already published with these notes */
+const withVersion = (
+  version: string,
+  published: Published,
+  { changelog = '# Changelog\n\n## [Unreleased]\n', previous = lastClassicVersion } = {},
+): FakeCliDeps => {
+  const rename = (text: string): string => {
+    return text.replaceAll('0.1.17', version).replaceAll('0.1.16', previous)
+  }
+  const fake = createFakeCliDeps({
+    outputs: {
+      [downloadCommand('latest.json')]: { exitCode: 0, stdout: JSON.stringify({ ...latestJson, notes: published.notes }) },
+      'git tag --list conduit-v*': { exitCode: 0, stdout: 'conduit-v0.1.16\n' },
+      [jobsCommand]: {
+        exitCode: 0,
+        stdout: jobsJson(
+          ...(published.jobs ?? releaseJobsOf(version)).map((name) => {
+            return { name }
+          }),
+        ),
+      },
+      [viewCommand]: {
+        exitCode: 0,
+        stdout: JSON.stringify({ ...JSON.parse(releaseViewOf(releaseAssets)), body: published.body }),
+      },
+    },
+  })
+
+  const outputs = [...fake.outputs]
+
+  fake.outputs.clear()
+
+  for (const [command, output] of outputs) {
+    fake.outputs.set(rename(command), JSON.parse(rename(JSON.stringify(output))))
+  }
+
+  const { readText } = fake.deps
+
+  fake.deps.readText = (path): string => {
+    return path === 'conduit/CHANGELOG.md' ? (fake.writes.get(path) ?? changelog) : rename(readText(path))
+  }
+
+  return fake
+}
+
+/** Its lines with something in them, whatever they end with */
+const withText = (text: string): string[] => {
+  return text.split(/\r?\n/).filter(Boolean)
+}
+
+/** What verifying it on its own says, with nothing but its tag */
+const verify = (version: string, published: Published): string => {
+  const consoleCapture = captureConsole()
+
+  try {
+    verifyRelease(`conduit-v${version}`, withVersion(version, published).deps)
+
+    return 'ok'
+  } catch (error) {
+    return String(error)
+  } finally {
+    consoleCapture.restore()
+  }
+}
+
+/** The updater's tests that call `call`, by their name for Cargo */
+const callers = (file: string, call: string): string[] => {
+  const [, tests = ''] = repoFile(`conduit/src-tauri/src/updater/${file}.rs`).split('\nmod tests {')
+
+  return tests.split(/\bfn (?=\w+\()/).flatMap((body) => {
+    const [name = ''] = body.split('(')
+
+    return body.slice(name.length).includes(call) ? [`updater::${file}::tests::${name}`] : []
+  })
+}
+
+describe('the headless tests of `native`', () => {
+  const { native } = record(record(Bun.YAML.parse(realWorkflow)).jobs)
+  const step = steps(native).find(({ name }) => {
+    return name === 'Run headless tests'
+  })
+  const macosUpdater = [
+    'updater::macos::tests::an_app_that_changes_while_the_user_is_asked_stays',
+    'updater::macos::tests::the_administrators_command_does_the_same',
+  ]
+  const windowsShell = 'updater::windows::tests::the_system_says_when_it_cant_open_it'
+  const starts = 'tests::it_starts_with_its_window_unless_the_system_starts_it'
+  const lateList = 'native::devices::tests::a_list_from_before_a_change_never_comes_after_the_one_with_it'
+
+  /** What must run on each system, by target, with one test for each module, and what must not */
+  const suites = (system: string): { runs: Record<string, string[]>; stays: Record<string, string[]> } => {
+    const isMacos = system === 'macOS'
+    const modules = ['fixture', 'tests', 'tray', 'window'].map((name) => {
+      return `desktop::${name}::one`
+    })
+
+    modules.push(
+      ...['copy', 'dialog', 'presence', 'qr', 'state', 'update'].map((name) => {
+        return `native::${name}::tests::one`
+      }),
+    )
+
+    return {
+      runs: {
+        conduit: [starts],
+        desktop: ['one'],
+        fixtures: ['one'],
+        lib: [
+          ...modules,
+          'updates::tests::the_accepted_one_downloads_installs_and_restarts_once',
+          ...(isMacos
+            ? [
+                'desktop::menu::tests::one',
+                'native::double_click::tests::one',
+                'updates::tests::with_an_updater::one',
+                lateList,
+              ]
+            : ['native::devices::tests::one']),
+        ],
+        native_window: ['one'],
+        signed_packages: [
+          'updater::tests::one',
+          'updater::windows::tests::one',
+          ...(isMacos ? ['installation::tests::one', 'release_preflight::tests::one', 'updater::macos::tests::one'] : []),
+        ],
+      },
+      stays: {
+        // They open windows, use the system's instance or are in `signed_packages` too
+        lib: ['desktop::instance::tests::one', 'desktop::system::tests::one', 'native::tests::one', 'updater::tests::one'],
+        signed_packages: isMacos ? macosUpdater : [windowsShell],
+      },
+    }
+  }
+
+  /** Runs the step itself with a Cargo that only chooses, as the real one does, among these tests */
+  const runStep = (system: string, lost?: string, change = String(step?.run)) => {
+    const dir = mkdtempSync(join(tmpdir(), 'conduit-headless-'))
+
+    try {
+      const { runs, stays } = suites(system)
+      const tests = Object.fromEntries(
+        Object.entries(runs).map(([target, names]) => {
+          return [target, [...names, ...(stays[target] ?? [])]]
+        }),
+      )
+      const cargo = `#!${process.execPath}
+        const tests = ${JSON.stringify(tests)}
+        const args = process.argv.slice(2)
+        const end = args.includes('--') ? args.indexOf('--') : args.length
+        const filters = args.slice(end + 1)
+        const skips = filters.filter((_, at) => filters[at - 1] === '--skip')
+        const wanted = filters.filter((filter) => filter !== '--skip' && !skips.includes(filter))
+        for (const target of Object.keys(tests).filter((name) => args.slice(0, end).some((arg) => arg === name || arg === '--' + name))) {
+          const chosen = tests[target].filter((name) => {
+            return name !== process.env.LOST && (wanted.length === 0 || wanted.some((one) => name.includes(one))) && !skips.some((one) => name.includes(one))
+          })
+          console.log('running ' + chosen.length + ' tests')
+          for (const name of chosen) console.log('test ' + name + ' ... ok')
+        }`
+
+      mkdirSync(join(dir, 'bin'))
+      writeFileSync(join(dir, 'bin/cargo'), cargo)
+      writeFileSync(join(dir, 'bin/rustup'), '#!/bin/sh\necho /rustup\n')
+      chmodSync(join(dir, 'bin/cargo'), 0o755)
+      chmodSync(join(dir, 'bin/rustup'), 0o755)
+
+      const run = (LOST?: string) => {
+        return Bun.spawnSync({
+          cmd: ['/bin/bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', change],
+          env: { CARGO_HOME: dir, LOST, PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, RUNNER_OS: system, RUNNER_TEMP: dir },
+        })
+      }
+
+      // What a run with all of them leaves there doesn't count for the next one
+      if (lost !== undefined) {
+        run()
+      }
+
+      const { exitCode, stderr, stdout } = run(lost)
+      const ran = [...stdout.toString().matchAll(/^test (?<name>.+) \.\.\. ok$/gm)].map(({ groups }) => {
+        return groups?.name ?? ''
+      })
+
+      return { error: stderr.toString(), exitCode, ran }
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  }
+
+  test.each(['macOS', 'Windows'])('are these on %s, each once', (system) => {
+    const { error, exitCode, ran } = runStep(system)
+
+    expect(error).toBe('')
+    expect(exitCode).toBe(0)
+    expect(ran.toSorted()).toEqual(Object.values(suites(system).runs).flat().toSorted())
+  })
+
+  test.each(['macOS', 'Windows'])(
+    'fail on %s without any one of them',
+    (system) => {
+      for (const name of Object.values(suites(system).runs).flat()) {
+        const { error, exitCode } = runStep(system, name)
+
+        expect(exitCode, name).toBe(1)
+        expect(error, name).toMatch(/^(?:One of them had no test to run|No test of .+ ran)\n$/)
+      }
+    },
+    60_000,
+  )
+
+  test('fail when one of them does', () => {
+    const failing = String(step?.run).replace('cargo test', 'false')
+
+    expect(failing).not.toBe(String(step?.run))
+    expect(runStep('macOS', undefined, failing).exitCode).toBe(1)
+  })
+
+  test('leave out every test that starts a process or asks the system, by its name', () => {
+    expect(callers('macos', 'Command::new(')).toEqual(['updater::macos::tests::run_unelevated'])
+    expect(callers('macos', 'run_unelevated(').toSorted()).toEqual(macosUpdater)
+    expect(callers('windows', '= open(')).toEqual([windowsShell])
+  })
+})
+
+describe('the notice of the native versions', () => {
+  // Whatever the first native one is, and the one after it
+  const first = bumpVersion(lastClassicVersion, 'minor')
+  const second = bumpVersion(first, 'patch')
+  const changes = groupChangelogCommits([commit({ sha: 'a111111999' })])
+  const classicEntry = generateChangelogEntry(lastClassicVersion, '2026-05-29', changes)
+  const other = '### Added\n- feat(conduit): synthetic (a111111)'
+  const wrongNotes = [
+    ['no notes', null],
+    ['nothing in them', ''],
+    ['no notice', other],
+    ['the notice after the rest', `${other}\n${macosNotice}`],
+    ['the notice in the second line', `\n${macosNotice}\n${other}`],
+    ['the notice under a heading', `### Changed\n${macosNotice}\n${other}`],
+    ['the notice twice', `${macosNotice}\n${other}\n${macosNotice}`],
+    ['the notice twice, with the line ends of Windows', `${macosNotice}\r\n${other}\r\n${macosNotice}\r\n`],
+    ['the notice twice, with half a line end after it', `${macosNotice}\r\n${other}\r\n${macosNotice}\r`],
+    ['something else in its line', `${macosNotice} Synthetic.\n${other}`],
+    ['a space before it', ` ${macosNotice}\n${other}`],
+    ['another version in it', `${macosNotice.replace(lastClassicVersion, '0.2.2')}\n${other}`],
+  ] as const
+
+  test('is an item that every client shows as it is', () => {
+    expect(macosNotice).toBe('- macOS 14 or later is required. If you use macOS 13 or earlier, stay on Conduit 0.3.0.')
+    // Nothing the native window takes for a mark
+    expect(macosNotice.slice(2)).not.toMatch(/[*`#\n]/)
+  })
+
+  test('is in no version up to the last classic one, and in all after it', () => {
+    for (const version of ['0.1.17', '0.2.99', lastClassicVersion]) {
+      expect(generateChangelogEntry(version, '2026-05-30', changes)).not.toContain('macOS')
+    }
+
+    for (const bump of ['patch', 'minor', 'major'] as const) {
+      const version = bumpVersion(lastClassicVersion, bump)
+
+      expect(generateChangelogEntry(version, '2026-05-30', changes)).toBe(
+        `## [${version}] — 2026-05-30\n\n${macosNotice}\n\n### Added\n- feat(conduit): add release automation (a111111)`,
+      )
+    }
+  })
+
+  test('is not a change on its own', () => {
+    expect(() => {
+      return generateChangelogEntry(first, '2026-05-30', groupChangelogCommits([]))
+    }).toThrow(EmptyChangelogError)
+  })
+
+  test('goes along with what Unreleased has, only once, and leaves the classic entries alone', () => {
+    const made = generateChangelogEntry(first, '2026-05-30', changes)
+
+    for (const unreleased of [
+      '',
+      `${macosNotice}\n\n`,
+      '### Changed\n\n- synthetic\n\n',
+      `${macosNotice}\n- synthetic\n\n`,
+      `### Changed\n\n- synthetic\n${macosNotice}\n\n`,
+    ]) {
+      const changelog = insertChangelogEntry(`## [Unreleased]\n\n${unreleased}${classicEntry}\n`, made)
+      const [notice, ...rest] = releaseNotes(changelog, first).split('\n')
+
+      expect(notice).toBe(macosNotice)
+      expect(rest).not.toContain(macosNotice)
+      expect(rest.includes('- synthetic')).toBe(unreleased.includes('- synthetic'))
+      expect(changelog.endsWith(`\n${classicEntry}\n`)).toBe(true)
+    }
+  })
+
+  test('is not taken from Unreleased for a classic one, even one that quotes it', () => {
+    const quoted = `${classicEntry}\n\n### Changed\n${macosNotice}\n- docs(conduit): say "${macosNotice}"`
+
+    for (const classic of [classicEntry, quoted]) {
+      for (const end of ['\n', '\r\n']) {
+        const unreleased = `${macosNotice}${end}- synthetic${end}`
+
+        expect(insertChangelogEntry(`## [Unreleased]\n\n${unreleased}`, classic)).toBe(
+          `## [Unreleased]\n\n${classic}\n\n${unreleased}`,
+        )
+      }
+    }
+  })
+
+  test.each([
+    ['LF', '\n'],
+    ['CRLF', '\r\n'],
+  ])('goes once with what Unreleased has in %s, and changes no other line', (_, end) => {
+    const made = generateChangelogEntry(first, '2026-05-30', changes)
+    const quote = `- docs(conduit): say "${macosNotice}"`
+    // What was published, with the notice of another version in it
+    const older = ['## [0.2.2] — 2026-05-28', '', macosNotice, '- old', ''].join(end)
+
+    for (const [lines, kept] of [
+      [[macosNotice], []],
+      [[macosNotice, '- synthetic'], ['- synthetic']],
+      [
+        ['### Changed', '', '- synthetic', quote, macosNotice],
+        ['### Changed', '', '- synthetic', quote],
+      ],
+      [
+        [macosNotice, '', '- synthetic  ', macosNotice, macosNotice],
+        ['', '- synthetic  '],
+      ],
+      [
+        [`${macosNotice} `, ` ${macosNotice}`],
+        [`${macosNotice} `, ` ${macosNotice}`],
+      ],
+    ]) {
+      for (const after of [older, '']) {
+        const changelog = insertChangelogEntry(['## [Unreleased]', '', ...lines, after].join(end), made)
+
+        expect(changelog.endsWith(`${end}${after}`)).toBe(true)
+        expect(withText(changelog)).toEqual(withText(['## [Unreleased]', made, ...kept, after].join('\n')))
+
+        const notes = releaseNotes(changelog, first)
+
+        expect(verify(first, { body: notes, notes })).toBe('ok')
+      }
+    }
+  })
+
+  test('is made and verified in one native version after another', () => {
+    let changelog = `# Changelog\n\n## [Unreleased]\n\n${classicEntry}\n`
+
+    for (const [previous, version, bump] of [
+      [lastClassicVersion, first, 'minor'],
+      [first, second, 'patch'],
+    ] as const) {
+      const made = generateChangelogEntry(
+        version,
+        '2026-05-30',
+        groupChangelogCommits([commit({ sha: 'abcdef1234567890', subject: 'feat(conduit): add release dry-run' })]),
+      )
+      const notes = releaseNotes(made, version)
+      const fake = withVersion(version, { body: notes, notes }, { changelog, previous })
+      const { exitCode, output } = runCli(['--bump', bump], fake)
+
+      expect(output).toContain(`Verified GitHub release assets and latest.json for conduit-v${version}`)
+      expect(exitCode).toBe(0)
+      changelog = fake.writes.get('conduit/CHANGELOG.md') ?? ''
+      expect(releaseNotes(changelog, version)).toBe(notes)
+      expect(verify(version, { body: notes, notes })).toBe('ok')
+    }
+
+    expect(changelog.split(macosNotice)).toHaveLength(3)
+    expect(changelog.endsWith(`\n${classicEntry}\n`)).toBe(true)
+  })
+
+  test('shows in the dry-run', () => {
+    const { exitCode, output } = runCli(['--bump', 'minor', '--dry-run'], withVersion(first, {}))
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain(`## [${first}] — 2026-05-30\n\n${macosNotice}\n`)
+  })
+
+  test.each([
+    ['nothing else', macosNotice],
+    ['the rest of the notes', `${macosNotice}\n${other}`],
+    ['empty lines', `${macosNotice}\n\n${other}\n\n`],
+    ['the line ends of Windows', `${macosNotice}\r\n${other}\r\n`],
+  ])('passes with %s, in either place', (_, notes) => {
+    expect(verify(first, { body: notes, notes: macosNotice })).toBe('ok')
+    expect(verify(first, { body: macosNotice, notes })).toBe('ok')
+  })
+
+  test.each(wrongNotes)('refuses %s, in either place, and in a later version too', (_, wrong) => {
+    for (const version of [first, second]) {
+      const rule = `must have this as its first line, and only there: ${macosNotice}`
+
+      expect(verify(version, { body: wrong, notes: macosNotice })).toContain(
+        `GitHub release conduit-v${version}: its notes ${rule}`,
+      )
+
+      expect(verify(version, { body: macosNotice, notes: wrong })).toContain(`latest.json validation failed: notes ${rule}`)
+    }
+  })
+
+  test('is not asked of a classic one, whatever its notes are', () => {
+    for (const version of ['0.2.2', lastClassicVersion]) {
+      for (const [, notes] of [...wrongNotes, ['the notice', macosNotice]] as const) {
+        expect(verify(version, { body: notes, notes })).toBe('ok')
+      }
+
+      // As before `body` was asked for
+      expect(verify(version, {})).toBe('ok')
     }
   })
 })

@@ -260,35 +260,50 @@ pub fn subject(y: f32, label: impl Fn() -> String + 'static) -> impl IntoElement
 
 /// A name the phone gives, as one line of up to `chars`: nothing in it breaks, hides or reorders the text around it
 pub fn plain(name: &str, chars: usize) -> String {
-    let visible: String = name
-        .chars()
-        .take(chars.saturating_mul(20))
+    let line = one_line(name.chars().take(chars.saturating_mul(20)));
+    if line.chars().count() <= chars {
+        return line;
+    }
+
+    cut(&line, chars)
+}
+
+fn one_line(text: impl Iterator<Item = char>) -> String {
+    let visible: String = text
         .filter(|c| {
             !matches!(c, '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
                 | '\u{2060}'..='\u{206f}' | '\u{feff}')
         })
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    let line = visible.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= chars {
-        return line;
-    }
+
+    visible.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The start of `line`, up to `chars` with the ellipsis
+fn cut(line: &str, chars: usize) -> String {
     let start: String = line.chars().take(chars - 1).collect();
 
     format!("{}…", start.trim_end())
 }
 
-/// Text that someone else wrote, with its lines, each one as `plain`: at most one empty between two others
+/// Text that someone else wrote, with its lines, each one as `plain`: at most one empty between two others. It ends with
+/// an ellipsis if there's more to read than `chars`.
 pub fn plain_lines(text: &str, chars: usize) -> String {
-    let mut lines = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
     let mut left = chars;
-    for line in text.lines() {
-        if left == 0 {
+    for line in text.lines().map(|line| one_line(line.chars())) {
+        let count = line.chars().count();
+        if count > left {
+            if left > 0 {
+                lines.push(cut(&line, left));
+            } else if let Some(last) = lines.iter_mut().rfind(|line| !line.is_empty()) {
+                *last = cut(last, last.chars().count());
+            }
             break;
         }
-        let line = plain(line, left);
-        left -= line.chars().count();
-        if !line.is_empty() || lines.last().is_some_and(|last: &String| !last.is_empty()) {
+        left -= count;
+        if count > 0 || lines.last().is_some_and(|last| !last.is_empty()) {
             lines.push(line);
         }
     }
@@ -327,5 +342,31 @@ mod tests {
         assert_eq!(long.chars().count(), 40);
         assert!(long.ends_with('…'));
         assert!(notes(&"line\n".repeat(1000)).chars().count() <= 50);
+    }
+
+    #[test]
+    fn notes_that_dont_fit_always_say_so_and_only_then() {
+        for (text, chars, shown) in [
+            // Right up to the end of a line
+            ("12345\n67890\nmore", 10, "12345\n6789…"),
+            ("12345\n67890\n\n \u{200b}\nmore", 10, "12345\n6789…"),
+            ("12345\n\nmore", 5, "1234…"),
+            ("1234 6\nmore", 6, "1234…"),
+            ("ñandú\n📱📱\nmás", 7, "ñandú\n📱…"),
+            ("1\nmore", 1, "…"),
+            // With nothing to read after it
+            ("12345\n67890", 10, "12345\n67890"),
+            ("12345\r\n67\r\n\r\n \t\u{0}\n\u{202e}\n", 7, "12345\n67"),
+            // In the middle of a line, which is then the last, even if a space there leaves room
+            ("12345\n67890", 8, "12345\n67…"),
+            ("1234 678\nmore", 6, "1234…"),
+            // With its own
+            ("1234…\nmore", 5, "1234…"),
+            ("1234…\n", 5, "1234…"),
+            ("more", 0, ""),
+            ("", 0, ""),
+        ] {
+            assert_eq!(plain_lines(text, chars), shown, "{text:?} in {chars}");
+        }
     }
 }

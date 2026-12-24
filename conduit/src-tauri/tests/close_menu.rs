@@ -19,7 +19,7 @@ fn main() {
     macos::the_window_follows_the_app_as_it_hides();
     macos::the_code_goes_as_the_window_is_minimized();
     macos::apps_are_told_by_their_process();
-    macos::the_app_without_tauri_is_asked_before_it_terminates();
+    macos::the_app_is_asked_before_it_terminates();
     println!("test result: ok. 6 passed");
 }
 
@@ -154,7 +154,7 @@ mod macos {
     }
 
     /// Its event loop never runs, and nothing terminates
-    pub fn the_app_without_tauri_is_asked_before_it_terminates() {
+    pub fn the_app_is_asked_before_it_terminates() {
         let _event_loop = tao::event_loop::EventLoopBuilder::<()>::with_user_event().build();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let preferences = PreferencesFile::new(None);

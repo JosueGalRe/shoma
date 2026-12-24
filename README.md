@@ -12,7 +12,7 @@ Sho'ma is composed of three different components: **Loom**, **Conduit** and **Le
 
 - [**Loom**](/loom) is the mobile-first web user interface. Built with React 19, TanStack Router, and Tailwind CSS v4. Follows a domain-driven feature structure.
 
-- [**Conduit**](/conduit) is the cross-platform desktop bridge. Written in Rust with Tauri v2, it connects to the League Client (LCU) and securely relays traffic to your phone. Uses a modular Rust backend in `src-tauri/src/`.
+- [**Conduit**](/conduit) is the cross-platform desktop bridge. A native Rust app (NSH and Tao), it connects to the League Client (LCU) and securely relays traffic to your phone. Uses a modular Rust backend in `src-tauri/src/`.
 
 - [**Leyline**](/leyline) is the relay + registration backend. Built with Elysia, Bun, and Effect-TS, it brokers encrypted connections between Loom and Conduit without ever inspecting plaintext game data. Organized into a `src/core/` layout.
 
@@ -45,7 +45,7 @@ Sho'ma follows a strict monorepo structure to ensure maintainability:
 - **Domain-Driven Features:** UI logic in `loom` is grouped by feature (e.g., `features/lobby`, `features/champ-select`) rather than technical type.
 - **Core Separation:** Backend logic in `leyline` is isolated in `src/core/` to separate infrastructure from business logic.
 - **Protocol First:** Shared types and constants live in `packages/protocol-contract` and are the source of truth for all communication.
-- **Design System:** Shared UI primitives live in `packages/design-system` and are consumed by both `loom` and `conduit`.
+- **Design System:** Shared UI primitives live in `packages/ui` and are consumed by `loom`.
 
 ### Agent commands
 

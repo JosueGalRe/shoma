@@ -1,4 +1,4 @@
-//! What neither Tauri's nor Tao's window events tell on macOS: the whole app hides (⌘H, its menu, "Hide Others"), or a
+//! What Tao's window events don't tell on macOS: the whole app hides (⌘H, its menu, "Hide Others"), or a
 //! window is minimized. And which app a request interrupts.
 
 use std::ptr::NonNull;

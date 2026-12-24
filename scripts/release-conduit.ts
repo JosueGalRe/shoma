@@ -6,13 +6,14 @@ import {
   bumpVersion,
   filterConduitCommits,
   findLatestValidTag,
+  findNoticeErrors,
   findUpdaterPackages,
   generateChangelogEntry,
   groupChangelogCommits,
   insertChangelogEntry,
   parseConduitTag,
   planVersionFileUpdates,
-  releaseJobs,
+  releaseJobsOf,
   releaseRepo,
   validateLatestJson,
   type CommitInfo,
@@ -66,6 +67,7 @@ interface GitHubReleaseAsset {
 
 interface GitHubReleaseSummary {
   assets: GitHubReleaseAsset[]
+  body: unknown
   isDraft: boolean
   isPrerelease: boolean
   tagName: string
@@ -114,11 +116,8 @@ const usage = [
 ].join('\n')
 
 const localChecks = [
-  'pnpm --filter @shoma/conduit typecheck',
-  'pnpm --filter @shoma/conduit test',
-  'pnpm --filter @shoma/conduit build:frontend',
-  'cargo check --manifest-path conduit/src-tauri/Cargo.toml',
-  'cargo test --manifest-path conduit/src-tauri/Cargo.toml',
+  'cargo check in conduit/src-tauri',
+  'cargo test in conduit/src-tauri',
 ]
 
 const releaseRepoUrlPattern = new RegExp(
@@ -128,7 +127,19 @@ const releaseRepoUrlPattern = new RegExp(
 
 const releaseJobPollDelayMs = 10_000
 
-const releaseJobPollMaxAttempts = 180
+/** Two hours and a half: the packages and what publishes them have an hour each, one after the other */
+const releaseJobPollMaxAttempts = 900
+
+const tagCondition = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/conduit-v')"
+
+/** One publication at a time, whatever its version is, and none is canceled */
+const publishConcurrency = { 'cancel-in-progress': false, group: 'conduit-publish', queue: 'max' }
+
+/** The matrix of `conduit-packages.yml`, as JSON, with its keys in this order */
+const releaseBuilds = [
+  '{"platform":"macos-latest","system":"macos","target":"aarch64-apple-darwin","bundles":"app,dmg","executable":"conduit"}',
+  '{"platform":"windows-latest","system":"windows","target":"x86_64-pc-windows-msvc","bundles":"nsis","executable":"conduit.exe"}',
+]
 
 const releaseSteps = (version: string): string[] => [
   `Update conduit/package.json to ${version}`,
@@ -295,7 +306,8 @@ const executeRelease = (plan: ReleasePlan, deps: ReleaseCliDeps): void => {
   runReleaseCommand(deps, 'cargo', ['update', '-w'], 'cargo update -w', { cwd: 'conduit/src-tauri' })
 
   for (const check of releaseCheckCommands) {
-    runReleaseCommand(deps, check.command, check.args, check.label)
+    // From there Cargo reads `.cargo/config.toml`, with the macOS it's for
+    runReleaseCommand(deps, check.command, check.args, check.label, { cwd: 'conduit/src-tauri' })
   }
 
   runReleaseCommand(
@@ -326,7 +338,8 @@ export const verifyRelease = (tag: string, deps: ReleaseCliDeps): void => {
   }
 
   const run = findReleaseRun(tag, deps)
-  waitForReleaseJobs(run.databaseId, deps)
+
+  waitForReleaseJobs(run.databaseId, releaseJobsOf(version), deps)
   verifyReleaseAssets(tag, version, deps)
 }
 
@@ -385,10 +398,10 @@ const findReleaseRun = (tag: string, deps: ReleaseCliDeps): GitHubRunSummary => 
   throw new CliError(`Could not find tag-triggered conduit.yml run for ${tag} at ${sha}`)
 }
 
-const waitForReleaseJobs = (runId: number, deps: ReleaseCliDeps): void => {
+const waitForReleaseJobs = (runId: number, releaseJobs: string[], deps: ReleaseCliDeps): void => {
   for (let attempt = 1; attempt <= releaseJobPollMaxAttempts; attempt += 1) {
     const { jobs, status } = readReleaseJobs(runId, deps)
-    const requiredJobs = selectRequiredReleaseJobs(jobs)
+    const requiredJobs = selectRequiredReleaseJobs(jobs, releaseJobs)
     const failedJobs = requiredJobs.filter((job) => {
       return job.conclusion !== null && job.conclusion !== 'success'
     })
@@ -446,7 +459,7 @@ const readReleaseJobs = (runId: number, deps: ReleaseCliDeps): { jobs: GitHubJob
 }
 
 /** Those there are so far: GitHub may take a while to list them all */
-const selectRequiredReleaseJobs = (jobs: GitHubJobSummary[]): GitHubJobSummary[] => {
+const selectRequiredReleaseJobs = (jobs: GitHubJobSummary[], releaseJobs: string[]): GitHubJobSummary[] => {
   return releaseJobs.flatMap((name) => {
     const matching = jobs.filter((job) => {
       return job.name === name
@@ -464,7 +477,7 @@ const verifyReleaseAssets = (tag: string, version: string, deps: ReleaseCliDeps)
   const result = runRequired(
     deps,
     'gh',
-    ['release', 'view', tag, '--repo', releaseRepo, '--json', 'tagName,isDraft,isPrerelease,assets,url'],
+    ['release', 'view', tag, '--repo', releaseRepo, '--json', 'tagName,isDraft,isPrerelease,assets,url,body'],
     `gh release view ${tag}` ,
   )
   const release = parseGitHubReleaseSummary(JSON.parse(result.stdout))
@@ -479,6 +492,12 @@ const verifyReleaseAssets = (tag: string, version: string, deps: ReleaseCliDeps)
 
   if (release.isPrerelease) {
     throw new CliError(`GitHub release ${tag} must not be a prerelease`)
+  }
+
+  const noticeErrors = findNoticeErrors(release.body, version, 'its notes')
+
+  if (noticeErrors.length > 0) {
+    throw new CliError(`GitHub release ${tag}: ${noticeErrors.join('; ')}`)
   }
 
   const { errors, packages } = findUpdaterPackages(
@@ -562,6 +581,7 @@ const parseGitHubReleaseSummary = (value: unknown): GitHubReleaseSummary => {
 
   return {
     assets: value.assets.map(parseGitHubReleaseAsset),
+    body: value.body,
     isDraft: readBoolean(value, 'isDraft'),
     isPrerelease: readBoolean(value, 'isPrerelease'),
     tagName: readString(value, 'tagName'),
@@ -628,11 +648,8 @@ const applyVersionFileUpdates = (version: string, deps: ReleaseCliDeps): void =>
 }
 
 const releaseCheckCommands = [
-  { args: ['--filter', '@shoma/conduit', 'typecheck'], command: 'pnpm', label: 'pnpm --filter @shoma/conduit typecheck' },
-  { args: ['--filter', '@shoma/conduit', 'test'], command: 'pnpm', label: 'pnpm --filter @shoma/conduit test' },
-  { args: ['--filter', '@shoma/conduit', 'build:frontend'], command: 'pnpm', label: 'pnpm --filter @shoma/conduit build:frontend' },
-  { args: ['check', '--manifest-path', 'conduit/src-tauri/Cargo.toml'], command: 'cargo', label: 'cargo check --manifest-path conduit/src-tauri/Cargo.toml' },
-  { args: ['test', '--manifest-path', 'conduit/src-tauri/Cargo.toml'], command: 'cargo', label: 'cargo test --manifest-path conduit/src-tauri/Cargo.toml' },
+  { args: ['check'], command: 'cargo', label: 'cargo check' },
+  { args: ['test'], command: 'cargo', label: 'cargo test' },
 ]
 
 const runReleaseCommand = (
@@ -749,45 +766,63 @@ const ensureTargetTagAbsent = (deps: ReleaseCliDeps, tag: string): void => {
 }
 
 const ensureWorkflow = (deps: ReleaseCliDeps): void => {
-  const path = '.github/workflows/conduit.yml'
+  const paths = ['.github/workflows/conduit.yml', '.github/workflows/conduit-packages.yml']
+  const [workflow, build] = paths.map((path): unknown => {
+    if (!deps.exists(path)) {
+      throw new CliError(`${path} is required`)
+    }
 
-  if (!deps.exists(path)) {
-    throw new CliError(`${path} is required`)
-  }
-
-  const workflow: unknown = Bun.YAML.parse(deps.readText(path))
+    return Bun.YAML.parse(deps.readText(path))
+  })
   const tags = readPath(workflow, ['on', 'push', 'tags'])
 
   if (!Array.isArray(tags) || !tags.includes('conduit-v*')) {
-    throw new CliError(`${path} must trigger on conduit-v* tags`)
+    throw new CliError(`${paths[0]} must trigger on conduit-v* tags`)
   }
 
-  const job = readPath(workflow, ['jobs', 'release'])
-  const matrix = readPath(job, ['strategy', 'matrix'])
+  const packages = readPath(workflow, ['jobs', 'packages'])
+  const publish = readPath(workflow, ['jobs', 'publish'])
+
+  // `name` or a matrix would change the name it's found by. With another condition it could go on without the packages.
+  if (
+    !isRecord(packages) ||
+    packages.uses !== `./${paths[1]}` ||
+    packages.if !== tagCondition ||
+    !isRecord(publish) ||
+    publish.needs !== 'packages' ||
+    publish.if !== tagCondition ||
+    publish.name !== undefined ||
+    publish.strategy !== undefined
+  ) {
+    throw new CliError(`Conduit's \`publish\` must run once, on its tags, after the \`packages\` of ${paths[1]}`)
+  }
+
+  if (!Bun.deepEquals(publish.concurrency, publishConcurrency, true)) {
+    throw new CliError("Conduit's `publish` must wait for any other one, of any tag, without canceling it")
+  }
+
+  const making = readPath(build, ['jobs', 'packages'])
+  const matrix = readPath(making, ['strategy', 'matrix'])
   const include = readPath(matrix, ['include'])
 
-  // `name`, another matrix key or another order of them would change the names the release's jobs are found by
+  // As JSON, a list or a text with both isn't taken for one of them
   if (
-    !isRecord(job) ||
-    job.name !== undefined ||
-    job['runs-on'] !== `\${{ matrix.platform }}` ||
+    readPath(making, ['runs-on']) !== `\${{ matrix.platform }}` ||
     !isRecord(matrix) ||
     Object.keys(matrix).length !== 1 ||
     !Array.isArray(include) ||
-    include.length !== releaseJobs.length ||
-    include.map(releaseJobName).toSorted().join('\n') !== releaseJobs.join('\n')
+    include.length !== releaseBuilds.length ||
+    !Bun.deepEquals(
+      new Set(
+        include.map((entry) => {
+          return JSON.stringify(entry)
+        }),
+      ),
+      new Set(releaseBuilds),
+    )
   ) {
     throw new CliError('Conduit release matrix must be exactly macOS arm64 plus Windows x64 NSIS')
   }
-}
-
-const releaseJobName = (entry: unknown): string => {
-  return isRecord(entry) &&
-    Object.keys(entry).join(',') === 'platform,args' &&
-    typeof entry.platform === 'string' &&
-    typeof entry.args === 'string'
-    ? `release (${entry.platform}, ${entry.args})`
-    : ''
 }
 
 const readPath = (value: unknown, keys: string[]): unknown => {

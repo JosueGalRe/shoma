@@ -1,9 +1,0 @@
-{
-  "bundle": {
-    "windows": {
-      "nsis": {
-        "installerHooks": "nsis/minimum-windows.nsh"
-      }
-    }
-  }
-}

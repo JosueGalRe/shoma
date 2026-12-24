@@ -690,4 +690,91 @@ mod tests {
         given.follow(&[a.clone(), b.clone()]);
         assert_eq!(tags(&given, &[a, b]), ["#4", "#2"]);
     }
+
+    /// Whoever reads the list keeps the others out until it's sent, so none can send a newer one first
+    #[cfg(feature = "nsh-fixtures")]
+    #[test]
+    fn a_list_from_before_a_change_never_comes_after_the_one_with_it() {
+        use std::time::SystemTime;
+
+        use nsh_core::{
+            platform::{Idiom, Os},
+            time::Clock,
+        };
+        use nsh_engine::EngineConfig;
+        use nsh_testing::Headless;
+
+        use crate::{
+            desktop::testing,
+            host::Host,
+            native::{app::App, fixtures, read_and_send, root, send_devices, DEVICES_CHANGED},
+            persistence,
+            preferences::PreferencesFile,
+        };
+
+        const IPHONE: &str = "iPhone · Safari";
+        const ANDROID: &str = "Android · Chrome";
+
+        let _guard = persistence::device_path_test_guard();
+        let dir = tempfile::tempdir().unwrap();
+        persistence::set_device_path_override(Some(dir.path().join("devices")));
+        persistence::approve_device("iphone", "iPhone", "Safari").unwrap();
+
+        let mut config = EngineConfig {
+            viewport: size(px(608.0), px(400.0)),
+            clock: Clock::manual(SystemTime::UNIX_EPOCH),
+            ..EngineConfig::new(root())
+        };
+        config.environment.os = Os::Web;
+        config.environment.idiom = Idiom::Desktop;
+        let mut screen = Headless::start(config).unwrap();
+        let connected = fixtures::connection("connected").unwrap();
+        screen.send_host_event(host::LANGUAGE, json!("es")).unwrap();
+        screen.send_host_event(host::CONNECTION, connected).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let preferences = PreferencesFile::new(None);
+        let (app, _) = testing::app(runtime.handle(), screen.host().clone(), preferences);
+        send_devices(&app);
+        screen
+            .wait_for("role:button[Dispositivos vinculados]")
+            .unwrap();
+        screen
+            .press("role:button[Dispositivos vinculados]")
+            .unwrap();
+        screen.wait_for(IPHONE).unwrap();
+
+        let view = app.view().unwrap();
+        let keeps_others_out = || view.devices.try_lock().is_err();
+        let approve = || persistence::approve_device("android", "Android", "Chrome");
+        let revoke = || persistence::revoke_device("iphone");
+        for (change, before, after) in [
+            (
+                &approve as &dyn Fn() -> _,
+                &["iphone"][..],
+                &["iphone", "android"][..],
+            ),
+            (&revoke, &["iphone", "android"], &["android"]),
+        ] {
+            let read = || {
+                assert!(keeps_others_out(), "another can read while it's read");
+                persistence::list_approved_devices()
+            };
+            let send = |list: Value| {
+                // The latest that a change can come: this list no longer has it
+                change().unwrap();
+                assert!(keeps_others_out(), "another can send before it's sent");
+                let list: Vec<DeviceEntry> = serde_json::from_value(list).unwrap();
+                assert!(list.iter().map(|device| &device.identity).eq(before));
+            };
+            read_and_send(view, read, send);
+            assert!(!keeps_others_out(), "nobody else can send");
+
+            // What announces it is read again, and it's what the window shows
+            app.emit(DEVICES_CHANGED, Value::Null).unwrap();
+            screen.settle();
+            for (identity, name) in [("iphone", IPHONE), ("android", ANDROID)] {
+                assert_eq!(screen.screen().shows(name), after.contains(&identity));
+            }
+        }
+    }
 }

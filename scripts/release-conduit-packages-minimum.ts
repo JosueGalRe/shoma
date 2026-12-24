@@ -1,7 +1,7 @@
 /**
- * Whether the installer refuses an old Windows before it changes anything, by what `makensis` said as it compiled it
- * (`-V4`, which is `tauri bundle -vv`): the template is Tauri's, and only the compiler knows where its hooks ended up. It
- * doesn't run the installer. What `minimum-windows.nsh` does on each Windows is in this script's test.
+ * Whether the installer refuses an old Windows before it changes anything, and brings no WebView2, by what `makensis` said
+ * as it compiled it (`-V4`, which is `tauri bundle -vv`): the template is Tauri's, and only the compiler knows what ended
+ * up in it. It doesn't run the installer. What `minimum-windows.nsh` does on each Windows is in this script's test.
  *
  * `bun scripts/release-conduit-packages-minimum.ts <log>`
  */
@@ -56,6 +56,38 @@ export function checkMinimumWindows(log: string): string {
   return compiler
 }
 
+/**
+ * The template always has a section for WebView2, which without an install mode only reads in the registry whether it's
+ * there. Nothing may download it, unpack it or run it, or its updater.
+ */
+export function checkNoWebview(log: string): void {
+  const lines = log.split('\n').map((line) => {
+    return line.trim()
+  })
+  const [start, ...others] = lines.filter((line) => {
+    return /^Section: ".*webview.*"/i.test(line)
+  })
+
+  check(others.length === 0, `there is more than one section for WebView2: ${others.join(', ')}`)
+
+  if (start !== undefined) {
+    const change = readBlock(lines, start, 'SectionEnd').find((line) => {
+      return /^(?:Abort|CopyFiles|Create|Delete|Exec|File|MessageBox|RMDir|Reg|Rename|SetOutPath|Write)/i.test(line)
+    })
+
+    check(change === undefined, `the section for WebView2 does more than look for it: ${change ?? ''}`)
+  }
+
+  const brought = lines.find((line) => {
+    // `makensis` lists each plugin there is, as `- NSISdl::download`
+    return /go\.microsoft\.com|MicrosoftEdge\w*\.exe|^(?!- ).*NSISdl::|^File: .*(?:NSISdl|WebView2)|^Exec\w*: .*(?:webview2|EdgeUpdate)/i.test(
+      line,
+    )
+  })
+
+  check(brought === undefined, `the installer brings WebView2: ${brought ?? ''}`)
+}
+
 function readBlock(lines: string[], start: string, end: string): string[] {
   const from = lines.indexOf(start)
 
@@ -90,5 +122,9 @@ if (import.meta.main) {
     process.exit(2)
   }
 
-  console.log(`${checkMinimumWindows(readFileSync(path, 'utf8'))}: the installer refuses a Windows older than 10 1809 first`)
+  const log = readFileSync(path, 'utf8')
+
+  console.log(`${checkMinimumWindows(log)}: the installer refuses a Windows older than 10 1809 first`)
+  checkNoWebview(log)
+  console.log('It neither downloads, brings nor runs WebView2')
 }

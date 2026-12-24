@@ -44,7 +44,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
-    approvals, persistence,
+    approvals,
+    persistence::{self, DeviceEntry},
     preferences::Preference,
     tray::Language,
     updates::{self, Status, Updates},
@@ -421,7 +422,7 @@ pub fn closed<A: App>(app: &A) {
     });
 }
 
-/// The window was minimized or restored, by the user or for a device approval. On macOS neither Tauri nor Tao tells
+/// The window was minimized or restored, by the user or for a device approval. On macOS Tao doesn't tell
 /// (`app_hiding::follow_minimizing`).
 pub fn resized<A: App>(app: &A, minimized: bool) {
     on_main(app, move |_, _, view| {
@@ -480,8 +481,7 @@ fn cloak(window: &dyn Window, cloaked: bool) {
     }
 }
 
-/// Sends the view a change of the device approvals; a new one brings the window to the front. Not through the app's
-/// events: Tauri may leave one for later while another thread emits.
+/// Sends the view a change of the device approvals; a new one brings the window to the front.
 pub fn send_approval<A: App>(app: &A, event: &str, payload: Value) {
     let Some(view) = app.view() else {
         return;
@@ -576,11 +576,22 @@ fn send_devices<A: App>(app: &A) {
     let Some(view) = app.view() else {
         return;
     };
+    read_and_send(view, persistence::list_approved_devices, |list| {
+        send(&view.channel, host::DEVICES, list);
+    });
+}
+
+/// Nobody else reads the devices from before `read` until `send` ends
+fn read_and_send(
+    view: &View,
+    read: impl FnOnce() -> persistence::Result<Vec<DeviceEntry>>,
+    send: impl FnOnce(Value),
+) {
     let _reading = view.devices.lock().unwrap_or_else(PoisonError::into_inner);
-    let devices = persistence::list_approved_devices()
+    let devices = read()
         .inspect_err(|error| tracing::error!(%error, "failed to read the approved devices"))
         .ok();
-    send(&view.channel, host::DEVICES, json!(devices));
+    send(json!(devices));
 }
 
 /// Makes the `change` and sends the view how the app starts now

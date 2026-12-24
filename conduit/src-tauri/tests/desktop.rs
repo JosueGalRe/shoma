@@ -1,4 +1,4 @@
-//! The app without Tauri (`desktop/`), with a window that isn't there and nothing of the system. The view is the real
+//! The app (`desktop/`), with a window that isn't there and nothing of the system. The view is the real
 //! one, on NSH's headless driver.
 #![cfg(native_window)]
 

@@ -933,8 +933,9 @@ mod tests {
         assert_eq!(percent(u64::MAX / 2, Some(u64::MAX)), Some(1));
     }
 
-    /// The app's own system on the releases of a server in this process, and Tauri's updater on the same ones while the
-    /// webview has it (`tauris`)
+    /// The app's own system on the releases of a server in this process. What it does with each one is what
+    /// tauri-plugin-updater 2.14.1 did, compared on these same cases until Conduit had it no more, but for what a test
+    /// says is on purpose.
     #[cfg(target_os = "macos")]
     mod with_an_updater {
         use std::path::PathBuf;
@@ -943,7 +944,7 @@ mod tests {
         use crate::desktop::{testing, Desktop};
         use crate::preferences::PreferencesFile;
         use crate::updater::testing::{
-            encoded, latest, serve, serve_with, target, Server, KEY, SETUP, UNVERSIONED, VERSION,
+            encoded, latest, serve, serve_with, target, Server, SETUP, UNVERSIONED, VERSION,
         };
 
         type Native = App<Desktop>;
@@ -1105,11 +1106,9 @@ mod tests {
             Installed,
         }
 
-        /// Both end as `expected` with what the server has
-        async fn both_end_as(expected: Expected, what: &str, server: Server) {
+        /// It ends as `expected` with what the server has
+        async fn ends_as(expected: Expected, what: &str, server: Server) {
             let ours = update(native(&server.url, None)).await;
-            let theirs = update(tauris::Plugin::on(&server.url)).await;
-            assert_eq!(ours, theirs, "{what}");
             let (offers, installs, stage) = match expected {
                 Expected::Error => (Err(()), 0, None),
                 Expected::NoUpdate => (Ok(false), 0, None),
@@ -1122,7 +1121,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn both_do_the_same_with_a_release() {
+        async fn it_installs_only_a_newer_release_with_its_own_package() {
             const OTHER: &[u8] = b"MZ\0inert bytes, not the signed ones";
             let (right, whole) = (SETUP.bytes, SETUP.bytes.len());
             for (what, version, package, sent, expected) in [
@@ -1137,13 +1136,13 @@ mod tests {
             ] {
                 let manifest = |url: &str| latest(url, version, SETUP.signature);
                 let server = serve(manifest, package, sent, false).await;
-                both_end_as(expected, what, server).await;
+                ends_as(expected, what, server).await;
             }
         }
 
         /// Each comes with what would be right for a `200 OK`
         #[tokio::test]
-        async fn both_take_the_same_of_an_answer() {
+        async fn it_takes_only_the_answers_that_have_what_it_asked_for() {
             const OK: &str = "200 OK";
             for (manifest, package, expected) in [
                 ("204 No Content", OK, Expected::NoUpdate),
@@ -1166,12 +1165,12 @@ mod tests {
                 let manifest = |url: &str| latest(url, VERSION, SETUP.signature);
                 let whole = SETUP.bytes.len();
                 let server = serve_with(statuses, manifest, SETUP.bytes, whole, false).await;
-                both_end_as(expected, &format!("{statuses:?}"), server).await;
+                ends_as(expected, &format!("{statuses:?}"), server).await;
             }
         }
 
         #[tokio::test]
-        async fn both_read_the_same_of_a_manifest() {
+        async fn it_reads_any_manifest_a_release_may_have() {
             let (short, long) = (target(), format!("{}-app", target()));
             let platform = |url: &str| {
                 let url = format!("{url}/package");
@@ -1206,101 +1205,18 @@ mod tests {
                     manifest
                 };
                 let server = serve(manifest, SETUP.bytes, SETUP.bytes.len(), false).await;
-                both_end_as(expected, what, server).await;
+                ends_as(expected, what, server).await;
             }
         }
 
-        /// A difference on purpose: `requireSignedVersion` is off for Tauri's
+        /// On purpose: tauri-plugin-updater takes it, unless `requireSignedVersion` is on
         #[tokio::test]
-        async fn only_ours_refuses_a_signature_without_a_version() {
+        async fn it_refuses_a_signature_without_a_version() {
             let manifest = |url: &str| latest(url, VERSION, UNVERSIONED.signature);
             let server = serve(manifest, SETUP.bytes, SETUP.bytes.len(), false).await;
-            let theirs = update(tauris::Plugin::on(&server.url)).await;
-            assert_eq!(theirs.installed, [SETUP.bytes]);
             let ours = update(native(&server.url, None)).await;
             assert!(ours.installed.is_empty());
             assert_eq!(ours.status.unwrap().stage, FAILED);
-        }
-
-        /// It goes when the app in Tauri does, with the lines that name it above
-        mod tauris {
-            use tauri::{
-                test::{mock_builder, mock_context, noop_assets, MockRuntime},
-                AppHandle,
-            };
-            use tauri_plugin_updater::UpdaterExt;
-
-            use super::*;
-
-            /// The webview's updater, in Conduit 1.0.0
-            pub struct Plugin(AppHandle<MockRuntime>);
-
-            impl Plugin {
-                pub fn on(url: &str) -> Self {
-                    let mut context = mock_context(noop_assets());
-                    context.package_info_mut().version = "1.0.0".parse().unwrap();
-                    context.config_mut().plugins.0.insert(
-                        "updater".into(),
-                        json!({
-                            "dangerousInsecureTransportProtocol": true,
-                            "endpoints": [url],
-                            "pubkey": encoded(KEY),
-                        }),
-                    );
-                    let app = mock_builder()
-                        .plugin(tauri_plugin_updater::Builder::new().build())
-                        .build(context)
-                        .unwrap();
-
-                    Self(app.handle().clone())
-                }
-            }
-
-            impl System for Plugin {
-                type Update = tauri_plugin_updater::Update;
-
-                async fn check(&self) -> Result<Option<Self::Update>> {
-                    let updater = self.0.updater_builder().no_proxy().build()?;
-
-                    Ok(updater.check().await?)
-                }
-                fn release(update: &Self::Update) -> Release {
-                    Release {
-                        version: update.version.clone(),
-                        date: update.date.map(|date| date.unix_timestamp()),
-                        notes: update.body.clone(),
-                    }
-                }
-                async fn download(
-                    &self,
-                    update: &Self::Update,
-                    on_chunk: impl FnMut(usize, Option<u64>) + Send,
-                ) -> Result<Vec<u8>> {
-                    Ok(update.download(on_chunk, || {}).await?)
-                }
-                fn installable(&self) -> Result<()> {
-                    unreachable!("`Counted` tells");
-                }
-                fn install(&self, _: &Self::Update, _: &[u8]) -> Result<()> {
-                    unreachable!("`Counted` installs");
-                }
-                fn restart(&self, _: Closed) {
-                    unreachable!("`Counted` restarts");
-                }
-                async fn close_approvals(&self) -> Closed {
-                    unreachable!("`Counted` closes them");
-                }
-                fn show(&self, _: Option<&Status>) {
-                    unreachable!("`Counted` shows");
-                }
-                /// Without a dismissed version, as `native` without preferences
-                fn is_dismissed(&self, _: &str) -> bool {
-                    false
-                }
-                fn dismiss(&self, _: &str) {
-                    unreachable!("nobody dismisses it");
-                }
-            }
         }
     }
 }

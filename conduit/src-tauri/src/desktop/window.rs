@@ -1,4 +1,4 @@
-//! The window of the native view, a Tao window like Tauri's
+//! The window of the native view, a Tao window
 
 use std::{ffi::c_void, ptr::NonNull};
 

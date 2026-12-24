@@ -1,124 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(not(native_window), allow(dead_code))]
 
-use conduit::{
-    approvals,
-    host::TauriHost,
-    installation, manager, persistence,
-    preferences::{Preferences, PreferencesFile},
-    webview_window,
-};
-use tauri::Manager;
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-#[cfg(desktop)]
-use conduit::tray;
-
-#[tauri::command]
-fn get_hub_code() -> Option<String> {
-    persistence::get_hub_code().unwrap_or(None)
-}
-
-#[tauri::command]
-async fn get_connection_state(
-    manager: tauri::State<'_, manager::ConnectionManager>,
-) -> Result<manager::ConnectionSnapshot, String> {
-    let manager = manager.inner().clone();
-    Ok(manager.connection_snapshot().await)
-}
-
-#[tauri::command]
-async fn open_about_window(app: tauri::AppHandle) -> Result<(), String> {
-    use tauri::{Manager, WebviewWindowBuilder};
-
-    if let Some(window) = app.get_webview_window("about") {
-        let _ = window.set_focus();
-        return Ok(());
-    }
-
-    let _window =
-        WebviewWindowBuilder::new(&app, "about", tauri::WebviewUrl::App("about.html".into()))
-            .title("About Sho'ma")
-            .inner_size(400.0, 500.0)
-            .center()
-            .decorations(true)
-            .resizable(false)
-            .build()
-            .map_err(|e| e.to_string())?;
-
-    Ok(())
-}
-
-#[tauri::command]
-fn show_notification(app: tauri::AppHandle, text: String) {
-    use tauri_plugin_notification::NotificationExt;
-    let _ = app
-        .notification()
-        .builder()
-        .title("Sho'ma Conduit")
-        .body(text)
-        .show();
-}
-
-#[tauri::command]
-fn resolve_device_approval(
-    approvals: tauri::State<'_, approvals::Approvals>,
-    approval_id: String,
-    approved: bool,
-) {
-    approvals.resolve(&approval_id, approved);
-}
-
-#[tauri::command]
-fn list_approved_devices() -> Result<Vec<persistence::DeviceEntry>, String> {
-    persistence::list_approved_devices().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn check_autostart(startup: tauri::State<'_, webview_window::Startup>) -> bool {
-    startup.autostart
-}
-
-/// Whether the webview may install an update
-#[tauri::command]
-fn can_install_update(app: tauri::AppHandle) -> bool {
-    installation::check(&app.config().identifier)
-        .inspect_err(|error| tracing::error!(%error, "nothing to install an update over"))
-        .is_ok()
-}
-
-/// The preferences the webview has, as it starts and each time the user changes one there. Gives the ones that count.
-#[tauri::command(async)]
-fn import_preferences(app: tauri::AppHandle, webview: Preferences) -> Preferences {
-    app.state::<PreferencesFile>().import(webview)
-}
-
-/// The webview has its listeners for `events`
-#[tauri::command]
-fn webview_listening(app: tauri::AppHandle, events: Vec<String>) {
-    webview_window::listening(&app, events);
-}
-
-#[tauri::command]
-async fn revoke_device(
-    manager: tauri::State<'_, manager::ConnectionManager>,
-    identity: String,
-) -> Result<(), String> {
-    manager
-        .revoke_device(&identity)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn reconnect_now(
-    manager: tauri::State<'_, manager::ConnectionManager>,
-) -> Result<(), String> {
-    manager.reconnect_now().await;
-    Ok(())
-}
-
 /// Only to stderr, so a fixture leaves nothing in the user's own directory
-#[cfg(all(native_window, feature = "nsh-fixtures"))]
+#[cfg(feature = "nsh-fixtures")]
 fn init_fixture_logging() {
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("conduit=info"));
@@ -202,17 +88,11 @@ fn find_arg(args: &[String], flag: &str) -> Option<String> {
 }
 
 /// The state `--fixture` asks for. Without one it's an unknown state, not a normal start on the user's own data.
-#[cfg(all(native_window, feature = "nsh-fixtures"))]
+#[cfg(feature = "nsh-fixtures")]
 fn find_fixture(args: &[String]) -> Option<String> {
     args.iter()
         .any(|arg| arg == "--fixture" || arg.starts_with("--fixture="))
         .then(|| find_arg(args, "--fixture").unwrap_or_default())
-}
-
-/// Whether to start without Tauri or a webview. What the system starts has only `--autostart`, so it's Tauri's app.
-#[cfg(native_window)]
-fn is_native(args: &[String]) -> bool {
-    args.iter().any(|arg| arg == "--nsh")
 }
 
 fn read_env_file(key: &str) -> Option<String> {
@@ -234,12 +114,11 @@ fn read_env_file(key: &str) -> Option<String> {
     None
 }
 
-const APP_ID: &str = "com.shoma.conduit";
-const APP_NAME: &str = "Sho'ma Conduit";
-
 #[cfg(windows)]
 fn set_app_user_model_id() {
     use std::os::windows::ffi::OsStrExt;
+
+    const APP_ID: &str = "com.shoma.conduit";
 
     #[link(name = "shell32")]
     extern "system" {
@@ -259,211 +138,55 @@ fn set_app_user_model_id() {
 #[cfg(not(windows))]
 fn set_app_user_model_id() {}
 
-#[cfg(desktop)]
-fn spawn_daily_update_check(app: tauri::AppHandle) {
-    if cfg!(debug_assertions) {
-        return;
-    }
-
-    use serde::Serialize;
-    use std::time::Duration;
-    use tauri_plugin_updater::UpdaterExt;
-    use tokio::time::{interval, MissedTickBehavior};
-
-    #[derive(Clone, Serialize)]
-    struct UpdateAvailablePayload {
-        version: String,
-        date: Option<String>,
-        notes: Option<String>,
-    }
-
-    tauri::async_runtime::spawn(async move {
-        let mut ticker = interval(Duration::from_secs(86400));
-        ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-
-        loop {
-            ticker.tick().await;
-
-            match app.updater_builder().build() {
-                Ok(updater) => match updater.check().await {
-                    Ok(Some(update)) => {
-                        tracing::info!(version = %update.version, "update available");
-                        let payload = UpdateAvailablePayload {
-                            version: update.version.to_string(),
-                            date: update.date.map(|date| date.to_string()),
-                            notes: update.body.clone(),
-                        };
-
-                        webview_window::send(
-                            &app,
-                            "conduit://update-available",
-                            serde_json::json!(payload),
-                        );
-                    }
-                    Ok(None) => tracing::info!("no update available"),
-                    Err(error) => tracing::error!(%error, "update check failed"),
-                },
-                Err(error) => tracing::error!(%error, "failed to build updater"),
-            }
-        }
-    });
+/// Whether the system started it. `--nsh` is from when there was another app to choose, and changes nothing.
+fn is_autostart(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == "--autostart")
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Its app is only for macOS and Windows: anywhere else only the library is of use
+#[cfg(not(native_window))]
+fn main() {
+    eprintln!("Conduit only runs on macOS and Windows");
+    std::process::exit(1);
+}
+
+#[cfg(native_window)]
 fn main() {
     set_app_user_model_id();
-    let context = || tauri::generate_context!();
+    let args: Vec<String> = std::env::args().collect();
 
-    #[cfg(all(native_window, feature = "nsh-fixtures"))]
-    {
-        let args: Vec<String> = std::env::args().collect();
-        if let Some(fixture) = find_fixture(&args) {
-            init_fixture_logging();
-            let language = find_arg(&args, "--language");
-            let Err(error) = conduit::desktop::fixture::run(&fixture, language);
-            eprintln!("{error}");
-            std::process::exit(2);
-        }
+    #[cfg(feature = "nsh-fixtures")]
+    if let Some(fixture) = find_fixture(&args) {
+        init_fixture_logging();
+        let language = find_arg(&args, "--language");
+        let Err(error) = conduit::desktop::fixture::run(&fixture, language);
+        eprintln!("{error}");
+        std::process::exit(2);
     }
 
-    let _log_guard = init_logging();
+    let log = init_logging();
     let (hub_http_url, hub_ws_url) = resolve_hub_urls();
     let loom_web_url = resolve_loom_web_url();
     tracing::info!("Rift HTTP URL: {hub_http_url}");
     tracing::info!("Rift WS URL: {hub_ws_url}");
     tracing::info!("Loom Web URL: {loom_web_url}");
 
-    let args: Vec<String> = std::env::args().collect();
-    let is_autostart = args.iter().any(|arg| arg == "--autostart");
-    // Before anything of Tauri, which isn't there with `--nsh`. Both hosts of this build tell who's the only one the same
-    // way, as Tauri's plugin decides it before it can be heard.
-    #[cfg(native_window)]
-    let mut instance = match conduit::desktop::claim() {
-        Ok(instance) if is_native(&args) => {
+    match conduit::desktop::claim() {
+        Ok(instance) => {
             let start = conduit::desktop::Start {
-                is_autostart,
+                is_autostart: is_autostart(&args),
                 hub_http_url,
                 hub_ws_url,
                 loom_web_url,
-                log: Some(_log_guard),
+                log: Some(log),
             };
             conduit::desktop::run(start, instance)
         }
-        Ok(instance) => instance,
         Err(code) => {
-            drop(_log_guard);
+            drop(log);
             std::process::exit(code);
         }
-    };
-
-    let builder = tauri::Builder::default();
-    let builder = if cfg!(native_window) {
-        builder
-    } else {
-        builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            tray::show_main_window(app);
-        }))
-    };
-    let app = builder
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--autostart"]),
-        ))
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
-                tracing::info!("main window hidden to system tray");
-            }
-        })
-        .setup(move |app| {
-            #[cfg(desktop)]
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.remove_menu();
-
-                if is_autostart {
-                    let _ = window.hide();
-                    tracing::info!("keeping the webview window hidden");
-                } else if let Ok(Some(monitor)) = window.primary_monitor() {
-                    let work_area = monitor.work_area();
-                    let window_size = window
-                        .outer_size()
-                        .unwrap_or(tauri::PhysicalSize::new(400, 320));
-                    let x = work_area.position.x + (work_area.size.width as i32)
-                        - (window_size.width as i32);
-                    let y = work_area.position.y + (work_area.size.height as i32)
-                        - (window_size.height as i32);
-                    let _ = window.set_position(tauri::Position::Physical(
-                        tauri::PhysicalPosition::new(x, y),
-                    ));
-                }
-            }
-
-            tray::setup_tray(app.handle())?;
-            let connection_manager = manager::ConnectionManager::with_urls(
-                TauriHost(app.handle().clone()),
-                app.state::<approvals::Approvals>().inner().clone(),
-                hub_http_url.clone(),
-                hub_ws_url.clone(),
-                loom_web_url.clone(),
-            );
-            app.manage(connection_manager.clone());
-            let registration_manager = connection_manager.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = registration_manager.ensure_registered_access_code().await {
-                    tracing::error!("failed to register Rift access code on startup: {error}");
-                }
-            });
-            tauri::async_runtime::spawn(connection_manager.run());
-            #[cfg(desktop)]
-            spawn_daily_update_check(app.handle().clone());
-            Ok(())
-        })
-        .manage(webview_window::Startup {
-            autostart: is_autostart,
-        })
-        .manage(webview_window::Requests::default())
-        .manage(approvals::Approvals::default())
-        .manage(PreferencesFile::new(persistence::preferences_path().ok()))
-        .invoke_handler(tauri::generate_handler![
-            get_connection_state,
-            get_hub_code,
-            import_preferences,
-            can_install_update,
-            check_autostart,
-            list_approved_devices,
-            open_about_window,
-            reconnect_now,
-            resolve_device_approval,
-            revoke_device,
-            show_notification,
-            webview_listening
-        ])
-        .build(context())
-        .expect("failed to build Sho'ma Conduit");
-
-    #[cfg(native_window)]
-    if let Err(code) = conduit::desktop::in_tauri::check(&instance) {
-        instance.release();
-        drop(_log_guard);
-        std::process::exit(code);
     }
-
-    app.run(move |_app, event| {
-        #[cfg(native_window)]
-        conduit::desktop::in_tauri::follow(&instance, _app, &event, tray::show_main_window);
-        if let tauri::RunEvent::ExitRequested {
-            api, code: None, ..
-        } = event
-        {
-            api.prevent_exit();
-        }
-    });
 }
 
 #[cfg(all(test, native_window))]
@@ -475,21 +198,17 @@ mod tests {
     }
 
     #[test]
-    fn only_with_its_flag_it_starts_without_tauri() {
-        for line in [
-            "conduit --nsh",
-            "conduit --nsh --autostart",
-            "conduit --loom-web-url https://loom.example --nsh",
+    fn it_starts_with_its_window_unless_the_system_starts_it() {
+        for (line, hidden) in [
+            ("conduit", false),
+            ("conduit --nsh", false),
+            ("conduit --loom-web-url https://loom.example --nsh", false),
+            ("conduit --autostart", true),
+            ("conduit --nsh --autostart", true),
         ] {
-            assert!(is_native(&args(line)), "{line}");
-        }
-        for line in [
-            "conduit",
-            "conduit --autostart",
-            "conduit --tao",
-            "conduit --nsh=1",
-        ] {
-            assert!(!is_native(&args(line)), "{line}");
+            assert_eq!(is_autostart(&args(line)), hidden, "{line}");
+            #[cfg(feature = "nsh-fixtures")]
+            assert_eq!(find_fixture(&args(line)), None, "{line}");
         }
     }
 
@@ -505,14 +224,21 @@ mod tests {
             "conduit --fixture --language es",
             "conduit --fixture=connected",
             "conduit --fixture other",
+            "conduit --fixture Connected",
+            "conduit --fixture other --language es",
+            "conduit --nsh --fixture other",
+            "conduit --autostart --fixture other --nsh",
         ] {
             let state = find(args).expect(args);
             assert!(fixtures::connection(&state).is_none(), "{args}");
         }
-        assert_eq!(
-            find("conduit --fixture connected --language es").as_deref(),
-            Some("connected")
-        );
+        for args in [
+            "conduit --fixture connected --language es",
+            "conduit --nsh --fixture connected",
+            "conduit --autostart --fixture connected --nsh",
+        ] {
+            assert_eq!(find(args).as_deref(), Some("connected"), "{args}");
+        }
         for args in ["conduit", "conduit --nsh --language es"] {
             assert_eq!(find(args), None, "{args}");
         }

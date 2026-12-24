@@ -4,14 +4,21 @@
  * compiled in it for `build.rs`, with `CONDUIT_NATIVE_PACKAGE`.
  *
  * `bun scripts/release-conduit-packages.ts <macos | windows> <executable> <bundle directory>`, with a copy of the
- * executable from before it was bundled, since the bundler writes on it.
+ * executable from before it was bundled, which the bundler must leave as it was.
+ *
+ * With one more directory, it leaves the packages there under their published names, and what they are in the step's
+ * output, apart from them, if `TARGET`, which they were compiled for, is theirs. `… received <tag> <downloads>
+ * <directory>` is for who signs them: with both outputs in `MACOS` and `WINDOWS`, and what each job left in `macos` and
+ * `windows` of the downloads, it puts the three together in a new directory if they're those, from this same commit.
  */
 import { createHash } from 'node:crypto'
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import config from '../conduit/src-tauri/tauri.conf.json'
+
+import { parseConduitTag, publishedNames } from './release-conduit-utils.ts'
 
 const { identifier, productName, version } = config
 const appName = `${productName}.app`
@@ -21,11 +28,29 @@ export const packageNames = {
   windows: [`nsis/${productName}_${version}_x64-setup.exe`],
 }
 
-/** Tauri's own when the config has none, which is only as good as what the executable needs */
-const minimumMacos = readMinimumMacos(config.bundle)
+const published = publishedNames(version)
 
-const unpatched = Buffer.from('__TAURI_BUNDLE_TYPE_VAR_UNK')
-const patched = Buffer.from('__TAURI_BUNDLE_TYPE_VAR_NSS')
+/** What each job hands over, with its packages in the order of `packageNames` */
+const handovers = {
+  macos: { packages: [published.dmg, published.macos], target: 'aarch64-apple-darwin' },
+  windows: { packages: [published.windows], target: 'x86_64-pc-windows-msvc' },
+}
+
+export type System = keyof typeof packageNames
+
+interface Handover {
+  readonly bundle: string
+  readonly commit: string
+  readonly digests: string[]
+  readonly directory: string
+  /** What the job compiled for, by itself */
+  readonly target: string | undefined
+}
+
+const minimumMacos = config.bundle.macOS.minimumSystemVersion
+
+/** `desktop::ICON`: without it neither the window nor the tray open */
+const windowsIcon = 32_512
 
 /** Nothing else that could be published by mistake, a signature included */
 export function checkPackages(bundle: string, expected: string[]): void {
@@ -92,14 +117,20 @@ export function checkApp(app: string, executable: Buffer): void {
 /** `MH_MAGIC_64` (feedfacf) and `CPU_TYPE_ARM64` (0100000c). In decimal: the formatter and the linter want other letters. */
 const machOMagic = 4_277_009_103
 const machOArm64 = 16_777_228
+/** `LC_LOAD_DYLIB`, `LC_LAZY_LOAD_DYLIB`, and the weak, reexported and upward ones */
+const machOLibraries = new Set([12, 32, 2_147_483_672, 2_147_483_679, 2_147_483_683])
 
-/** For Apple silicon only, and for no newer macOS than `Info.plist` says. Apple silicon starts at macOS 11. */
+/**
+ * For Apple silicon only, for the macOS that `Info.plist` says, and without a webview in what it opens with. NSH has the
+ * path of WebKit in it, for a component of its own that Conduit doesn't use, so the path alone says nothing.
+ */
 export function checkMachO(executable: Buffer): void {
   check(
     executable.readUInt32LE(0) === machOMagic && executable.readUInt32LE(4) === machOArm64,
     "the executable isn't for arm64",
   )
 
+  const libraries: string[] = []
   const minimums: string[] = []
   let offset = 32
 
@@ -114,12 +145,22 @@ export function checkMachO(executable: Buffer): void {
       )
     }
 
+    if (machOLibraries.has(executable.readUInt32LE(offset))) {
+      const start = offset + executable.readUInt32LE(offset + 8)
+
+      libraries.push(executable.toString('latin1', start, executable.indexOf(0, start)))
+    }
+
     offset += executable.readUInt32LE(offset + 4)
   }
 
-  const expected = Number.parseFloat(minimumMacos) < 11 ? '11.0' : minimumMacos
+  const webviews = libraries.filter((library) => {
+    return /webkit|javascriptcore/i.test(library)
+  })
 
-  checkSame(minimums, [`macOS ${expected}`], 'what the executable is for')
+  checkSame(minimums, [`macOS ${minimumMacos}`], 'what the executable is for')
+  check(libraries.length > 0, 'the executable opens with no library, so it was read wrong')
+  checkSame(webviews, [], 'the webview the executable opens with')
 }
 
 /** NSIS's own program is always x86, whatever it installs. `IMAGE_FILE_MACHINE_I386` is 332: 014c. */
@@ -130,39 +171,106 @@ export function checkPe(file: Buffer, machine: 'x64' | 'x86', what: string): voi
   check(file.readUInt16LE(header + 4) === { x64: 0x86_64, x86: 332 }[machine], `${what} isn't ${machine}`)
 }
 
+/**
+ * That Conduit opens in a Windows with nothing else installed: neither the Visual C++ runtime nor WebView2, and with the
+ * icon and the manifest that `build.rs` gives it. For x64 only, after `checkPe`.
+ */
+export function checkNeeds(executable: Buffer): void {
+  const header = executable.readUInt32LE(60) + 24
+  const sections = header + executable.readUInt16LE(header - 4)
+  /** Where in the file is what will be at this address */
+  const at = (address: number): number => {
+    for (let index = 0; index < executable.readUInt16LE(header - 18); index += 1) {
+      const section = sections + index * 40
+      const offset = address - executable.readUInt32LE(section + 12)
+
+      if (offset >= 0 && offset < executable.readUInt32LE(section + 16)) {
+        return executable.readUInt32LE(section + 20) + offset
+      }
+    }
+
+    throw new Error(`the executable has nothing at ${address}`)
+  }
+  const directory = (index: number): number => {
+    return executable.readUInt32LE(header + 112 + index * 8)
+  }
+  /** The libraries it opens with, or the ones it loads later, each entry of `size` with the address of its name at `name` */
+  const libraries = (index: number, size: number, name: number): string[] => {
+    const found: string[] = []
+    const table = directory(index)
+
+    for (let entry = table === 0 ? 0 : at(table) + name; entry !== 0; entry += size) {
+      const address = executable.readUInt32LE(entry)
+
+      if (address === 0) {
+        break
+      }
+
+      const start = at(address)
+
+      found.push(executable.toString('latin1', start, executable.indexOf(0, start)))
+    }
+
+    return found
+  }
+  const imported = [...libraries(1, 20, 12), ...libraries(13, 32, 4)]
+  const others = imported.filter((library) => {
+    return /^(?:concrt|msvcp|vcruntime|webview2)/i.test(library)
+  })
+
+  check(imported.length > 0, 'the executable imports nothing, so it was read wrong')
+  checkSame(others, [], 'what the executable needs that a Windows may not have')
+
+  check(directory(2) !== 0, 'the executable has no resources')
+
+  const resources = at(directory(2))
+  /** What is under `id` in the list at `offset`, if anything */
+  const find = (offset: number | undefined, id: number): number | undefined => {
+    if (offset === undefined) {
+      return undefined
+    }
+
+    const list = resources + offset
+    const count = executable.readUInt16LE(list + 12) + executable.readUInt16LE(list + 14)
+
+    for (let entry = list + 16; entry < list + 16 + count * 8; entry += 8) {
+      if (executable.readUInt32LE(entry) === id) {
+        // Without the bit that says it's another list
+        return executable.readUInt32LE(entry + 4) % 0x80_00_00_00
+      }
+    }
+
+    return undefined
+  }
+
+  // RT_GROUP_ICON and RT_MANIFEST
+  check(find(find(0, 14), windowsIcon) !== undefined, `the executable has no icon ${windowsIcon}`)
+  check(find(find(0, 24), 1) !== undefined, 'the executable has no manifest')
+  check(executable.includes('Microsoft.Windows.Common-Controls'), "the manifest doesn't ask for the Common Controls")
+}
+
 /** What Windows says of a program, as JSON */
 export function checkVersions(json: string, what: string): void {
   checkValues(json, { FileVersion: version, ProductVersion: version }, `the versions of ${what}`)
 }
 
-/** What the installer leaves in the user's computer, from 7-Zip's list. The rest is NSIS's own, for while it runs. */
-export function checkPayload(list: string): void {
-  const files = [...list.matchAll(/^Path = (?<path>.+?)\r?$/gm)]
-    .map((match) => {
-      return match.groups?.path ?? ''
-    })
-    .filter((path) => {
-      return !/^\$PLUGINSDIR[/\\]/.test(path)
-    })
-
-  checkSame(files, ['conduit.exe', 'uninstall.exe'], 'what the installer has')
-}
-
 /**
- * The bundler writes in the executable which package it's in, for Tauri's updater, and nothing else may change. Without
- * Tauri there's no mark: then the installer must have the executable as it was compiled.
+ * What the installer leaves in the user's computer, from 7-Zip's list. The rest is NSIS's own, for while it runs: a plugin
+ * is only there if something calls it, and the one that downloads is for WebView2.
  */
-export function withBundleType(executable: Buffer): Buffer {
-  const mark = executable.indexOf(unpatched)
+export function checkPayload(list: string): void {
+  const paths = [...list.matchAll(/^Path = (?<path>.+?)\r?$/gm)].map((match) => {
+    return match.groups?.path ?? ''
+  })
+  const files = paths.filter((path) => {
+    return !/^\$PLUGINSDIR[/\\]/.test(path)
+  })
+  const webview = paths.filter((path) => {
+    return /nsisdl|inetc|webview|edge/i.test(path)
+  })
 
-  check(mark !== -1, "the executable has no mark for Tauri's updater")
-  check(!executable.includes(unpatched, mark + 1), "the executable has more than one mark for Tauri's updater")
-
-  const result = Buffer.from(executable)
-
-  patched.copy(result, mark)
-
-  return result
+  checkSame(webview, [], 'what the installer has for WebView2')
+  checkSame(files, ['conduit.exe', 'uninstall.exe'], 'what the installer has')
 }
 
 export function checkExecutable(found: Buffer, expected: Buffer): void {
@@ -193,6 +301,82 @@ export function checkArchive(file: string, executable: Buffer): void {
     run('tar', ['-xpzf', file, '-C', directory])
     checkApp(join(directory, appName), executable)
   })
+}
+
+/** Leaves the packages in `directory`, if they're still the ones with these digests, and says what they are */
+export function handOver(system: System, { bundle, commit, digests, directory, target: compiled }: Handover): string {
+  const { packages, target } = handovers[system]
+
+  check(compiled === target, `the ${system} packages were compiled for ${compiled ?? 'an unknown target'}, not ${target}`)
+  mkdirSync(directory)
+
+  for (const [index, name] of packageNames[system].entries()) {
+    const bytes = readFileSync(join(bundle, name))
+
+    check(sha256(bytes) === digests[index], `${name} changed as it was checked`)
+    writeFileSync(join(directory, packages[index] ?? ''), bytes)
+  }
+
+  return JSON.stringify({ commit, digests, target, version })
+}
+
+/**
+ * `said` is what each job said in its output, and `downloads` has what each one left, apart: together, one could hide
+ * another with its name. Only once all of it is right are the three in `directory`, which is new. None is opened.
+ */
+export function receive(
+  said: Record<System, string | undefined>,
+  downloads: string,
+  { commit, directory, tag }: { readonly commit: string; readonly directory: string; readonly tag: string },
+): void {
+  const received: [string, Buffer][] = []
+
+  check(parseConduitTag(tag)?.version === version, `${tag} isn't the tag of Conduit ${version}`)
+  checkSame(readdirSync(downloads), ['macos', 'windows'], 'the downloads')
+
+  for (const system of ['macos', 'windows'] as const) {
+    const { packages, target } = handovers[system]
+    const from = join(downloads, system)
+    const handover = said[system] ?? ''
+
+    check(handover !== '', `the ${system} job said nothing of its packages`)
+    checkValues(handover, { commit, target, version }, `what the ${system} job made`)
+    check(lstatSync(from).isDirectory(), `${system} is a link, or not a directory`)
+    checkSame(readdirSync(from), packages, `the packages received from the ${system} job`)
+
+    const files = packages.map((name): [string, Buffer] => {
+      const file = join(from, name)
+      const entry = lstatSync(file)
+
+      check(entry.isFile() && entry.nlink === 1, `${name} is a link, or not a file`)
+
+      return [name, readFileSync(file)]
+    })
+
+    checkDigests(system, handover, files)
+    received.push(...files)
+  }
+
+  mkdirSync(directory)
+
+  for (const [name, bytes] of received) {
+    writeFileSync(join(directory, name), bytes)
+  }
+}
+
+/** Whether these are the bytes that a job says it made, in the order of `handovers`, so none passes for another */
+export function checkDigests(system: System, handover: string, files: [string, Buffer][]): void {
+  const names = files.map(([name]) => {
+    return name
+  })
+  const found = JSON.stringify(
+    files.map(([, bytes]) => {
+      return sha256(bytes)
+    }),
+  )
+  const expected = JSON.stringify(Reflect.get(JSON.parse(handover), 'digests'))
+
+  check(found === expected, `${names.join(' and ')}: ${found}, but the ${system} job made ${expected}`)
 }
 
 function checkMacos(bundle: string, executable: Buffer): void {
@@ -239,35 +423,29 @@ function checkWindows(bundle: string, path: string, executable: Buffer): void {
   checkPe(executable, 'x64', 'the executable')
   checkVersions(readVersions(installer), 'the installer')
   checkVersions(readVersions(path), 'the executable')
-  checkExecutable(run('7z', ['e', '-so', installer, 'conduit.exe']), withBundleType(executable))
+  checkNeeds(executable)
+  checkExecutable(run('7z', ['e', '-so', installer, 'conduit.exe']), executable)
 }
 
-function readMinimumMacos(bundle: object): string {
-  const macos: unknown = Reflect.get(bundle, 'macOS')
-  const minimum: unknown = typeof macos === 'object' && macos !== null ? Reflect.get(macos, 'minimumSystemVersion') : undefined
-
-  return typeof minimum === 'string' ? minimum : '10.13'
-}
-
-function check(condition: boolean, error: string): asserts condition {
+export function check(condition: boolean, error: string): asserts condition {
   if (!condition) {
     throw new Error(error)
   }
 }
 
-function checkSame(found: string[], expected: string[], what: string): void {
+export function checkSame(found: string[], expected: string[], what: string): void {
   const [left, right] = [found.toSorted(), expected.toSorted()]
 
   check(Bun.deepEquals(left, right), `${what}: ${JSON.stringify(left)}. Expected: ${JSON.stringify(right)}`)
 }
 
-function checkValues(json: string, expected: Record<string, string>, what: string): void {
+export function checkValues(json: string, expected: Record<string, boolean | string>, what: string): void {
   const values: unknown = JSON.parse(json)
 
   for (const [key, value] of Object.entries(expected)) {
     const found: unknown = typeof values === 'object' && values !== null ? Reflect.get(values, key) : undefined
 
-    check(found === value, `${what}: ${key} is ${String(found)}, not ${value}`)
+    check(found === value, `${what}: ${key} is ${String(found)}, not ${String(value)}`)
   }
 }
 
@@ -293,22 +471,25 @@ function withDirectory(work: (directory: string) => void): void {
   }
 }
 
-if (import.meta.main) {
-  const [system, path, bundle, ...rest] = Bun.argv.slice(2)
+export function headCommit(): string {
+  return run('git', ['-C', import.meta.dir, 'rev-parse', 'HEAD'])
+    .toString()
+    .trim()
+}
 
-  if ((system !== 'macos' && system !== 'windows') || path === undefined || bundle === undefined || rest.length > 0) {
-    console.error('usage: release-conduit-packages.ts <macos | windows> <executable> <bundle directory>')
-    process.exit(2)
-  }
-
+function checkBundled(system: System, path: string, [bundle, directory]: [string, string?]): void {
   const executable = readFileSync(path)
 
   console.log(`${sha256(executable)}  the executable, before it was bundled`)
   checkPackages(bundle, packageNames[system])
 
-  for (const name of packageNames[system]) {
-    console.log(`${sha256(readFileSync(join(bundle, name)))}  ${name}`)
-  }
+  const digests = packageNames[system].map((name) => {
+    const digest = sha256(readFileSync(join(bundle, name)))
+
+    console.log(`${digest}  ${name}`)
+
+    return digest
+  })
 
   if (system === 'macos') {
     checkMacos(bundle, executable)
@@ -316,5 +497,34 @@ if (import.meta.main) {
     checkWindows(bundle, path, executable)
   }
 
+  if (directory !== undefined) {
+    const { GITHUB_OUTPUT: output, TARGET: target } = process.env
+
+    check(output !== undefined, "there's no GITHUB_OUTPUT to say what the packages are")
+    appendFileSync(output, `${system}=${handOver(system, { bundle, commit: headCommit(), digests, directory, target })}\n`)
+  }
+
   console.log(`Conduit ${version} for ${system}: the packages have that executable`)
+}
+
+if (import.meta.main) {
+  const [command, first, second, third, ...rest] = Bun.argv.slice(2)
+
+  if (command === 'received' && first !== undefined && second !== undefined && third !== undefined && rest.length === 0) {
+    const { MACOS, WINDOWS } = process.env
+
+    receive({ macos: MACOS, windows: WINDOWS }, second, { commit: headCommit(), directory: third, tag: first })
+    console.log(`${first}: these are the three packages its jobs made`)
+  } else if (
+    (command === 'macos' || command === 'windows') &&
+    first !== undefined &&
+    second !== undefined &&
+    rest.length === 0
+  ) {
+    checkBundled(command, first, [second, third])
+  } else {
+    console.error('usage: release-conduit-packages.ts <macos | windows> <executable> <bundle directory> [directory]')
+    console.error('       release-conduit-packages.ts received <tag> <downloads> <directory>')
+    process.exit(2)
+  }
 }

@@ -10,11 +10,11 @@ The project is a pnpm monorepo with the following structure:
 
 - `loom/`: Next-gen mobile web UI (React 19 + TanStack Router + StyleX).
 - `leyline/`: Next-gen relay server (Elysia + Bun + Effect-TS).
-- `conduit/`: Next-gen desktop bridge (Tauri v2 + Rust + React).
+- `conduit/`: Next-gen desktop bridge (native Rust: NSH + Tao).
 - `packages/`:
   - `protocol-contract/`: Shared protocol types and constants.
   - `ui/`: The redesign's design system (`@shoma/ui`, StyleX on Base UI).
-  - `design-system/`: Legacy UI primitives and tokens (Tailwind), used only by conduit until its redesign.
+  - `design-system/`: Legacy UI primitives and tokens (Tailwind), without users since conduit is native.
 - `legacy/`: Stale versions of the web UI, relay server, and desktop bridge.
 
 ## Loom (Next-gen UI)
@@ -53,7 +53,7 @@ Loom has undergone a significant structural refactor to a domain-driven architec
 ### Testing
 
 - **Vitest:** The primary test runner for `loom`.
-- **Bun Test:** Used for `leyline` and `conduit` frontend tests.
+- **Bun Test:** Used for `leyline`, `packages/*` and `scripts/`. `conduit` uses `cargo test`.
 - **Playwright:** Used for E2E testing in `loom` (`*.pw.ts`).
 - **LCU schema contracts:** loom parsers declare `*SchemaContract` types against the generated `LCUTypes` (@hasagi/types); `tsc` fails when a client patch renames or retypes a field we read.
 

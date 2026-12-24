@@ -1,5 +1,5 @@
-//! The menu bar: Tauri's default one, item by item, in the window's language. AppKit's own "Close Window" and "Minimize" do
-//! nothing for a window without a title bar, so here they are Conduit's.
+//! The menu bar: Tauri's default one, which users had up to 0.3.0, item by item, in the window's language. AppKit's own
+//! "Close Window" and "Minimize" do nothing for a window without a title bar, so here they are Conduit's.
 
 use nsh_platform_macos::{
     objc2::{runtime::Sel, sel, MainThreadMarker},

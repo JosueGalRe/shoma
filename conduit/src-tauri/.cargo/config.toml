@@ -1,0 +1,4 @@
+# The same as `minimumSystemVersion` in tauri.conf.json: what the executable and the tests are for. Cargo reads this file
+# only from this directory or one inside it.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "14.0"

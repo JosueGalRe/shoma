@@ -42,11 +42,24 @@ export interface ExpectedRelease {
 
 export const releaseRepo = 'JosueGalRe/shoma'
 
-/** The jobs that publish, as GitHub names them: the job's id and its matrix values, in the order the workflow has them */
-export const releaseJobs = [
-  'release (macos-latest, --target aarch64-apple-darwin)',
-  'release (windows-latest, --target x86_64-pc-windows-msvc --bundles nsis)',
-]
+/** The last Conduit with a webview: every one after it is native. To confirm before the first of them is made. */
+export const lastClassicVersion = '0.3.0'
+
+/**
+ * The jobs that published a version, as GitHub names them. Up to the last classic one, each platform had its own, with its
+ * matrix values. Now it's only `publish`, which needs all the others.
+ */
+export function releaseJobsOf(version: string): string[] {
+  return isNativeVersion(version)
+    ? ['publish']
+    : [
+        'release (macos-latest, --target aarch64-apple-darwin)',
+        'release (windows-latest, --target x86_64-pc-windows-msvc --bundles nsis)',
+      ]
+}
+
+/** The first line of what each native version says of itself: older clients offer it whatever their macOS is */
+export const macosNotice = `- macOS 14 or later is required. If you use macOS 13 or earlier, stay on Conduit ${lastClassicVersion}.`
 
 /** Each client takes the name with its kind of package first, and the other one without it: both must be the same */
 const updaterPlatforms = [
@@ -150,6 +163,7 @@ export function generateChangelogEntry(version: string, date: string, groups: Ch
   }
 
   const sections = [
+    isNativeVersion(version) ? macosNotice : '',
     formatChangelogSection('Added', groups.added),
     formatChangelogSection('Fixed', groups.fixed),
     formatChangelogSection('Changed', groups.changed),
@@ -172,7 +186,19 @@ export function insertChangelogEntry(changelog: string, entry: string): string {
 
   const insertionPoint = index + unreleasedHeading.length
   const before = changelog.slice(0, insertionPoint)
-  const after = changelog.slice(insertionPoint).replace(/^\n+/, '\n')
+  const rest = changelog.slice(insertionPoint)
+  const nextRelease = rest.indexOf('\n## [')
+  const end = nextRelease === -1 ? rest.length : nextRelease
+  // What's under Unreleased becomes part of the entry, which may already start with the notice, after its heading
+  const [, firstLine = ''] = entry.split('\n').filter(Boolean)
+  const unreleased = rest
+    .slice(0, end)
+    .split('\n')
+    .filter((line) => {
+      return !isNotice(line) || !isNotice(firstLine)
+    })
+    .join('\n')
+  const after = `${unreleased}${rest.slice(end)}`.replace(/^\n+/, '\n')
 
   return `${before}\n\n${entry}\n${after}`
 }
@@ -195,12 +221,17 @@ export function planVersionFileUpdates(nextVersion: string): FileUpdate[] {
 }
 
 /** The names GitHub gives the assets: a dot where Tauri's have a space, and no version in the macOS package's */
-export function findUpdaterPackages(assetNames: string[], version: string): { errors: string[]; packages: UpdaterPackages } {
-  const packages = {
+export function publishedNames(version: string): UpdaterPackages & { readonly dmg: string } {
+  return {
+    dmg: `Shoma.Conduit_${version}_aarch64.dmg`,
     macos: 'Shoma.Conduit_aarch64.app.tar.gz',
     windows: `Shoma.Conduit_${version}_x64-setup.exe`,
   }
-  const installables = [packages.macos, packages.windows, `Shoma.Conduit_${version}_aarch64.dmg`]
+}
+
+export function findUpdaterPackages(assetNames: string[], version: string): { errors: string[]; packages: UpdaterPackages } {
+  const { dmg, ...packages } = publishedNames(version)
+  const installables = [packages.macos, packages.windows, dmg]
   const errors: string[] = []
 
   for (const name of [...installables, `${packages.macos}.sig`, `${packages.windows}.sig`, 'latest.json']) {
@@ -216,6 +247,44 @@ export function findUpdaterPackages(assetNames: string[], version: string): { er
   }
 
   return { errors, packages }
+}
+
+/** Only the native versions need the notice. The rest of the notes doesn't matter, nor how its lines end. */
+export function findNoticeErrors(notes: unknown, version: string, what: string): string[] {
+  if (!isNativeVersion(version)) {
+    return []
+  }
+
+  const lines = typeof notes === 'string' ? notes.split('\n') : []
+
+  return lines.findLastIndex(isNotice) === 0 ? [] : [`${what} must have this as its first line, and only there: ${macosNotice}`]
+}
+
+/** What the release and `latest.json` say of a version: its entry in the changelog, without the heading or empty lines */
+export function releaseNotes(changelog: string, version: string): string {
+  const [, section = ''] = changelog.split(`## [${version}]`)
+  const [notes = ''] = section.split('\n## [')
+
+  return notes.split('\n').slice(1).filter(Boolean).join('\n')
+}
+
+/** Where the clients get a package. The names have nothing to encode. */
+export function assetUrl(tag: string, name: string): string {
+  return `https://github.com/${releaseRepo}/releases/download/${tag}/${encodeURIComponent(name)}`
+}
+
+/** Only the workflow that publishes makes it, never this computer */
+export function createLatestJson({ packages, signatures, tag, version }: ExpectedRelease, notes: string, date: Date): object {
+  return {
+    notes,
+    platforms: Object.fromEntries(
+      updaterPlatforms.map(({ name, system }) => {
+        return [name, { signature: signatures[system], url: assetUrl(tag, packages[system]) }]
+      }),
+    ),
+    pub_date: date.toISOString(),
+    version,
+  }
 }
 
 export function validateLatestJson(json: unknown, expected: ExpectedRelease): { ok: boolean; errors: string[] } {
@@ -235,6 +304,8 @@ export function validateLatestJson(json: unknown, expected: ExpectedRelease): { 
   // The clients do without them, but one of another type makes them refuse the whole manifest
   if (!isAbsent(json.notes) && typeof json.notes !== 'string') {
     errors.push('notes must be a string')
+  } else {
+    errors.push(...findNoticeErrors(json.notes, expected.version, 'notes'))
   }
 
   if (!isAbsent(json.pub_date) && !isUtcDate(json.pub_date)) {
@@ -265,7 +336,7 @@ export function validateLatestJson(json: unknown, expected: ExpectedRelease): { 
   }
 
   for (const { name, system } of updaterPlatforms) {
-    const url = `https://github.com/${releaseRepo}/releases/download/${expected.tag}/${encodeURIComponent(expected.packages[system])}`
+    const url = assetUrl(expected.tag, expected.packages[system])
 
     for (const error of validatePlatform(json.platforms[name], url, expected.signatures[system])) {
       errors.push(`platforms.${name}${error}`)
@@ -283,6 +354,19 @@ function emptyGroups(): ChangelogGroups {
     maintenance: [],
     other: [],
   }
+}
+
+/** The line may still have half of a Windows line end */
+function isNotice(line: string): boolean {
+  return line.replace(/\r$/, '') === macosNotice
+}
+
+export function isNativeVersion(version: string): boolean {
+  return isNewerVersion(version, lastClassicVersion)
+}
+
+export function isNewerVersion(version: string, than: string): boolean {
+  return compareSemver(parseSemver(version), parseSemver(than)) > 0
 }
 
 function parseSemver(version: string): Semver {

@@ -1,6 +1,4 @@
-//! The updater's own tests, without the rest of Conduit. On Windows they have no Tauri at all; on macOS only the test in
-//! `installation.rs` that asks its updater what it would replace. They install nothing, and only talk to a server of
-//! their own.
+//! The updater's own tests, without the rest of Conduit. They install nothing, and only talk to a server of their own.
 #![cfg(native_window)]
 
 #[path = "../src/installation.rs"]

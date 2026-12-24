@@ -652,39 +652,4 @@ mod tests {
             fs::remove_file(&socket).unwrap();
         });
     }
-
-    /// The real plugin, in an app that never starts, with an identifier of its own. It goes with the plugin.
-    #[test]
-    fn an_older_version_hears_it() {
-        use tauri::test::{mock_builder, mock_context, noop_assets};
-
-        let id = id();
-        let mut context = mock_context(noop_assets());
-        context.config_mut().identifier = id.clone();
-        let (shows, shown) = mpsc::channel();
-        let app = mock_builder()
-            .plugin(tauri_plugin_single_instance::init(move |_, args, cwd| {
-                shows.send((args, cwd)).unwrap();
-            }))
-            .build(context)
-            .unwrap();
-        // It binds its socket in a task, and the file is there before anyone listens: it does once it has heard something
-        let socket = Places::of(&id).socket;
-        let deadline = Instant::now() + PATIENCE;
-        let first = loop {
-            match UnixStream::connect(&socket) {
-                Ok(stream) => break stream,
-                Err(error) => assert!(is_abandoned(&error), "{error}"),
-            }
-            assert!(Instant::now() < deadline, "the plugin uses another name");
-            std::thread::yield_now();
-        };
-        first.shutdown(Shutdown::Write).unwrap();
-        let heard = shown.recv_timeout(PATIENCE).unwrap();
-        assert_eq!(heard, (vec![String::new()], String::new()));
-
-        is_heard_by_an_older_version(&id, &shown, || {
-            tauri_plugin_single_instance::destroy(app.handle());
-        });
-    }
 }

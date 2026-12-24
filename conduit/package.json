@@ -2,45 +2,13 @@
   "name": "@shoma/conduit",
   "version": "0.3.0",
   "private": true,
-  "type": "module",
   "scripts": {
-    "dev": "cargo tauri dev",
-    "build": "cargo tauri build",
-    "typecheck": "tsc -b --noEmit tsconfig.build.json",
+    "dev": "cd src-tauri && cargo run --",
+    "build": "cd src-tauri && cargo build --release --locked && cargo tauri bundle",
+    "build:windows-x64": "cd src-tauri && cargo build --release --locked --target x86_64-pc-windows-msvc && cargo tauri bundle --target x86_64-pc-windows-msvc",
+    "build:mac-arm64": "cd src-tauri && cargo build --release --locked --target aarch64-apple-darwin && cargo tauri bundle --target aarch64-apple-darwin",
+    "typecheck": "cd src-tauri && cargo check --locked --all-targets",
     "fmt": "vp fmt --check",
-    "lint": "vp lint --max-warnings=0",
-    "build:frontend": "vp build",
-    "build:windows-x64": "cargo tauri build --target x86_64-pc-windows-msvc",
-    "build:mac-arm64": "cargo tauri build --target aarch64-apple-darwin",
-    "test": "bun test"
-  },
-  "dependencies": {
-    "@shoma/design-system": "workspace:*",
-    "@shoma/ui": "workspace:*",
-    "@stylexjs/stylex": "catalog:",
-    "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/plugin-autostart": "^2.7.0",
-    "@tauri-apps/plugin-dialog": "^2.9.0",
-    "@tauri-apps/plugin-notification": "^2.8.1",
-    "@tauri-apps/plugin-process": "^2.4.0",
-    "@tauri-apps/plugin-shell": "^2.6.0",
-    "@tauri-apps/plugin-updater": "^2.14.1",
-    "lucide-react": "catalog:",
-    "qrcode": "^1.5.4",
-    "react": "catalog:",
-    "react-dom": "catalog:",
-    "tailwind-variants": "catalog:"
-  },
-  "devDependencies": {
-    "@stylexjs/unplugin": "catalog:",
-    "@tailwindcss/vite": "catalog:",
-    "@types/bun": "catalog:",
-    "@types/qrcode": "^1.5.6",
-    "@types/react": "catalog:",
-    "@types/react-dom": "catalog:",
-    "@vitejs/plugin-react": "catalog:",
-    "tailwindcss": "catalog:",
-    "typescript": "catalog:",
-    "vite": "^6.0.0"
+    "test": "cd src-tauri && cargo test --locked"
   }
 }

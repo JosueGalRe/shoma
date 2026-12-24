@@ -115,7 +115,7 @@ export const lintConfig: UserConfig['lint'] = {
       },
     },
     {
-      // Legacy kit, deleted once conduit moves to @shoma/ui; its bottom sheet (unused by conduit) predates these rules
+      // Legacy kit, which nothing uses since conduit is native; its bottom sheet predates these rules
       files: ['packages/design-system/src/**/*.{ts,tsx}'],
       rules: {
         'react/exhaustive-effect-dependencies': 'off',
@@ -133,7 +133,6 @@ export const lintConfig: UserConfig['lint'] = {
         'vite.*.ts',
         'vitest.config.*',
         'playwright.config.*',
-        'conduit/vite.config.ts',
         'loom/vite.config.ts',
         'leyline/vite.config.ts',
       ],
@@ -146,12 +145,7 @@ export const lintConfig: UserConfig['lint'] = {
       env: {
         es2026: true,
       },
-      files: [
-        'conduit/**/*.{js,jsx,ts,tsx}',
-        'leyline/**/*.{js,jsx,ts,tsx}',
-        'loom/**/*.{js,jsx,ts,tsx}',
-        'packages/**/*.{js,jsx,ts,tsx}',
-      ],
+      files: ['leyline/**/*.{js,jsx,ts,tsx}', 'loom/**/*.{js,jsx,ts,tsx}', 'packages/**/*.{js,jsx,ts,tsx}'],
     },
   ],
   plugins: ['eslint', 'import', 'jsx-a11y', 'oxc', 'react', 'typescript', 'unicorn'],

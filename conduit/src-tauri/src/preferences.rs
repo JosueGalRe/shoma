@@ -1,7 +1,7 @@
 //! What the user chose that outlives Conduit: the language, and the version of an update left for later.
 //!
-//! The webview keeps its own copy in `localStorage`, which was the only one before this file. Each choice has the moment
-//! it was made, so the newest one counts wherever it comes from, whenever it arrives.
+//! Up to 0.3.0 they were in the webview's `localStorage`, which nothing reads. Each choice has the moment it was made, so
+//! one that couldn't be stored still counts over the file's.
 
 use std::{
     fs,
@@ -11,14 +11,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::persistence::replace_file;
 
 const LANGUAGES: [&str; 2] = ["en", "es"];
 const CHOSEN_AT: &str = "chosenAt";
-/// The webview has no exact integers from here on
+/// From here on it isn't one Conduit wrote
 const MAX_AT: u64 = 1 << 53;
 
 #[derive(Debug, thiserror::Error)]
@@ -73,7 +72,7 @@ impl Preference {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
     pub value: String,
     /// In milliseconds since 1970, and always after the choice it replaced. 0 if nobody wrote it down.
@@ -81,8 +80,7 @@ pub struct Choice {
 }
 
 /// Only what the user chose: `None` stands for the system's language, and for no version
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Preferences {
     pub language: Option<Choice>,
     pub dismissed_version: Option<Choice>,
@@ -138,27 +136,6 @@ impl PreferencesFile {
         self.store(&mut newest, file?)
     }
 
-    /// Takes what is newer in the webview's copy, and gives what counts after that
-    pub fn import(&self, mut webview: Preferences) -> Preferences {
-        let mut newest = self.newest();
-        let file = self.load(&mut newest);
-        for preference in Preference::ALL {
-            let choice = newest.choice(preference);
-            let known = choice.as_ref().map(|known| known.at);
-            let copy = webview.choice(preference).take();
-            if let Some(copy) = copy.filter(|copy| preference.accepts(&copy.value)) {
-                if known.is_none_or(|known| copy.at > known) {
-                    *choice = Some(copy);
-                }
-            }
-        }
-        if let Err(error) = file.and_then(|file| self.store(&mut newest, file)) {
-            tracing::error!(%error, "failed to store the webview's preferences");
-        }
-
-        newest.clone()
-    }
-
     fn newest(&self) -> MutexGuard<'_, Preferences> {
         self.newest.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -197,10 +174,9 @@ impl PreferencesFile {
         Ok(file)
     }
 
-    /// Writes `newest` over what `file` has, if it's something else
+    /// Writes `newest` over what `file` has
     fn store(&self, newest: &mut Preferences, mut file: Map<String, Value>) -> Result<()> {
         let path = self.path()?;
-        let mut is_same = true;
         for preference in Preference::ALL {
             let choice = newest.choice(preference);
             if let Some(Choice { value, at }) = choice
@@ -215,11 +191,7 @@ impl PreferencesFile {
                 chosen_at.insert(preference.key().into(), json!(at));
                 file.insert(preference.key().into(), json!(value));
                 file.insert(CHOSEN_AT.into(), json!(chosen_at));
-                is_same = false;
             }
-        }
-        if is_same {
-            return Ok(());
         }
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -289,21 +261,6 @@ mod tests {
         }
     }
 
-    /// The webview's copy, chosen at `at`
-    fn copy(language: Option<&str>, dismissed_version: Option<&str>, at: u64) -> Preferences {
-        let choice = |value: Option<&str>| {
-            value.map(|value| Choice {
-                value: value.into(),
-                at,
-            })
-        };
-
-        Preferences {
-            language: choice(language),
-            dismissed_version: choice(dismissed_version),
-        }
-    }
-
     fn values(preferences: &Preferences) -> (Option<&str>, Option<&str>) {
         fn value(choice: &Option<Choice>) -> Option<&str> {
             choice.as_ref().map(|choice| choice.value.as_str())
@@ -325,8 +282,6 @@ mod tests {
         let file = dir.start();
 
         assert_eq!(file.read(), Preferences::default());
-        // The webview has nothing of its own either, as when it speaks the system's language
-        assert_eq!(file.import(Preferences::default()), Preferences::default());
         assert!(dir.names().is_empty());
     }
 
@@ -356,20 +311,16 @@ mod tests {
         let file = dir.start();
         for language in ["", "fr", "ES", "es-SV", "null"] {
             assert!(file.choose(Preference::Language, language).is_err());
-            let imported = file.import(copy(Some(language), None, 1));
-            assert_eq!(imported, Preferences::default());
         }
         for version in ["", "later", "v0.3.1", "0.3.1 ", "0.3.1\n"] {
             assert!(file.choose(Preference::DismissedVersion, version).is_err());
-            let imported = file.import(copy(None, Some(version), 1));
-            assert_eq!(imported, Preferences::default());
         }
+        assert_eq!(file.read(), Preferences::default());
         assert!(dir.names().is_empty());
 
-        // The other one still does
-        let version = Some("10.20.30-beta.1+build");
-        let imported = file.import(copy(Some("fr"), version, 1));
-        assert_eq!(values(&imported), (None, version));
+        let version = "10.20.30-beta.1+build";
+        file.choose(Preference::DismissedVersion, version).unwrap();
+        assert_eq!(values(&file.read()), (None, Some(version)));
     }
 
     #[test]
@@ -430,7 +381,8 @@ mod tests {
 
         // What this run knows is stored again, and the damaged one still stays
         let file = dir.start();
-        file.import(copy(Some("es"), Some("0.3.1"), 1));
+        file.choose(Preference::Language, "es").unwrap();
+        file.choose(Preference::DismissedVersion, "0.3.1").unwrap();
         fs::write(dir.path(), "damaged again").unwrap();
         file.choose(Preference::Language, "en").unwrap();
         assert_eq!(values(&dir.start().read()), (Some("en"), Some("0.3.1")));
@@ -444,22 +396,28 @@ mod tests {
         for file in [dir.start(), PreferencesFile::new(None)] {
             assert_eq!(file.read(), Preferences::default());
             assert!(file.choose(Preference::Language, "en").is_err());
-            let imported = file.import(copy(Some("es"), Some("0.3.2"), 1));
-            assert_eq!(values(&imported), (Some("en"), Some("0.3.2")));
-            assert_eq!(file.read(), imported);
+            assert!(file.choose(Preference::DismissedVersion, "0.3.2").is_err());
+            assert_eq!(values(&file.read()), (Some("en"), Some("0.3.2")));
         }
         assert!(dir.path().join("kept").exists());
         assert_eq!(dir.names(), ["preferences.json"]);
 
         // Once it can be read, what is newer there counts, and the rest is stored
         let file = dir.start();
-        file.import(copy(Some("es"), Some("0.3.2"), 5));
+        assert!(file.choose(Preference::Language, "es").is_err());
+        assert!(file.choose(Preference::DismissedVersion, "0.3.2").is_err());
         fs::remove_dir_all(dir.path()).unwrap();
-        let stored = r#"{"language":"en","dismissedVersion":"0.3.1","chosenAt":{"language":6,"dismissedVersion":4}}"#;
-        fs::write(dir.path(), stored).unwrap();
+        let later = now() + 1_000_000_000;
+        let stored = json!({
+            "language": "en",
+            "dismissedVersion": "0.3.1",
+            "chosenAt": { "language": later, "dismissedVersion": 4 },
+        });
+        fs::write(dir.path(), stored.to_string()).unwrap();
         assert_eq!(values(&file.read()), (Some("en"), Some("0.3.2")));
-        file.import(Preferences::default());
-        assert_eq!(values(&dir.start().read()), (Some("en"), Some("0.3.2")));
+        assert_eq!(values(&dir.start().read()), (Some("en"), Some("0.3.1")));
+        file.choose(Preference::Language, "es").unwrap();
+        assert_eq!(values(&dir.start().read()), (Some("es"), Some("0.3.2")));
     }
 
     #[test]
@@ -472,10 +430,8 @@ mod tests {
         assert!(file.choose(Preference::Language, "en").is_err());
         assert_eq!(values(&file.read()), (Some("en"), None));
 
-        // The webview's old language changes nothing, and its version comes in
-        let imported = file.import(copy(Some("es"), Some("0.3.1"), 5));
-        assert_eq!(values(&imported), (Some("en"), Some("0.3.1")));
-        assert_eq!(file.read(), imported);
+        assert!(file.choose(Preference::DismissedVersion, "0.3.1").is_err());
+        assert_eq!(values(&file.read()), (Some("en"), Some("0.3.1")));
         assert_eq!(fs::read_to_string(dir.path()).unwrap(), stored);
         assert_eq!(values(&dir.start().read()), (Some("es"), None));
 
@@ -487,79 +443,15 @@ mod tests {
         assert_eq!(token, "someone's");
     }
 
-    /// The webview takes the file's choices as it starts, and what the user chose there after that never arrived
-    #[test]
-    fn a_choice_the_webview_could_not_share_comes_in_later_and_an_old_copy_does_not() {
-        let webview = |preference, value: Option<&str>, at| match preference {
-            Preference::Language => copy(value, None, at),
-            Preference::DismissedVersion => copy(None, value, at),
-        };
-        for (preference, old, new) in [
-            (Preference::Language, "es", "en"),
-            (Preference::DismissedVersion, "0.3.1", "0.3.2"),
-        ] {
-            let is = |preferences: Preferences, value| {
-                assert_eq!(
-                    values(&preferences),
-                    values(&webview(preference, Some(value), 0))
-                );
-            };
-            let dir = Dir::new();
-            // From before anyone wrote down when it was chosen
-            is(dir.start().import(webview(preference, Some(old), 0)), old);
-            dir.start().choose(preference, new).unwrap();
-            let mut chosen = dir.start().read();
-            let at = chosen.choice(preference).clone().unwrap().at;
-            is(dir.start().import(webview(preference, Some(old), 0)), new);
-
-            // The copy is up to date, which is no choice, and then the user goes back to the old one
-            dir.block();
-            let file = dir.start();
-            is(file.import(webview(preference, Some(new), at)), new);
-            is(file.import(webview(preference, Some(old), at + 1)), old);
-            dir.unblock();
-            is(dir.start().read(), new);
-
-            // Chosen in the native window before that copy arrives, or even without it
-            let native = Dir::new();
-            fs::copy(dir.path(), native.path()).unwrap();
-            let file = native.start();
-            file.choose(preference, old).unwrap();
-            file.choose(preference, new).unwrap();
-            let late = webview(preference, Some(old), at + 1);
-            is(file.import(late.clone()), new);
-            is(native.start().import(late.clone()), new);
-
-            is(dir.start().import(late), old);
-            is(dir.start().read(), old);
-        }
-    }
-
     /// The clock went back, or the last choice was made with a wrong one
     #[test]
     fn a_choice_is_newer_than_the_one_it_replaces_whatever_the_clock_says() {
         let future = now() + 1_000_000_000;
-        let dir = Dir::new();
-        dir.start().import(copy(Some("es"), None, future));
+        let stored = json!({ "language": "es", "chosenAt": { "language": future } });
+        let dir = Dir::with(stored.to_string());
         dir.start().choose(Preference::Language, "en").unwrap();
-        let imported = dir.start().import(copy(Some("es"), None, future));
-        assert_eq!(imported, copy(Some("en"), None, future + 1));
-
-        // Nobody knows which is newer
-        let dir = Dir::with(r#"{"language":"en"}"#);
-        let imported = dir.start().import(copy(Some("es"), None, 0));
-        assert_eq!(imported, copy(Some("en"), None, 0));
-    }
-
-    #[test]
-    fn nothing_new_writes_nothing() {
-        let dir = Dir::new();
-        let webview = copy(Some("es"), Some("0.3.1"), 5);
-        assert_eq!(dir.start().import(webview.clone()), webview);
-        let stored = fs::metadata(dir.path()).unwrap().modified().unwrap();
-        assert_eq!(dir.start().import(webview.clone()), webview);
-        let after = fs::metadata(dir.path()).unwrap().modified().unwrap();
-        assert_eq!(after, stored);
+        let chosen = dir.start().read().language.unwrap();
+        assert_eq!((&*chosen.value, chosen.at), ("en", future + 1));
     }
 
     #[test]
@@ -572,7 +464,6 @@ mod tests {
             std::thread::scope(|scope| {
                 scope.spawn(|| file.choose(Preference::Language, language).unwrap());
                 scope.spawn(|| file.choose(Preference::DismissedVersion, &version).unwrap());
-                scope.spawn(|| file.import(copy(Some("es"), Some("0.2.0"), 1)));
                 scope.spawn(|| file.read());
             });
             let chosen = (Some(language), Some(version.as_str()));

@@ -14,11 +14,11 @@ Sho'ma is a remote-control platform for the League of Legends client. This monor
 .
 ├── loom/                # Next-gen mobile web UI (React + Vite + TanStack Router)
 ├── leyline/             # Next-gen relay server (Elysia + Bun + Effect-TS)
-├── conduit/             # Next-gen desktop bridge (Tauri/Rust + React)
+├── conduit/             # Next-gen desktop bridge (native Rust: NSH + Tao)
 ├── packages/
 │   ├── protocol-contract/  # Shared protocol types/constants
 │   ├── ui/                 # New design system: StyleX tokens from the Figma (redesign)
-│   └── design-system/      # Legacy UI primitives + tokens (Tailwind), only conduit uses it until its redesign
+│   └── design-system/      # Legacy UI primitives + tokens (Tailwind), without users since conduit is native
 ├── legacy/
 │   ├── web/             # Legacy Vue 2 mobile UI
 │   ├── rift/            # Legacy Node/Express relay server
@@ -34,12 +34,12 @@ Sho'ma is a remote-control platform for the League of Legends client. This monor
 | Mobile UI (legacy)       | `legacy/web/src/`                 | Vue 2 + Stylus, still functional              |
 | Relay server (current)   | `leyline/src/`                    | Elysia, Bun native test runner                |
 | Relay server (legacy)    | `legacy/rift/src/`                | Express + ws + SQLite                         |
-| Desktop bridge (current) | `conduit/src-tauri/src/`          | Tauri v2 + Rust                               |
+| Desktop bridge (current) | `conduit/src-tauri/src/`          | Native Rust: NSH window on Tao, no webview    |
 | Desktop bridge (legacy)  | `legacy/conduit/`                 | C# .NET Framework 4.6.1 WPF                   |
 | Shared protocol          | `packages/protocol-contract/src/` | Referenced via `@shoma/protocol-contract`     |
 | New design system        | `packages/ui/src/`                | `@shoma/ui`; tokens in `tokens/*.stylex.ts`   |
 | Figma reference          | `design/figma/`                   | Local only, not in git; read its README first |
-| Legacy shared UI         | `packages/design-system/src/`     | `@shoma/design-system`, conduit only          |
+| Legacy shared UI         | `packages/design-system/src/`     | `@shoma/design-system`, nothing uses it       |
 | Build scripts            | Root `package.json`               | pnpm workspace filters                        |
 | End-to-end flow docs     | `CODEBASE_SUMMARY.md`             | 274-line architecture reference               |
 
@@ -55,7 +55,7 @@ This repo uses `vite-plus` (aliased as `vp`), a unified toolchain that wraps Vit
 - `vp lint` — run oxlint
 - `vp fmt` — run oxfmt (or `vp fmt --check`)
 
-These commands are used in `loom/` and `conduit/`. `leyline/` does not use `vp`; it runs `bun` directly.
+These commands are used in `loom/`; `conduit/` only uses `vp fmt`, for its JSON and Markdown. `leyline/` does not use `vp`; it runs `bun` directly.
 
 ### Package Manager
 
@@ -71,7 +71,7 @@ These commands are used in `loom/` and `conduit/`. `leyline/` does not use `vp`;
 - **Legacy code:** `legacy/web/` and `legacy/rift/` are excluded from modern lint/format configs
 - **Component structure:** 1 component per file. Exception: design-system compound components (shadcn-style, e.g. `card.tsx`, `alert.tsx`) keep their related sub-components in one file.
 - **File suffixes:** Use `-types.ts`, `-utils.ts`, and `-styles.ts` for supporting files that accompany a primary module. Primary modules that _are_ the types/utils module keep plain names (e.g. `core/types/branded.ts`, `http-decoders.ts`).
-- **Styling:** StyleX with `@shoma/ui` (loom). Conduit moves from Tauri to NSH (https://nsh.dev) to be native on Windows and macOS (decided 2026-12-10), so don't rewrite its UI in StyleX; its current one uses `tailwind-variants` for class strings exceeding 80 characters.
+- **Styling:** StyleX with `@shoma/ui` (loom). Conduit is native on Windows and macOS with NSH (https://nsh.dev), without web code (see `conduit/AGENTS.md`).
 - **Imports:** Always use `import type` for type-only imports.
 - **Control flow:** Curly braces are required for all blocks (if, while, etc.).
 
@@ -89,7 +89,7 @@ These commands are used in `loom/` and `conduit/`. `leyline/` does not use `vp`;
 # Dev
 pnpm run dev:loom    # :5176
 pnpm run dev:leyline # :51001
-pnpm run dev:conduit # Tauri dev window
+pnpm run dev:conduit # cargo run
 
 # Build all workspaces
 pnpm run build
@@ -138,11 +138,12 @@ pnpm --filter @shoma/leyline test     # bun test
 **conduit:**
 
 ```bash
-pnpm --filter @shoma/conduit dev        # cargo tauri dev
-pnpm --filter @shoma/conduit build      # cargo tauri build
+pnpm --filter @shoma/conduit dev        # cargo run
+pnpm --filter @shoma/conduit build      # cargo build + cargo tauri bundle (needs the signing key)
 pnpm --filter @shoma/conduit build:windows-x64
 pnpm --filter @shoma/conduit build:mac-arm64
-pnpm --filter @shoma/conduit typecheck  # tsc -b --noEmit
+pnpm --filter @shoma/conduit typecheck  # cargo check
+pnpm --filter @shoma/conduit test       # cargo test; on Windows it opens windows, so only in a guest
 ```
 
 ## TESTING
@@ -152,14 +153,14 @@ pnpm --filter @shoma/conduit typecheck  # tsc -b --noEmit
 | `loom`       | Vitest     | `loom/vitest.config.ts`     | `jsdom` env; `-test.ts` colocated next to source for pure helpers/hooks, `tests/unit\|integration/` for cross-module (see `loom/tests/README.md`) |
 | `loom`       | Playwright | `loom/playwright.config.ts` | E2E tests in `tests/e2e/` with `*.pw.ts` suffix; viewport presets for mobile/tablet/desktop                                                       |
 | `leyline`    | Bun        | native `bun test`           | Tests in `tests/unit/`, `tests/integration/`                                                                                                      |
-| `conduit`    | Bun        | native `bun test`           | Frontend tests colocated in `src/` (`*.test.ts`); Rust tests via `cargo test` in `src-tauri/`                                                     |
+| `conduit`    | Cargo      | `cargo test`                | In `src-tauri/`: unit tests in `src/`, the rest in `tests/` (see `conduit/AGENTS.md`)                                                             |
 | `packages/*` | Bun        | native `bun test`           | Flat `tests/` dir at package root (`*.test.ts`)                                                                                                   |
 
 ## CI / RELEASE
 
 - **Conduit CI:** `.github/workflows/conduit.yml` builds on PR/push to `main`, releases on `conduit-v*` tags.
   - Release targets: `aarch64-apple-darwin` (macOS) and `x86_64-pc-windows-msvc` (Windows NSIS).
-  - Requires Rust + system deps (`libwebkit2gtk-4.1-dev`, etc.) on Ubuntu CI.
+  - On Ubuntu it only has the core, which needs `libssl-dev`.
 - **Loom on Vercel:** project `shoma` (root `loom`, https://app.shoma.lol). Production tracks the `prod` branch, so pushes to `main` only deploy Preview; promote with `git push origin main:prod`.
 - **Legacy Travis CI:** `.travis.yml` is for the old web app only; ignore for modern packages.
 
@@ -167,7 +168,7 @@ pnpm --filter @shoma/conduit typecheck  # tsc -b --noEmit
 
 - Root README is stale: it references the old monorepo layout.
 - `packages/protocol-contract` exports TS source directly (`main`/`types` → `./src/index.ts`).
-- StyleX: loom and conduit compile it with `@stylexjs/unplugin`, first in the Vite plugin list. Import with names (`import { create, props } from '@stylexjs/stylex'`); `import/no-namespace` stays on. Dynamic styles must be `(x) => ({ ... })` (a block body fails the build), so `arrow-body-style` is off in `packages/ui` and `*-styles.ts`. The `stylex/*` lint rules come from `@stylexjs/eslint-plugin`.
+- StyleX: loom compiles it with `@stylexjs/unplugin`, first in the Vite plugin list. Import with names (`import { create, props } from '@stylexjs/stylex'`); `import/no-namespace` stays on. Dynamic styles must be `(x) => ({ ... })` (a block body fails the build), so `arrow-body-style` is off in `packages/ui` and `*-styles.ts`. The `stylex/*` lint rules come from `@stylexjs/eslint-plugin`.
 - `packages/ui` also exports TS source; each app compiles it with its own StyleX plugin. Style components against the semantic `color` vars, not `palette`. StyleX only accepts `defineVars`/`defineConsts` as named exports of `.stylex.ts` files, so import tokens as `@shoma/ui/tokens/<name>.stylex`.
 - StyleX in `vp dev`: a route chunk's new rules only reach the page after a reload once that chunk has been loaded (lazy routes such as a new screen), so reload before judging a layout that looks unstyled.
 - `@shoma/ui` components: one per file in `packages/ui/src/components/<name>.tsx`, imported as `@shoma/ui/<name>`, built on Base UI (`@base-ui/react/<part>`). `create` lives in the component file, not a `-styles.ts`: `stylex/no-unused` skips exported styles. Variant and size names follow the Figma component properties. Consumers override with a `style` prop typed `StyleXStyles`, never `className`. `react/jsx-props-no-spreading` is off because StyleX spreads `props(...)`. Hooks go in their own `packages/ui/src/<name>.ts` with an explicit `exports` entry (e.g. `@shoma/ui/use-toast`), since `react/only-export-components` rejects them next to components; the Vite dev server only picks up a new `exports` entry after a restart. StyleX can't select Base UI's `data-*` attributes directly: style a part's own state through its `className={(state) => props(...).className}` callback (plus `style={(state) => props(...).style}` when a dynamic style may come in, or its inline values are lost), and a wrapper by its Base UI child's state with `when.descendant('[data-disabled]')` plus `defaultMarker()` on the child. Base UI's Select reads a `''` value as no selection (placeholder style), so every `Select` option needs a non-empty value.

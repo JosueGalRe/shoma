@@ -1,7 +1,7 @@
-//! Only one Conduit runs at a time, whichever its app is: the one that starts later asks it to show its window, and ends.
+//! Only one Conduit runs at a time: the one that starts later asks it to show its window, and ends.
 //!
 //! With the names and the messages of tauri-plugin-single-instance, so it works both ways with the versions that have
-//! it. Whatever another process sends means only that: its arguments are never read, nor are this one's sent.
+//! it, up to 0.3.0. Whatever another process sends means only that: its arguments are never read, nor are this one's sent.
 //!
 //! Adapted from tauri-plugin-single-instance 2.5.5 (`src/platform_impl/`), under the MIT license in
 //! `updater/LICENSE_MIT`:

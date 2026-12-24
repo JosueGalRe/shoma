@@ -11,9 +11,8 @@ pub mod preferences;
 pub mod protocol;
 mod registration;
 pub mod rift;
-pub mod webview_window;
 
-#[cfg(desktop)]
+#[cfg(native_window)]
 pub mod tray;
 
 #[cfg(native_window)]

@@ -330,12 +330,26 @@ pub(crate) fn set_config_dir_override(dir: Option<PathBuf>) {
         .expect("config dir override should not be poisoned") = dir;
 }
 
+/// The devices file, for one test at a time. However the test ends, the next one finds no override of it.
 #[cfg(test)]
-pub(crate) fn device_path_test_guard() -> MutexGuard<'static, ()> {
-    DEVICE_PATH_TEST_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .expect("device path test lock should not be poisoned")
+pub(crate) struct DevicePathGuard {
+    _alone: MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for DevicePathGuard {
+    fn drop(&mut self) {
+        set_device_path_override(None);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn device_path_test_guard() -> DevicePathGuard {
+    let lock = DEVICE_PATH_TEST_LOCK.get_or_init(|| Mutex::new(()));
+
+    DevicePathGuard {
+        _alone: lock.lock().unwrap_or_else(PoisonError::into_inner),
+    }
 }
 
 fn generate_and_store_keys(key_path: &PathBuf) -> Result<PrivateKey> {

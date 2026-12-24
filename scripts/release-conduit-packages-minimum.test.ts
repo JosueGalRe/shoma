@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test'
 
 import config from '../conduit/src-tauri/tauri.conf.json'
 
-import { checkMinimumWindows } from './release-conduit-packages-minimum.ts'
+import { checkMinimumWindows, checkNoWebview } from './release-conduit-packages-minimum.ts'
 
 // Git gives it CRLF on Windows
 const hook = readFileSync(join(import.meta.dir, '../conduit/src-tauri/nsis/minimum-windows.nsh'), 'utf8').replaceAll('\r', '')
@@ -296,6 +296,87 @@ describe('the installer', () => {
           }
         }
       }
+    }
+  })
+})
+
+function webviewErrorsOf(text: string): string[] {
+  return [text, text.replaceAll('\n', '\r\n')].map((lines) => {
+    try {
+      checkNoWebview(lines)
+
+      return ''
+    } catch (error) {
+      return String(error)
+    }
+  })
+}
+
+describe('WebView2', () => {
+  // What's left in the template without an install mode, by `webview2.nsh` of tauri-bundler 2.11.0. Also synthetic.
+  const looks = String.raw`Section: "WebView2"
+StrCpy $Webview2DownloadResult "" () ()
+!insertmacro: _RunningX64
+ReadRegStr $Webview2Version HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226}\pv
+StrCmp "$Webview2Version" "" equal=, nonequal=_LogicLib_Else_1
+IntCmp $UpdateMode:1 equal=_LogicLib_Else_2, < , >
+SectionEnd
+`
+  const plugins = 'Processing plugin dlls: "Plugins/x86-unicode/*.dll"\n - NSISdl::download\n'
+  const template = log.replace(banner, `${banner}${plugins}`).replace(install, looks + install)
+
+  test('is only looked for in the registry', () => {
+    expect(webviewErrorsOf(template)).toEqual(['', ''])
+    expect(webviewErrorsOf(log)).toEqual(['', ''])
+    expect(errorsOf(template)).toEqual(['MakeNSIS v3.13', 'MakeNSIS v3.13'])
+  })
+
+  test('is not downloaded, unpacked, run or updated, wherever that is', () => {
+    const setup = String.raw`$TEMP\MicrosoftEdgeWebview2Setup.exe`
+
+    for (const line of [
+      `Delete: "${setup}"`,
+      `File: "MicrosoftEdgeWebview2Setup.exe"->"${setup}"`,
+      String.raw`File: "NSISdl.dll"->"$PLUGINSDIR\NSISdl.dll"`,
+      `Plugin command: NSISdl::download https://go.microsoft.com/fwlink/p/?LinkId=2124703 ${setup}`,
+      'ExecWait: "$Webview2InstallerPath /silent /install" (->$Webview2InstallExitCode)',
+      'ExecWait: ""$EdgeUpdatePath" /install appguid={F3017226}&needsadmin=true" (->$Webview2InstallExitCode)',
+      'File: "WebView2Loader.dll"',
+    ]) {
+      for (const wrong of [
+        template.replace('SectionEnd\nSection: "Install"', `${line}\nSectionEnd\nSection: "Install"`),
+        template.replace('SetOutPath: "$INSTDIR"', () => {
+          return `SetOutPath: "$INSTDIR"\n${line}`
+        }),
+      ]) {
+        expect(wrong).not.toBe(template)
+
+        for (const error of webviewErrorsOf(wrong)) {
+          expect(error).toContain('WebView2')
+        }
+      }
+    }
+
+    // In its section, nothing else either
+    for (const line of ['ExecWait: "a" (->)', 'Exec: "a"', 'Abort: "a"', String.raw`WriteRegStr: SHCTX\a\b=c`, 'File: "a"']) {
+      for (const error of webviewErrorsOf(
+        template.replace(
+          looks,
+          looks.replace('SectionEnd', () => {
+            return `${line}\nSectionEnd`
+          }),
+        ),
+      )) {
+        expect(error).toContain(`more than look for it: ${line}`)
+      }
+    }
+
+    for (const error of webviewErrorsOf(template + looks)) {
+      expect(error).toContain('more than one section')
+    }
+
+    for (const error of webviewErrorsOf(template.replace(looks, looks.replace('SectionEnd\n', '')))) {
+      expect(error).toContain('has no SectionEnd of its own')
     }
   })
 })

@@ -1,14 +1,7 @@
-use std::sync::{Arc, Mutex};
+//! What the tray says: its state, and its texts in each language
 
 use serde::Deserialize;
 use serde_json::Value;
-use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Listener, Manager,
-};
-
-use crate::webview_window::bring_to_front;
 
 const CODE_CHANGED: &str = "access-code-changed";
 const CONNECTION_CHANGED: &str = "connection-state-changed";
@@ -38,12 +31,6 @@ struct ConnectionStateChangedPayload {
 #[derive(Clone, Deserialize)]
 struct ConduitStatePayload {
     relay: String,
-}
-
-pub fn show_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        bring_to_front(&window.as_ref().window());
-    }
 }
 
 pub(crate) fn detect_language() -> Language {
@@ -109,111 +96,16 @@ pub(crate) fn tooltip_for_state(state: &TrayState, language: Language) -> String
                 t(language, "status.connected")
             )
         }
+        // With a phone's session open, approved or not
+        (Some(connection_state), _) if connection_state.relay == "paired" => format!(
+            "{} - {}",
+            t(language, "app.name"),
+            t(language, "status.connected")
+        ),
         _ => format!(
             "{} - {}",
             t(language, "app.name"),
             t(language, "status.waiting")
         ),
     }
-}
-
-fn update_tooltip(tray: &TrayIcon, state: &Arc<Mutex<TrayState>>, language: Language) {
-    let tooltip = state
-        .lock()
-        .map(|state| tooltip_for_state(&state, language))
-        .unwrap_or_else(|_| {
-            format!(
-                "{} - {}",
-                t(language, "app.name"),
-                t(language, "status.waiting")
-            )
-        });
-
-    let _ = tray.set_tooltip(Some(tooltip));
-}
-
-pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let language = detect_language();
-    let show = MenuItem::with_id(app, "show", t(language, "tray.show"), true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", t(language, "tray.quit"), true, None::<&str>)?;
-
-    let menu = Menu::with_items(app, &[&show, &separator, &quit])?;
-
-    #[cfg(target_os = "macos")]
-    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-mac-template.png"))
-        .unwrap_or_else(|e| {
-            eprintln!("Warning: failed to load embedded tray icon: {e}");
-            app.default_window_icon()
-                .cloned()
-                .expect("default window icon not found")
-        });
-
-    #[cfg(not(target_os = "macos"))]
-    let icon = app
-        .default_window_icon()
-        .cloned()
-        .expect("default window icon not found");
-
-    let tray_state = Arc::new(Mutex::new(TrayState::new()));
-    let initial_tooltip = tray_state
-        .lock()
-        .map(|state| tooltip_for_state(&state, language))
-        .unwrap_or_else(|_| {
-            format!(
-                "{} - {}",
-                t(language, "app.name"),
-                t(language, "status.waiting")
-            )
-        });
-
-    let tray = {
-        let builder = TrayIconBuilder::new()
-            .icon(icon)
-            .tooltip(&initial_tooltip)
-            .menu(&menu)
-            .on_tray_icon_event(|tray, event| match event {
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                } => {
-                    show_main_window(tray.app_handle());
-                }
-                _ => {}
-            })
-            .on_menu_event(|app, event| match event.id.as_ref() {
-                "show" => {
-                    show_main_window(app);
-                }
-                "quit" => {
-                    #[cfg(native_window)]
-                    crate::desktop::in_tauri::ends(app);
-                    app.exit(0);
-                }
-                _ => {}
-            });
-
-        #[cfg(target_os = "macos")]
-        let builder = builder.icon_as_template(true);
-
-        builder.build(app)?
-    };
-
-    for name in [CODE_CHANGED, CONNECTION_CHANGED] {
-        let (tray, state) = (tray.clone(), Arc::clone(&tray_state));
-        app.listen(name, move |event| {
-            let Ok(payload) = serde_json::from_str(event.payload()) else {
-                return;
-            };
-            let heard = state
-                .lock()
-                .is_ok_and(|mut state| state.hear(name, payload));
-            if heard {
-                update_tooltip(&tray, &state, language);
-            }
-        });
-    }
-
-    Ok(())
 }

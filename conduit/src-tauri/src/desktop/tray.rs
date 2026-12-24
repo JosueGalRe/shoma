@@ -1,4 +1,4 @@
-//! The tray, with the texts and the state of Tauri's (`crate::tray`), in the window's language
+//! The tray, with the texts and the state of `crate::tray`, in the window's language
 
 use std::error::Error;
 
@@ -112,6 +112,10 @@ mod tests {
     use tray_icon::{dpi::PhysicalPosition, Rect, TrayIconId};
 
     use super::*;
+    use crate::manager::{
+        ConduitErrorCode, ConduitState,
+        RelayState::{Connected, Connecting, Paired, Waiting},
+    };
 
     #[test]
     fn only_a_finished_left_click_shows_the_window() {
@@ -156,6 +160,45 @@ mod tests {
             ("connection-state-changed", json!({})),
         ] {
             assert!(!state.hear(event, payload));
+        }
+    }
+
+    /// As the connection itself tells it. A phone's session doesn't mean that the user approved it.
+    #[test]
+    fn a_phone_leaves_it_connected_without_the_code() {
+        let mut state = TrayState::default();
+        let error = Some(ConduitErrorCode::RelayUnreachable);
+
+        for (relay, error, code, en, es) in [
+            (Waiting, None, None, "Waiting", "Esperando"),
+            (Connecting, None, None, "Waiting", "Esperando"),
+            (Paired, None, None, "Connected", "Conectado"),
+            (Connecting, None, Some("42"), "Waiting", "Esperando"),
+            (Connected, None, None, "Connected: 42", "Conectado: 42"),
+            (Paired, None, None, "Connected", "Conectado"),
+            // A new code while the phone is there
+            (Paired, None, Some("43"), "Connected", "Conectado"),
+            (Connected, None, None, "Connected: 43", "Conectado: 43"),
+            (Paired, None, None, "Connected", "Conectado"),
+            (Waiting, error, None, "Waiting", "Esperando"),
+            (Connecting, None, None, "Waiting", "Esperando"),
+        ] {
+            if let Some(code) = code {
+                assert!(state.hear("access-code-changed", json!({ "code": code })));
+            }
+            let connection = ConduitState {
+                relay,
+                error,
+                ..ConduitState::default()
+            };
+            assert!(state.hear("connection-state-changed", json!({ "state": connection })));
+            for (language, status) in [(Language::En, en), (Language::Es, es)] {
+                assert_eq!(
+                    tooltip_for_state(&state, language),
+                    format!("Sho'ma Conduit - {status}"),
+                    "{relay:?}"
+                );
+            }
         }
     }
 

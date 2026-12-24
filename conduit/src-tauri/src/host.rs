@@ -1,10 +1,6 @@
-//! What the connection needs from the app it runs in, and how Tauri gives it.
+//! What the connection needs from the app it runs in.
 
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, Runtime};
-use tauri_plugin_notification::NotificationExt;
-
-use crate::webview_window;
 
 pub type Result = std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
@@ -21,37 +17,6 @@ pub trait Host: Send + Sync + 'static {
     fn send_approval(&self, event: &str, payload: Value);
     /// A request is over, however it ended
     fn approval_over(&self);
-}
-
-pub struct TauriHost<R: Runtime>(pub AppHandle<R>);
-
-impl<R: Runtime> Host for TauriHost<R> {
-    fn emit(&self, event: &str, payload: Value) -> Result {
-        Ok(self.0.emit(event, payload)?)
-    }
-
-    fn notify(&self, title: &str, body: &str) {
-        let _ = self
-            .0
-            .notification()
-            .builder()
-            .title(title)
-            .body(body)
-            .show();
-    }
-
-    fn approval_coming(&self) {
-        if let Some(window) = self.0.get_webview_window("main") {
-            webview_window::bring_to_front(&window.as_ref().window());
-        }
-    }
-
-    fn send_approval(&self, event: &str, payload: Value) {
-        webview_window::send(&self.0, event, payload);
-    }
-
-    /// The webview's window stays as it is
-    fn approval_over(&self) {}
 }
 
 #[cfg(test)]

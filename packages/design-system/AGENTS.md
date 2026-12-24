@@ -4,7 +4,7 @@
 
 ## OVERVIEW
 
-Shared design-system package for Sho'ma. Provides UI primitives, tokens, and theme utilities consumed by `loom` and `conduit`. Built with React 19, Tailwind CSS v4, and `tailwind-variants`.
+Shared design-system package for Sho'ma. Provides UI primitives, tokens, and theme utilities from before the redesign. Nothing uses it since `conduit` is native. Built with React 19, Tailwind CSS v4, and `tailwind-variants`.
 
 ## STRUCTURE
 

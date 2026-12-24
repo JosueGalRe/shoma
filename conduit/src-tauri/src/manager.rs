@@ -1000,6 +1000,36 @@ mod tests {
         });
     }
 
+    /// The window reads the list as it hears that it changed
+    #[test]
+    fn a_revocation_is_stored_before_anyone_hears_of_it() {
+        struct Reader(mpsc::UnboundedSender<bool>);
+        impl Host for Reader {
+            fn emit(&self, event: &str, _: Value) -> crate::host::Result {
+                assert_eq!(event, "approved-devices-changed");
+                let _ = self.0.send(persistence::is_device_approved("phone"));
+                Ok(())
+            }
+            fn notify(&self, _: &str, _: &str) {}
+            fn approval_coming(&self) {}
+            fn send_approval(&self, _: &str, _: Value) {}
+            fn approval_over(&self) {}
+        }
+
+        with_test_devices(async {
+            let dir = tempfile::tempdir().unwrap();
+            persistence::set_device_path_override(Some(dir.path().join("devices")));
+            persistence::approve_device("phone", "iPhone", "Safari").unwrap();
+            let (sender, mut heard) = mpsc::unbounded_channel();
+            let url = "http://127.0.0.1:0";
+            let manager =
+                ConnectionManager::with_urls(Reader(sender), Approvals::default(), url, url, url);
+
+            manager.revoke_device("phone").await.unwrap();
+            assert_eq!(heard.try_recv(), Ok(false));
+        });
+    }
+
     /// The window before the notification, and the notification before the request, whatever its end
     #[tokio::test(start_paused = true)]
     async fn a_device_asks_through_the_host_until_its_request_is_over() {

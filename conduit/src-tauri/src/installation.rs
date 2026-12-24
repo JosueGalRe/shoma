@@ -211,13 +211,4 @@ mod tests {
         let error = linked.unwrap_err().to_string();
         assert!(error.ends_with("Link.app is a symbolic link"), "{error}");
     }
-
-    /// What the check is for: the updater's own rule gives the folder of the build
-    #[test]
-    fn the_updater_would_replace_the_folder_of_a_build() {
-        let replaced = tauri_plugin_updater::extract_path_from_executable(Path::new(
-            "/shoma/target/release/conduit",
-        ));
-        assert_eq!(replaced.unwrap(), Path::new("/shoma/target/release"));
-    }
 }
