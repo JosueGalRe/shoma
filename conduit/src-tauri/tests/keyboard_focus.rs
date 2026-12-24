@@ -1,0 +1,490 @@
+//! The keyboard's focus as macOS moves it. NSH's headless driver takes the elements in the order they were written and
+//! the focus off what a dialog covers; AppKit sorts them by where they are, and leaves it there. It needs the main
+//! thread, so this runs without the test harness.
+//!
+//! It creates an `NSApplication` and an `NSWindow`, which exists in the window server though it's never shown. Run it only
+//! in a macOS guest, with `--in-macos-guest`; without it, it does nothing.
+
+#[cfg(not(all(native_window, target_os = "macos")))]
+fn main() {}
+
+#[cfg(all(native_window, target_os = "macos"))]
+fn main() {
+    // Before anything of AppKit
+    if !std::env::args_os().skip(1).eq(["--in-macos-guest"]) {
+        println!("keyboard_focus: skipped, no test ran. It only runs in a macOS guest, with --in-macos-guest alone.");
+        return;
+    }
+    macos::run();
+}
+
+#[cfg(all(native_window, target_os = "macos"))]
+mod macos {
+    use std::{
+        cell::Cell,
+        ptr::NonNull,
+        rc::Rc,
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+
+    use block2::RcBlock;
+    use conduit::native::{fixtures, host, root};
+    use nsh_engine::HostChannel;
+    use nsh_platform_macos::{
+        objc2::{rc::Retained, runtime::AnyObject, MainThreadMarker, MainThreadOnly, Message},
+        objc2_app_kit::{
+            NSAccessibility, NSApplication, NSApplicationActivationPolicy, NSBackingStoreType,
+            NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSView, NSWindow,
+            NSWindowStyleMask,
+        },
+        objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize, NSString},
+        AppOptions, AppView,
+    };
+    use serde_json::json;
+
+    type Key = (&'static str, u16, NSEventModifierFlags);
+    const PLAIN: NSEventModifierFlags = NSEventModifierFlags::empty();
+    const TAB: Key = ("\t", 48, PLAIN);
+    const BACK: Key = ("\u{19}", 48, NSEventModifierFlags::Shift);
+    const RETURN: Key = ("\r", 36, PLAIN);
+    const SPACE: Key = (" ", 49, PLAIN);
+    const ESCAPE: Key = ("\u{1b}", 53, PLAIN);
+    const DOWN: Key = ("\u{f701}", 125, PLAIN);
+
+    // Each with its place, which tells a dialog's button from the main window's
+    const OPEN_SETTINGS: &str = "Ajustes (499, 17)";
+    const OPEN_DEVICES: &str = "Dispositivos vinculados";
+    const SETTINGS: [&str; 5] = [
+        "Cerrar (54, 71)",
+        "Idioma (354, 137)",
+        "Iniciar Conduit con el sistema (489, 221)",
+        "GitHub",
+        "Buscar actualizaciones (298, 277)",
+    ];
+    const DEVICES: [&str; 3] = [
+        "Cerrar (56, 60)",
+        "Revocar iPhone · Safari (415, 184)",
+        "Revocar Android · Chrome (415, 260)",
+    ];
+    const SPANISH: &str = "Español (354, 185)";
+    const ENGLISH: &str = "Inglés (354, 233)";
+    const QUESTION: [&str; 2] = ["Cancelar (84, 281)", "Revocar (311, 281)"];
+    const REQUEST: [&str; 2] = ["Rechazar (84, 281)", "Autorizar (311, 281)"];
+
+    struct App {
+        view: Rc<AppView>,
+        window: Retained<NSWindow>,
+        host: HostChannel,
+        posted: Arc<Mutex<Vec<&'static str>>>,
+        /// No shortcut took the last key
+        left: Rc<Cell<bool>>,
+        keys: Option<Retained<AnyObject>>,
+    }
+
+    fn pump(time: Duration) {
+        let end = Instant::now() + time;
+        while Instant::now() < end {
+            let soon = NSDate::dateWithTimeIntervalSinceNow(0.005);
+            NSRunLoop::currentRunLoop().runUntilDate(&soon);
+        }
+    }
+
+    fn views(view: &NSView, found: &mut Vec<Retained<NSView>>) {
+        found.push(view.retain());
+        for view in view.subviews() {
+            views(&view, found);
+        }
+    }
+
+    impl App {
+        /// The connected window with two devices
+        fn start() -> Self {
+            let mtm = MainThreadMarker::new().unwrap();
+            let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(608.0, 400.0));
+            // SAFETY: a plain window, closed as the test ends and released by its `Retained`
+            let window = unsafe {
+                let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+                    NSWindow::alloc(mtm),
+                    frame,
+                    NSWindowStyleMask::Borderless,
+                    NSBackingStoreType::Buffered,
+                    false,
+                );
+                window.setReleasedWhenClosed(false);
+                window
+            };
+            let host = HostChannel::new();
+            let posted = Arc::new(Mutex::new(Vec::new()));
+            for name in [
+                host::SET_AUTOSTART,
+                host::SET_LANGUAGE,
+                host::CHECK_UPDATE,
+                host::REVOKE_DEVICE,
+                host::APPROVAL_ANSWER,
+                host::CLOSE,
+            ] {
+                let posted = posted.clone();
+                host.handle(name, move |_| posted.lock().unwrap().push(name));
+            }
+            let view = AppView::new(
+                mtm,
+                AppOptions {
+                    host: host.clone(),
+                    size: (608, 400),
+                    ..AppOptions::default()
+                },
+            );
+            let content = view.view();
+            content.setFrame(frame);
+            window.setContentView(Some(&content));
+            window.makeFirstResponder(content.subviews().firstObject().as_deref().map(|v| &**v));
+            view.load(root().into());
+            let left = Rc::new(Cell::new(false));
+            let leave = left.clone();
+            let block = RcBlock::new(move |event: NonNull<NSEvent>| {
+                leave.set(true);
+                event.as_ptr()
+            });
+            let mask = NSEventMask::KeyDown | NSEventMask::KeyUp;
+            // SAFETY: the block returns the event it got
+            let keys =
+                unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
+            let app = Self {
+                view,
+                window,
+                host,
+                posted,
+                left,
+                keys,
+            };
+            app.send(host::LANGUAGE, json!("es"));
+            app.send(host::CODE, json!("726384"));
+            app.send(host::CODE_VISIBLE, json!(true));
+            app.send(host::WEB_URL, json!("https://loom.example"));
+            app.send(host::AUTOSTART, json!({ "enabled": false }));
+            app.send(host::DEVICES, json!(fixtures::devices("devices")[..2]));
+            let connected = fixtures::connection("connected").unwrap();
+            app.send(host::CONNECTION, connected);
+            app.shows("Copiar código");
+            app
+        }
+
+        fn send(&self, name: &str, data: serde_json::Value) {
+            self.host.send(name, data).unwrap();
+        }
+
+        /// The label of `view`, an option's being its value, and where it is
+        fn name(&self, view: &NSView) -> Option<String> {
+            let value = || view.accessibilityValue()?.downcast::<NSString>().ok();
+            let label = view.accessibilityLabel().or_else(value)?;
+            let at = view.convertRect_toView(view.bounds(), Some(&self.view.view()));
+            let top = 400.0 - at.origin.y - at.size.height;
+            Some(format!(
+                "{label} ({:.0}, {:.0})",
+                at.origin.x.floor(),
+                top.floor()
+            ))
+        }
+
+        fn find(&self, name: &str) -> Option<Retained<NSView>> {
+            let mut found = Vec::new();
+            views(&self.view.view(), &mut found);
+            found
+                .into_iter()
+                .find(|view| self.name(view).is_some_and(|full| full.starts_with(name)))
+        }
+
+        fn until(&self, what: &str, done: impl Fn() -> bool) {
+            let end = Instant::now() + Duration::from_secs(5);
+            while !done() {
+                assert!(Instant::now() < end, "{what}; on {:?}", self.focused());
+                pump(Duration::from_millis(5));
+            }
+        }
+
+        fn shows(&self, name: &str) {
+            self.until(&format!("no {name}"), || self.find(name).is_some());
+        }
+
+        /// Gone, with whatever took it away over
+        fn hides(&self, name: &str) {
+            self.until(&format!("still {name}"), || self.find(name).is_none());
+        }
+
+        fn focused(&self) -> Option<String> {
+            let responder = self.window.firstResponder()?;
+            self.name(responder.downcast_ref::<NSView>()?)
+        }
+
+        fn press(&self, (characters, code, modifiers): Key) {
+            for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+                let characters = NSString::from_str(characters);
+                let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                    kind, NSPoint::new(0.0, 0.0), modifiers, 0.0, self.window.windowNumber(), None, &characters, &characters, false, code,
+                )
+                .unwrap();
+                // The application gives it to the shortcuts, and to its key window, which this one isn't
+                self.left.set(false);
+                NSApplication::sharedApplication(self.window.mtm()).sendEvent(&event);
+                if self.left.get() {
+                    self.window.sendEvent(&event);
+                }
+            }
+        }
+
+        /// With the accessibility action, which leaves the focus where it was. A physical click takes it off on macOS.
+        fn click(&self, name: &str) {
+            assert!(
+                self.find(name).unwrap().accessibilityPerformPress(),
+                "{name}"
+            );
+        }
+
+        fn reaches(&self, key: Key, name: &str) {
+            self.press(key);
+            self.is_on(name);
+        }
+
+        fn has_focus(&self, name: &str) -> bool {
+            self.focused()
+                .is_some_and(|focused| focused.starts_with(name))
+        }
+
+        fn is_on(&self, name: &str) {
+            self.until(&format!("not on {name}"), || self.has_focus(name));
+        }
+
+        /// Only there: the focus moves on as soon as something takes the key
+        fn press_on(&self, key: Key, name: &str) {
+            if self.has_focus(name) {
+                self.press(key);
+            }
+        }
+
+        fn unfocus(&self) {
+            let root = self.view.view().subviews().firstObject();
+            self.window
+                .makeFirstResponder(root.as_deref().map(|view| &**view));
+        }
+
+        fn focus(&self, name: &str) {
+            for _ in 0..20 {
+                if self.has_focus(name) {
+                    return;
+                }
+                self.press(TAB);
+                pump(Duration::from_millis(5));
+            }
+            panic!("Tab never reaches {name}");
+        }
+
+        /// The dialog that has just opened has the keyboard and none of its `controls` does, and Tab goes round them
+        fn goes_round(&self, controls: &[&str], first: Key) {
+            self.until("something kept the focus", || self.focused().is_none());
+            for key in [RETURN, SPACE] {
+                self.press(key);
+            }
+            pump(Duration::from_millis(30));
+            assert_eq!(self.focused(), None);
+            let mut there: Vec<_> = controls.to_vec();
+            if first == BACK {
+                there.reverse();
+            }
+            for name in there.iter().chain(&there[..1]) {
+                self.reaches(first, name);
+            }
+            // The other way, from the first of them
+            let back = if first == TAB { BACK } else { TAB };
+            for name in there.iter().rev() {
+                self.reaches(back, name);
+            }
+        }
+
+        fn posted(&self) -> Vec<&'static str> {
+            std::mem::take(&mut self.posted.lock().unwrap())
+        }
+    }
+
+    pub fn run() {
+        let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+        app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+        let app = App::start();
+        app.dialogs_take_the_focus_and_give_it_back();
+        app.questions_take_it_from_a_dialog();
+        app.the_languages_take_it_and_give_it_back();
+        app.a_request_interrupts_the_languages();
+        app.every_list_starts_at_close();
+        app.view.stop();
+        app.window.close();
+        // SAFETY: the monitor `start` added
+        unsafe { NSEvent::removeMonitor(app.keys.as_deref().unwrap()) };
+        println!("test result: ok. 5 passed");
+    }
+
+    impl App {
+        fn dialogs_take_the_focus_and_give_it_back(&self) {
+            for (opener, controls) in [(OPEN_SETTINGS, &SETTINGS[..]), (OPEN_DEVICES, &DEVICES)] {
+                for first in [TAB, BACK] {
+                    // With the accessibility action, when nothing had the focus and when another control did
+                    for before in [None, Some("Copiar código")] {
+                        if let Some(before) = before {
+                            self.focus(before);
+                        }
+                        self.click(opener);
+                        self.shows(controls[0]);
+                        self.goes_round(controls, first);
+                        self.press(ESCAPE);
+                        self.hides(controls[0]);
+                        match before {
+                            Some(before) => self.is_on(before),
+                            None => assert_eq!(self.focused(), None),
+                        }
+                    }
+                    self.focus(opener);
+                    self.press(RETURN);
+                    self.shows(controls[0]);
+                    self.goes_round(controls, first);
+                    self.press(ESCAPE);
+                    self.hides(controls[0]);
+                    self.is_on(opener);
+                    self.unfocus();
+                }
+            }
+            assert!(self.posted().is_empty());
+        }
+
+        /// A request comes up. Escape leaves it there, and the keyboard answers it.
+        fn is_interrupted(&self, id: &str) {
+            let request = json!({ "approvalId": id, "device": "iPad", "browser": "Safari" });
+            self.send(host::APPROVAL_REQUESTED, request);
+            self.shows(REQUEST[0]);
+            self.goes_round(&REQUEST, TAB);
+            self.press(ESCAPE);
+            self.reaches(TAB, REQUEST[1]);
+            self.reaches(BACK, REQUEST[0]);
+            assert!(self.posted().is_empty());
+            // It takes no answer in its first moment
+            self.until("no answer", || {
+                self.press_on(RETURN, REQUEST[0]);
+                self.posted() == [host::APPROVAL_ANSWER]
+            });
+            self.hides(REQUEST[0]);
+        }
+
+        fn questions_take_it_from_a_dialog(&self) {
+            self.focus(OPEN_SETTINGS);
+            self.is_interrupted("over the window");
+            self.is_on(OPEN_SETTINGS);
+
+            self.press(RETURN);
+            self.shows(SETTINGS[0]);
+            self.focus(SETTINGS[2]);
+            self.is_interrupted("over the settings");
+            self.is_on(SETTINGS[2]);
+            self.press(ESCAPE);
+            self.hides(SETTINGS[0]);
+            self.is_on(OPEN_SETTINGS);
+
+            self.focus(OPEN_DEVICES);
+            self.press(RETURN);
+            self.shows(DEVICES[0]);
+            self.focus(DEVICES[2]);
+            self.press(RETURN);
+            self.shows(QUESTION[0]);
+            self.goes_round(&QUESTION, TAB);
+            self.press(ESCAPE);
+            self.hides(QUESTION[0]);
+            self.is_on(DEVICES[2]);
+
+            // The question leaves for the request and comes back after it
+            self.until("no question", || {
+                self.press_on(RETURN, DEVICES[2]);
+                self.find(QUESTION[0]).is_some()
+            });
+            self.focus(QUESTION[1]);
+            self.is_interrupted("over the question");
+            self.shows(QUESTION[0]);
+            self.goes_round(&QUESTION, BACK);
+            self.press(ESCAPE);
+            self.hides(QUESTION[0]);
+            self.is_on(DEVICES[2]);
+            self.focus(DEVICES[0]);
+            self.press(SPACE);
+            self.hides(DEVICES[0]);
+            self.is_on(OPEN_DEVICES);
+        }
+
+        fn the_languages_take_it_and_give_it_back(&self) {
+            self.focus(OPEN_SETTINGS);
+            self.press(RETURN);
+            self.shows(SETTINGS[0]);
+            self.reaches(TAB, SETTINGS[0]);
+            self.reaches(TAB, SETTINGS[1]);
+            for (open, leave) in [(RETURN, ESCAPE), (SPACE, TAB), (DOWN, BACK)] {
+                self.press(open);
+                self.is_on(SPANISH);
+                self.reaches(DOWN, ENGLISH);
+                self.press(leave);
+                self.is_on(SETTINGS[1]);
+                self.hides(ENGLISH);
+            }
+            assert!(self.posted().is_empty());
+            self.press(RETURN);
+            self.is_on(SPANISH);
+            self.reaches(DOWN, ENGLISH);
+            self.press(RETURN);
+            self.is_on(SETTINGS[1]);
+            self.hides(ENGLISH);
+            assert_eq!(self.posted(), [host::SET_LANGUAGE]);
+            self.reaches(TAB, SETTINGS[2]);
+            self.reaches(BACK, SETTINGS[1]);
+            self.reaches(BACK, SETTINGS[0]);
+            self.press(RETURN);
+            self.hides(SETTINGS[0]);
+            self.is_on(OPEN_SETTINGS);
+        }
+
+        fn a_request_interrupts_the_languages(&self) {
+            self.press(RETURN);
+            self.shows(SETTINGS[0]);
+            self.focus(SETTINGS[1]);
+            self.press(RETURN);
+            self.is_on(SPANISH);
+            self.is_interrupted("over the languages");
+            assert!(self.find(ENGLISH).is_none());
+            self.is_on(SETTINGS[1]);
+            self.press(ESCAPE);
+            self.hides(SETTINGS[0]);
+            self.is_on(OPEN_SETTINGS);
+        }
+
+        fn every_list_starts_at_close(&self) {
+            let retry = "Reintentar (198, 273)";
+            for (devices, last) in [
+                (json!(fixtures::devices("devices")), None),
+                (json!([]), Some(DEVICES[0])),
+                (json!(null), Some(retry)),
+            ] {
+                self.send(host::DEVICES, devices);
+                self.focus(OPEN_DEVICES);
+                self.press(RETURN);
+                self.shows(DEVICES[0]);
+                self.reaches(TAB, DEVICES[0]);
+                self.press(TAB);
+                if let Some(last) = last {
+                    self.is_on(last);
+                    self.reaches(BACK, DEVICES[0]);
+                } else {
+                    // Each in turn, those under the edge too
+                    self.is_on("Revocar ");
+                    self.press(TAB);
+                    self.is_on("Revocar ");
+                }
+                self.press(ESCAPE);
+                self.hides(DEVICES[0]);
+                self.is_on(OPEN_DEVICES);
+            }
+        }
+    }
+}

@@ -1,11 +1,19 @@
 //! What `--nsh` has of AppKit's on macOS: the menu bar, and the app hiding or being minimized. It needs the main thread, so this runs
-//! without the test harness; nothing shows: the process can't activate and opens no window.
+//! without the test harness.
+//!
+//! It creates an `NSApplication`, with a menu bar and no window: Tauri's windows here are mocks. Run it only in a macOS guest,
+//! with `--in-macos-guest`; without it, it does nothing.
 
 #[cfg(not(all(native_window, target_os = "macos")))]
 fn main() {}
 
 #[cfg(all(native_window, target_os = "macos"))]
 fn main() {
+    // Before anything of AppKit
+    if !std::env::args_os().skip(1).eq(["--in-macos-guest"]) {
+        println!("close_menu: skipped, no test ran. It only runs in a macOS guest, with --in-macos-guest alone.");
+        return;
+    }
     macos::only_close_window_changes();
     macos::the_window_follows_the_app_as_it_hides();
     macos::the_code_goes_as_the_window_is_minimized();

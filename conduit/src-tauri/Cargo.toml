@@ -107,7 +107,15 @@ nsh-fixtures = ["nsh", "dep:nsh-testing"]
 name = "native_window"
 required-features = ["nsh-fixtures"]
 
+# These two start AppKit: no `cargo test` selects them by itself, and they do nothing without `--in-macos-guest`
+[[test]]
+name = "keyboard_focus"
+harness = false
+test = false
+required-features = ["nsh-fixtures"]
+
 [[test]]
 name = "close_menu"
 harness = false
+test = false
 required-features = ["nsh-fixtures"]
