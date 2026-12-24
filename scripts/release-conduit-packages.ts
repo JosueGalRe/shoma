@@ -89,10 +89,14 @@ export function checkApp(app: string, executable: Buffer): void {
   checkExecutable(readFileSync(join(app, 'Contents/MacOS/conduit')), executable)
 }
 
+/** `MH_MAGIC_64` (feedfacf) and `CPU_TYPE_ARM64` (0100000c). In decimal: the formatter and the linter want other letters. */
+const machOMagic = 4_277_009_103
+const machOArm64 = 16_777_228
+
 /** For Apple silicon only, and for no newer macOS than `Info.plist` says. Apple silicon starts at macOS 11. */
 export function checkMachO(executable: Buffer): void {
   check(
-    executable.readUInt32LE(0) === 0xfe_ed_fa_cf && executable.readUInt32LE(4) === 0x01_00_00_0c,
+    executable.readUInt32LE(0) === machOMagic && executable.readUInt32LE(4) === machOArm64,
     "the executable isn't for arm64",
   )
 
@@ -118,12 +122,12 @@ export function checkMachO(executable: Buffer): void {
   checkSame(minimums, [`macOS ${expected}`], 'what the executable is for')
 }
 
-/** NSIS's own program is always x86, whatever it installs */
+/** NSIS's own program is always x86, whatever it installs. `IMAGE_FILE_MACHINE_I386` is 332: 014c. */
 export function checkPe(file: Buffer, machine: 'x64' | 'x86', what: string): void {
-  const header = file.readUInt32LE(0x3c)
+  const header = file.readUInt32LE(60)
 
   check(file.toString('latin1', header, header + 4) === 'PE\0\0', `${what} isn't a Windows program`)
-  check(file.readUInt16LE(header + 4) === { x64: 0x86_64, x86: 0x01_4c }[machine], `${what} isn't ${machine}`)
+  check(file.readUInt16LE(header + 4) === { x64: 0x86_64, x86: 332 }[machine], `${what} isn't ${machine}`)
 }
 
 /** What Windows says of a program, as JSON */
@@ -133,9 +137,9 @@ export function checkVersions(json: string, what: string): void {
 
 /** What the installer leaves in the user's computer, from 7-Zip's list. The rest is NSIS's own, for while it runs. */
 export function checkPayload(list: string): void {
-  const files = [...list.matchAll(/^Path = (.+?)\r?$/gm)]
+  const files = [...list.matchAll(/^Path = (?<path>.+?)\r?$/gm)]
     .map((match) => {
-      return match[1] ?? ''
+      return match.groups?.path ?? ''
     })
     .filter((path) => {
       return !/^\$PLUGINSDIR[/\\]/.test(path)
@@ -279,11 +283,11 @@ function run(command: string, args: string[], env: Record<string, string> = {}):
   return stdout
 }
 
-function withDirectory(use: (directory: string) => void): void {
+function withDirectory(work: (directory: string) => void): void {
   const directory = mkdtempSync(join(tmpdir(), 'conduit-package-'))
 
   try {
-    use(directory)
+    work(directory)
   } finally {
     rmSync(directory, { recursive: true })
   }

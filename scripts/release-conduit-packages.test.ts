@@ -34,6 +34,8 @@ const { version } = config
 const mark = '__TAURI_BUNDLE_TYPE_VAR_UNK'
 const executable = Buffer.from(`compiled ${mark} and the rest`)
 const directories: string[] = []
+/** 0100000c, in decimal: the formatter and the linter want other letters */
+const arm64 = 16_777_228
 
 afterEach(() => {
   for (const directory of directories.splice(0)) {
@@ -79,26 +81,26 @@ describe('the executable', () => {
   })
 })
 
+// A header, a load command that isn't it, and the one with the minimum macOS
+function machO(processor: number, [major, minor, patch] = [11, 0, 0], platform = 1): Buffer {
+  const file = Buffer.alloc(72)
+
+  file.writeUInt32LE(4_277_009_103, 0)
+  file.writeUInt32LE(processor, 4)
+  file.writeUInt32LE(2, 16)
+  file.writeUInt32LE(27, 32)
+  file.writeUInt32LE(16, 36)
+  file.writeUInt32LE(0x32, 48)
+  file.writeUInt32LE(24, 52)
+  file.writeUInt32LE(platform, 56)
+  file.writeUInt32LE(major * 0x1_00_00 + minor * 0x1_00 + patch, 60)
+
+  return file
+}
+
 describe('the macOS executable', () => {
-  // A header, a load command that isn't it, and the one with the minimum macOS
-  function machO(processor: number, [major, minor, patch] = [11, 0, 0], platform = 1): Buffer {
-    const file = Buffer.alloc(72)
-
-    file.writeUInt32LE(0xfe_ed_fa_cf, 0)
-    file.writeUInt32LE(processor, 4)
-    file.writeUInt32LE(2, 16)
-    file.writeUInt32LE(0x1b, 32)
-    file.writeUInt32LE(16, 36)
-    file.writeUInt32LE(0x32, 48)
-    file.writeUInt32LE(24, 52)
-    file.writeUInt32LE(platform, 56)
-    file.writeUInt32LE(major * 0x1_00_00 + minor * 0x1_00 + patch, 60)
-
-    return file
-  }
-
   test('is for arm64 and the macOS in Info.plist', () => {
-    checkMachO(machO(0x01_00_00_0c))
+    checkMachO(machO(arm64))
 
     for (const [found, major, minor, patch, platform] of [
       ['macOS 11.1', 11, 1, 0, 1],
@@ -107,14 +109,14 @@ describe('the macOS executable', () => {
       ['another system 11.0', 11, 0, 0, 2],
     ] as const) {
       expect(() => {
-        checkMachO(machO(0x01_00_00_0c, [major, minor, patch], platform))
+        checkMachO(machO(arm64, [major, minor, patch], platform))
       }).toThrow(`what the executable is for: ["${found}"]. Expected: ["macOS 11.0"]`)
     }
 
-    const none = machO(0x01_00_00_0c)
+    const none = machO(arm64)
     const two = Buffer.concat([none, none.subarray(48)])
 
-    none.writeUInt32LE(0x1b, 48)
+    none.writeUInt32LE(27, 48)
     two.writeUInt32LE(3, 16)
 
     for (const wrong of [none, two]) {
@@ -129,24 +131,38 @@ describe('the macOS executable', () => {
   })
 })
 
+function pe(machine: number): Buffer {
+  const header = Buffer.alloc(0x48)
+
+  header.writeUInt32LE(0x40, 60)
+  header.write('PE\0\0', 0x40, 'latin1')
+  header.writeUInt16LE(machine, 0x44)
+
+  return header
+}
+
+function list(...paths: string[]): string {
+  return paths.join('\r\nSize = 1\r\n\r\n')
+}
+
+function pack(root: string, ...names: string[]): string {
+  const file = join(temporary(), 'package.tar.gz')
+  const { exitCode, stderr } = Bun.spawnSync(['tar', '--no-mac-metadata', '--no-xattrs', '-czf', file, '-C', root, ...names])
+
+  expect([exitCode, stderr.toString()]).toEqual([0, ''])
+
+  return file
+}
+
 describe('the Windows programs', () => {
-  function pe(machine: number): Buffer {
-    const header = Buffer.alloc(0x48)
-
-    header.writeUInt32LE(0x40, 0x3c)
-    header.write('PE\0\0', 0x40, 'latin1')
-    header.writeUInt16LE(machine, 0x44)
-
-    return header
-  }
-
   test('have their architecture', () => {
     checkPe(pe(0x86_64), 'x64', 'it')
-    checkPe(pe(0x01_4c), 'x86', 'it')
+    checkPe(pe(332), 'x86', 'it')
 
     for (const [file, error] of [
-      [pe(0xaa_64), "isn't x64"],
-      [pe(0x01_4c), "isn't x64"],
+      // ARM64, which is aa64
+      [pe(43_620), "isn't x64"],
+      [pe(332), "isn't x64"],
       [Buffer.alloc(0x48), "isn't a Windows program"],
     ] as const) {
       expect(() => {
@@ -178,9 +194,6 @@ describe('the Windows programs', () => {
 
   test('are the only thing the installer leaves', () => {
     const own = String.raw`Path = $PLUGINSDIR\System.dll`
-    const list = (...paths: string[]): string => {
-      return paths.join('\r\nSize = 1\r\n\r\n')
-    }
 
     checkPayload(list(own, 'Path = conduit.exe', 'Path = uninstall.exe'))
 
@@ -255,15 +268,6 @@ describe.if(process.platform === 'darwin')('the app', () => {
     cpSync(join(import.meta.dir, '../conduit/src-tauri/icons/icon.icns'), join(app, 'Contents/Resources/icon.icns'))
 
     return app
-  }
-
-  function pack(root: string, ...names: string[]): string {
-    const file = join(temporary(), 'package.tar.gz')
-    const { exitCode, stderr } = Bun.spawnSync(['tar', '--no-mac-metadata', '--no-xattrs', '-czf', file, '-C', root, ...names])
-
-    expect([exitCode, stderr.toString()]).toEqual([0, ''])
-
-    return file
   }
 
   test('passes as it is, and packed', () => {
