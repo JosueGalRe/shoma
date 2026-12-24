@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use conduit::{approvals, manager, persistence, webview_window};
+use conduit::{approvals, installation, manager, persistence, webview_window};
 use tauri::{Emitter, Manager};
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
@@ -84,6 +84,14 @@ fn is_native_window_visible(_app: tauri::AppHandle) -> bool {
 
     #[cfg(not(native_window))]
     false
+}
+
+/// Whether the webview may install an update
+#[tauri::command]
+fn can_install_update(app: tauri::AppHandle) -> bool {
+    installation::check(&app)
+        .inspect_err(|error| tracing::error!(%error, "nothing to install an update over"))
+        .is_ok()
 }
 
 /// The webview has its listeners for `events`
@@ -419,6 +427,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_connection_state,
             get_hub_code,
+            can_install_update,
             is_native_window_visible,
             check_autostart,
             check_native,

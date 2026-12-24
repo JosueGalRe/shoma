@@ -69,6 +69,7 @@ optional = true
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6", optional = true }
 nsh-platform-macos = { version = "0.10.1", default-features = false, optional = true }
+plist = "1"
 
 [target.'cfg(windows)'.dependencies]
 nsh-platform-windows = { version = "0.10.1", default-features = false, optional = true }

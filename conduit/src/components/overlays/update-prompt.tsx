@@ -1,12 +1,17 @@
 import { useState } from 'react'
 
 import { Button, Card, Icon } from '@shoma/design-system'
+import { invoke } from '@tauri-apps/api/core'
 import { relaunch } from '@tauri-apps/plugin-process'
-import { check } from '@tauri-apps/plugin-updater'
+import { check, type DownloadEvent } from '@tauri-apps/plugin-updater'
 
-import { formatUpdateDate } from './update-prompt-utils'
+import { formatUpdateDate, installUpdate } from './update-prompt-utils'
 
 import type { UpdatePromptProps } from './update-prompt-types'
+
+const canInstall = () => {
+  return invoke<boolean>('can_install_update')
+}
 
 export function UpdatePrompt({ version, date, notes, onDismiss, t }: UpdatePromptProps) {
   const [isInstalling, setIsInstalling] = useState(false)
@@ -19,19 +24,10 @@ export function UpdatePrompt({ version, date, notes, onDismiss, t }: UpdatePromp
       setIsInstalling(true)
       setError(null)
 
-      const update = await check()
-
-      if (!update) {
-        setError(t('update.notFound'))
-        setIsInstalling(false)
-
-        return
-      }
-
       let downloaded = 0
       let contentLength = 0
 
-      await update.downloadAndInstall((event) => {
+      const onEvent = (event: DownloadEvent) => {
         switch (event.event) {
           case 'Started': {
             contentLength = event.data.contentLength || 0
@@ -52,9 +48,14 @@ export function UpdatePrompt({ version, date, notes, onDismiss, t }: UpdatePromp
             break
           }
         }
-      })
+      }
 
-      await relaunch()
+      const problem = await installUpdate({ canInstall, check, onEvent, relaunch })
+
+      if (problem) {
+        setError(t(problem))
+        setIsInstalling(false)
+      }
     } catch (installError) {
       console.error('Failed to install update:', installError)
       setError(installError instanceof Error ? installError.message : String(installError))

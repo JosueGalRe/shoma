@@ -40,6 +40,7 @@
   "update.dismiss": "Descartar actualización",
   "update.installNow": "Instalar ahora",
   "update.later": "Más tarde",
+  "update.notInstalled": "Conduit no se abrió desde su app. Ábrelo desde Aplicaciones.",
   "update.notFound": "No se encontró ninguna actualización.",
   "update.retry": "Reintentar",
   "titlebar.close": "Cerrar",

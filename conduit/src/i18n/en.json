@@ -40,6 +40,7 @@
   "update.dismiss": "Dismiss update",
   "update.installNow": "Install now",
   "update.later": "Later",
+  "update.notInstalled": "Conduit isn’t running from its app. Open it from Applications.",
   "update.notFound": "No update found.",
   "update.retry": "Retry",
   "titlebar.close": "Close",
