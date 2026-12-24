@@ -323,7 +323,7 @@ fn spawn_daily_update_check(app: tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 fn main() {
     set_app_user_model_id();
-    let context = tauri::generate_context!();
+    let context = || tauri::generate_context!();
 
     #[cfg(all(native_window, feature = "nsh-fixtures"))]
     {
@@ -331,7 +331,7 @@ fn main() {
         if let Some(fixture) = find_fixture(&args) {
             init_fixture_logging();
             let language = find_arg(&args, "--language");
-            if let Err(error) = conduit::native::fixtures::run(context, &fixture, language) {
+            if let Err(error) = conduit::native::fixtures::run(context(), &fixture, language) {
                 eprintln!("{error}");
                 std::process::exit(2);
             }
@@ -347,6 +347,26 @@ fn main() {
     tracing::info!("Loom Web URL: {loom_web_url}");
 
     let is_autostart = std::env::args().any(|arg| arg == "--autostart");
+    // Before anything of Tauri, which isn't there with `--tao`. Both hosts of this build tell who's the only one the same
+    // way, as Tauri's plugin decides it before it can be heard.
+    #[cfg(all(native_window, feature = "nsh-fixtures"))]
+    let mut instance = match conduit::desktop::claim() {
+        Ok(instance) if std::env::args().any(|arg| arg == "--tao") => {
+            let start = conduit::desktop::Start {
+                is_autostart,
+                hub_http_url,
+                hub_ws_url,
+                loom_web_url,
+                log: Some(_log_guard),
+            };
+            conduit::desktop::run(start, instance)
+        }
+        Ok(instance) => instance,
+        Err(code) => {
+            drop(_log_guard);
+            std::process::exit(code);
+        }
+    };
     let is_native = cfg!(native_window) && std::env::args().any(|arg| arg == "--nsh");
 
     let builder = tauri::Builder::default();
@@ -356,10 +376,14 @@ fn main() {
     } else {
         builder
     };
-    let app = builder
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+    let builder = if cfg!(all(native_window, feature = "nsh-fixtures")) {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             tray::show_main_window(app);
         }))
+    };
+    let app = builder
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),
@@ -448,19 +472,32 @@ fn main() {
             show_notification,
             webview_listening
         ])
-        .build(context)
+        .build(context())
         .expect("failed to build Sho'ma Conduit");
 
-    app.run(|_app, event| match event {
-        tauri::RunEvent::ExitRequested { api, code, .. } if code.is_none() => api.prevent_exit(),
-        // A click on the Dock's icon
-        #[cfg(all(native_window, target_os = "macos"))]
-        tauri::RunEvent::Reopen { .. } => {
-            conduit::native::show(_app);
+    #[cfg(all(native_window, feature = "nsh-fixtures"))]
+    if let Err(code) = conduit::desktop::in_tauri::check(&instance) {
+        instance.release();
+        drop(_log_guard);
+        std::process::exit(code);
+    }
+
+    app.run(move |_app, event| {
+        #[cfg(all(native_window, feature = "nsh-fixtures"))]
+        conduit::desktop::in_tauri::follow(&instance, _app, &event, tray::show_main_window);
+        match event {
+            tauri::RunEvent::ExitRequested { api, code, .. } if code.is_none() => {
+                api.prevent_exit()
+            }
+            // A click on the Dock's icon
+            #[cfg(all(native_window, target_os = "macos"))]
+            tauri::RunEvent::Reopen { .. } => {
+                conduit::native::show(_app);
+            }
+            #[cfg(native_window)]
+            tauri::RunEvent::Exit => conduit::native::shutdown(),
+            _ => {}
         }
-        #[cfg(native_window)]
-        tauri::RunEvent::Exit => conduit::native::shutdown(),
-        _ => {}
     });
 }
 

@@ -18,21 +18,30 @@ fn main() {
     macos::the_window_follows_the_app_as_it_hides();
     macos::the_code_goes_as_the_window_is_minimized();
     macos::apps_are_told_by_their_process();
-    println!("test result: ok. 4 passed");
+    macos::the_app_without_tauri_is_asked_before_it_terminates();
+    println!("test result: ok. 5 passed");
 }
 
 #[cfg(all(native_window, target_os = "macos"))]
 mod macos {
+    use std::sync::mpsc;
+
     use conduit::{
         approvals::Approvals,
-        native::{self, app_hiding, View},
+        desktop::{termination, Desktop, Main},
+        native::{self, app::App, app_hiding, View},
+        preferences::PreferencesFile,
     };
     use nsh_engine::HostChannel;
     use nsh_platform_macos::{
-        objc2::{runtime::NSObject, MainThreadMarker},
+        objc2::{
+            runtime::{NSObject, NSObjectProtocol},
+            sel, MainThreadMarker,
+        },
         objc2_app_kit::{
-            NSApplication, NSApplicationActivationPolicy, NSApplicationDidHideNotification,
-            NSApplicationDidUnhideNotification, NSEventModifierFlags, NSMenu,
+            NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
+            NSApplicationDidHideNotification, NSApplicationDidUnhideNotification,
+            NSApplicationTerminateReply, NSEventModifierFlags, NSMenu,
             NSWindowDidDeminiaturizeNotification, NSWindowDidMiniaturizeNotification,
         },
         objc2_foundation::{NSNotificationCenter, NSNotificationName},
@@ -149,6 +158,41 @@ mod macos {
         assert!(shows_code());
     }
 
+    /// Its event loop never runs, and nothing terminates
+    pub fn the_app_without_tauri_is_asked_before_it_terminates() {
+        let _event_loop = tao::event_loop::EventLoopBuilder::<()>::with_user_event().build();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let app = Desktop::new(
+            || {},
+            runtime.handle().clone(),
+            HostChannel::new(),
+            PreferencesFile::new(None),
+        );
+        termination::ask(&app);
+        let may = || {
+            let ns_app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+            let delegate = ns_app.delegate().expect("Tao's");
+            assert!(delegate.respondsToSelector(sel!(applicationShouldTerminate:)));
+            delegate.applicationShouldTerminate(&ns_app)
+        };
+
+        // As with the administrator's dialog. It goes first: once the end is asked, nothing else runs alone.
+        let (says, said) = mpsc::channel();
+        app.on_main_alone(move |_| says.send(may()).unwrap());
+        assert!(app.next().is_some_and(|main| app.handle(main)));
+        assert!(said.try_recv().is_err(), "it has to wait for its turn");
+        app.run_alone();
+        assert_eq!(
+            said.try_recv(),
+            Ok(NSApplicationTerminateReply::TerminateCancel)
+        );
+        assert!(matches!(app.next(), Some(Main::Quit)));
+
+        // With nothing in the middle
+        assert_eq!(may(), NSApplicationTerminateReply::TerminateNow);
+        assert!(matches!(app.next(), Some(Main::Quit)));
+    }
+
     pub fn only_close_window_changes() {
         let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
         app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
@@ -184,5 +228,17 @@ mod macos {
         let shortcuts: Vec<_> = after.iter().filter(command_w).collect();
         assert_eq!(shortcuts, [closes[0].1], "⌘W belongs to one item");
         assert!(closes[1].1.key.is_empty());
+
+        // The one without Tauri has the same, but for the app's name
+        let _desktop = conduit::desktop::menu::install().unwrap();
+        let named = |items: &[Item]| -> Vec<Item> {
+            let first = format!("/{}/", items[0].path.split('/').nth(1).unwrap());
+            let rename = |item: &Item| Item {
+                path: item.path.replacen(&first, "/Conduit/", 1),
+                ..item.clone()
+            };
+            items.iter().map(rename).collect()
+        };
+        assert_eq!(named(&menu_bar(&app)), named(&after));
     }
 }

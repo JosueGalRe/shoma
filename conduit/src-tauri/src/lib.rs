@@ -19,6 +19,9 @@ pub mod tray;
 #[cfg(native_window)]
 pub mod native;
 
+#[cfg(all(native_window, feature = "nsh-fixtures"))]
+pub mod desktop;
+
 #[cfg(native_window)]
 pub mod updater;
 

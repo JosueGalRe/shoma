@@ -78,6 +78,8 @@ impl<R: Runtime> App for AppHandle<R> {
 
     /// With the arguments it has now, `--nsh` among them
     fn end_for_update(&self) {
+        #[cfg(feature = "nsh-fixtures")]
+        crate::desktop::in_tauri::ends(self);
         #[cfg(target_os = "macos")]
         self.request_restart();
         #[cfg(windows)]

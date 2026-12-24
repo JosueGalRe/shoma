@@ -74,6 +74,24 @@ optional = true
 version = "3"
 optional = true
 
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.auto-launch]
+version = "0.6"
+optional = true
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.notify-rust]
+version = "4"
+optional = true
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.tao]
+version = "0.38"
+default-features = false
+optional = true
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.tray-icon]
+version = "0.27"
+default-features = false
+optional = true
+
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.time]
 version = "0.3"
 features = ["local-offset", "parsing"]
@@ -86,14 +104,19 @@ libc = { version = "0.2", optional = true }
 nsh-platform-macos = { version = "0.10.1", default-features = false, optional = true }
 osakit = { version = "0.3", features = ["full"], optional = true }
 plist = "1"
+png = { version = "0.18", optional = true }
 tar = { version = "0.4", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 nsh-platform-windows = { version = "0.10.1", default-features = false, optional = true }
 windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_DataExchange",
   "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_LibraryLoader",
   "Win32_System_Threading",
+  "Win32_UI_HiDpi",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
@@ -128,8 +151,9 @@ nsh = [
   "dep:time",
   "tauri/unstable",
 ]
-# `--fixture <state>`: the native window with synthetic data and no network, for QA; never in a release
-nsh-fixtures = ["nsh", "dep:nsh-testing"]
+# Only for QA, never in a release. `--fixture <state>`: the native window with synthetic data and no network. `--tao`: the
+# whole of Conduit without Tauri (`src/desktop/`)
+nsh-fixtures = ["nsh", "dep:auto-launch", "dep:notify-rust", "dep:nsh-testing", "dep:png", "dep:tao", "dep:tray-icon"]
 
 # The updater, without the rest of the app or Tauri
 [[test]]
@@ -140,7 +164,15 @@ required-features = ["nsh"]
 name = "native_window"
 required-features = ["nsh-fixtures"]
 
-# These two start AppKit: no `cargo test` selects them by itself, and they do nothing without `--in-macos-guest`
+[[test]]
+name = "desktop"
+required-features = ["nsh-fixtures"]
+
+[[test]]
+name = "single_instance"
+required-features = ["nsh-fixtures"]
+
+# These three start AppKit: no `cargo test` selects them by itself, and they do nothing without `--in-macos-guest`
 [[test]]
 name = "keyboard_focus"
 harness = false
@@ -149,6 +181,12 @@ required-features = ["nsh-fixtures"]
 
 [[test]]
 name = "close_menu"
+harness = false
+test = false
+required-features = ["nsh-fixtures"]
+
+[[test]]
+name = "event_loop"
 harness = false
 test = false
 required-features = ["nsh-fixtures"]

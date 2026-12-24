@@ -25,21 +25,52 @@ pub fn app(identifier: &str) -> Result<PathBuf> {
 
 #[cfg(target_os = "macos")]
 fn app_of(executable: &Path, identifier: &str) -> Result<PathBuf> {
-    // It could lead to another place by the time the app is replaced
-    if let Some(link) = executable.ancestors().find(|path| path.is_symlink()) {
-        return Err(format!("{} is a symbolic link", link.display()).into());
-    }
+    refuse_links(executable)?;
     let executable = executable.canonicalize()?;
-    let outside = || format!("{} isn't in Conduit's app", executable.display());
-    let app = executable.ancestors().nth(3).ok_or_else(outside)?;
-    if app.extension().is_none_or(|kind| kind != "app")
-        || executable.parent() != Some(&app.join("Contents/MacOS"))
-        || executable != executable_of(app, identifier)?
-    {
-        return Err(outside().into());
+    let app = bundle_of(&executable)?;
+    if executable != executable_of(app, identifier)? {
+        return Err(outside(&executable).into());
     }
 
     Ok(app.to_owned())
+}
+
+/// The executable of the app that an update left in the place of the one with `executable`, which may have had another
+/// name
+#[cfg(target_os = "macos")]
+pub fn successor_of(executable: &Path, identifier: &str) -> Result<PathBuf> {
+    refuse_links(executable)?;
+    let successor = executable_of(bundle_of(executable)?, identifier)?;
+    if !successor.symlink_metadata()?.is_file() {
+        return Err(format!("{} isn't a file", successor.display()).into());
+    }
+
+    Ok(successor)
+}
+
+#[cfg(target_os = "macos")]
+fn refuse_links(executable: &Path) -> Result<()> {
+    // It could lead to another place by the time the app is replaced
+    match executable.ancestors().find(|path| path.is_symlink()) {
+        Some(link) => Err(format!("{} is a symbolic link", link.display()).into()),
+        None => Ok(()),
+    }
+}
+
+/// The `.app` with `executable` where its own goes
+#[cfg(target_os = "macos")]
+fn bundle_of(executable: &Path) -> Result<&Path> {
+    let app = executable.ancestors().nth(3).filter(|app| {
+        app.extension().is_some_and(|kind| kind == "app")
+            && executable.parent() == Some(&app.join("Contents/MacOS"))
+    });
+
+    Ok(app.ok_or_else(|| outside(executable))?)
+}
+
+#[cfg(target_os = "macos")]
+fn outside(executable: &Path) -> String {
+    format!("{} isn't in Conduit's app", executable.display())
 }
 
 /// The executable that `app` says it has, if it's Conduit's
@@ -173,6 +204,7 @@ mod tests {
             .to_file_xml(app.join("Contents/Info.plist"))
             .unwrap();
         std::os::unix::fs::symlink(&app, root.join("Link.app")).unwrap();
+        assert!(successor_of(&root.join("Link.app/Contents/MacOS/conduit"), ID).is_err());
 
         app_of(&app.join("Contents/MacOS/conduit"), ID).unwrap();
         let linked = app_of(&root.join("Link.app/Contents/MacOS/conduit"), ID);

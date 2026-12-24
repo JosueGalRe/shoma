@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
+use serde_json::Value;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
@@ -9,14 +10,17 @@ use tauri::{
 
 use crate::webview_window::bring_to_front;
 
+const CODE_CHANGED: &str = "access-code-changed";
+const CONNECTION_CHANGED: &str = "connection-state-changed";
+
 #[derive(Default)]
-struct TrayState {
+pub(crate) struct TrayState {
     code: Option<String>,
     connection_state: Option<ConduitStatePayload>,
 }
 
 #[derive(Clone, Copy)]
-enum Language {
+pub(crate) enum Language {
     En,
     Es,
 }
@@ -47,7 +51,7 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
-fn detect_language() -> Language {
+pub(crate) fn detect_language() -> Language {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .filter_map(|key| std::env::var(key).ok())
@@ -63,7 +67,7 @@ fn detect_language() -> Language {
         .unwrap_or(Language::En)
 }
 
-fn t(language: Language, key: &str) -> &'static str {
+pub(crate) fn t(language: Language, key: &str) -> &'static str {
     match (language, key) {
         (Language::Es, "app.name") => "Sho'ma Conduit",
         (Language::Es, "status.connected") => "Conectado",
@@ -78,7 +82,29 @@ fn t(language: Language, key: &str) -> &'static str {
     }
 }
 
-fn tooltip_for_state(state: &TrayState, language: Language) -> String {
+impl TrayState {
+    pub(crate) fn new() -> Self {
+        Self {
+            code: crate::persistence::get_hub_code().unwrap_or(None),
+            connection_state: None,
+        }
+    }
+
+    /// Takes what an event of the connection says; `false` if it's nothing the tray shows
+    pub(crate) fn hear(&mut self, event: &str, payload: Value) -> bool {
+        match event {
+            CODE_CHANGED => serde_json::from_value::<AccessCodeChangedPayload>(payload)
+                .map(|payload| self.code = payload.code)
+                .is_ok(),
+            CONNECTION_CHANGED => serde_json::from_value::<ConnectionStateChangedPayload>(payload)
+                .map(|payload| self.connection_state = Some(payload.state))
+                .is_ok(),
+            _ => false,
+        }
+    }
+}
+
+pub(crate) fn tooltip_for_state(state: &TrayState, language: Language) -> String {
     match (&state.connection_state, &state.code) {
         (Some(connection_state), Some(code)) if connection_state.relay == "connected" => {
             format!(
@@ -133,10 +159,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .cloned()
         .expect("default window icon not found");
 
-    let tray_state = Arc::new(Mutex::new(TrayState {
-        code: crate::persistence::get_hub_code().unwrap_or(None),
-        connection_state: None,
-    }));
+    let tray_state = Arc::new(Mutex::new(TrayState::new()));
     let initial_tooltip = tray_state
         .lock()
         .map(|state| tooltip_for_state(&state, language))
@@ -168,6 +191,8 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                     show_main_window(app);
                 }
                 "quit" => {
+                    #[cfg(all(native_window, feature = "nsh-fixtures"))]
+                    crate::desktop::in_tauri::ends(app);
                     app.exit(0);
                 }
                 _ => {}
@@ -179,28 +204,20 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         builder.build(app)?
     };
 
-    let access_code_tray = tray.clone();
-    let access_code_state = Arc::clone(&tray_state);
-    app.listen("access-code-changed", move |event| {
-        if let Ok(payload) = serde_json::from_str::<AccessCodeChangedPayload>(event.payload()) {
-            if let Ok(mut state) = access_code_state.lock() {
-                state.code = payload.code;
+    for name in [CODE_CHANGED, CONNECTION_CHANGED] {
+        let (tray, state) = (tray.clone(), Arc::clone(&tray_state));
+        app.listen(name, move |event| {
+            let Ok(payload) = serde_json::from_str(event.payload()) else {
+                return;
+            };
+            let heard = state
+                .lock()
+                .is_ok_and(|mut state| state.hear(name, payload));
+            if heard {
+                update_tooltip(&tray, &state, language);
             }
-            update_tooltip(&access_code_tray, &access_code_state, language);
-        }
-    });
-
-    let connection_state_tray = tray.clone();
-    let connection_state = Arc::clone(&tray_state);
-    app.listen("connection-state-changed", move |event| {
-        if let Ok(payload) = serde_json::from_str::<ConnectionStateChangedPayload>(event.payload())
-        {
-            if let Ok(mut state) = connection_state.lock() {
-                state.connection_state = Some(payload.state);
-            }
-            update_tooltip(&connection_state_tray, &connection_state, language);
-        }
-    });
+        });
+    }
 
     Ok(())
 }
