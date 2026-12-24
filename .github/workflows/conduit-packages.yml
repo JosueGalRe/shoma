@@ -1,0 +1,102 @@
+# One build of Conduit, bundled apart from it, as a release will make them (`nsh`, without the fixtures). It publishes and
+# keeps nothing: only `release`, in conduit.yml, does. Once a tag calls this, that job must stop compiling.
+name: Conduit packages
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/conduit-packages.yml'
+      - 'scripts/release-conduit-packages*'
+      - 'conduit/src-tauri/build.rs'
+
+permissions:
+  contents: read
+
+env:
+  # Also what keeps the bundler from asking Finder to arrange the disk image
+  CI: true
+  LEYLINE_HUB_HTTP_URL: https://api.shoma.lol
+  LEYLINE_HUB_WS_URL: wss://api.shoma.lol
+  LOOM_WEB_URL: https://app.shoma.lol
+
+jobs:
+  packages:
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            system: macos
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+            executable: conduit
+          - platform: windows-latest
+            system: windows
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+            executable: conduit.exe
+    env:
+      # Its objects come with the crate, so Windows needs no NASM
+      AWS_LC_SYS_PREBUILT_NASM: 1
+      SYSTEM: ${{ matrix.system }}
+      TARGET: ${{ matrix.target }}
+      BUNDLES: ${{ matrix.bundles }}
+      EXECUTABLE: ${{ matrix.executable }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: conduit
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Fix cargo PATH
+        run: |
+          CARGO_BIN="$(dirname "$(rustup which cargo)")"
+          echo "$CARGO_BIN" >> "$GITHUB_PATH"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install frontend dependencies
+        run: pnpm install
+
+      - name: Test the check of the packages
+        run: bun test ../scripts/release-conduit-packages.test.ts
+
+      # Without a cache or anything already compiled. With the signal, `build.rs` refuses the fixtures, or no `nsh`.
+      - name: Compile Conduit
+        env:
+          CONDUIT_NATIVE_PACKAGE: 1
+        run: |
+          test ! -e src-tauri/target
+          pnpm dlx @tauri-apps/cli@2.13.0 build --no-bundle --features nsh --target "$TARGET" -- --locked
+          mkdir "$RUNNER_TEMP/compiled"
+          cp "src-tauri/target/$TARGET/release/$EXECUTABLE" "$RUNNER_TEMP/compiled/$EXECUTABLE"
+
+      - name: Bundle it
+        run: pnpm dlx @tauri-apps/cli@2.13.0 bundle --no-sign --features nsh --target "$TARGET" --bundles "$BUNDLES"
+
+      - name: Check the packages
+        run: |
+          bun ../scripts/release-conduit-packages.ts "$SYSTEM" "$RUNNER_TEMP/compiled/$EXECUTABLE" \
+            "src-tauri/target/$TARGET/release/bundle"
