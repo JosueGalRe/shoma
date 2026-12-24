@@ -39,7 +39,7 @@ pub const TEXT_SCALE: &str = "text-scale";
 pub const LIST_DEVICES: &str = "list-devices";
 /// The `identity` of a device to revoke, and the number of the `attempt`, which comes back in `REVOKE_ENDED`
 pub const REVOKE_DEVICE: &str = "revoke-device";
-/// The language the user chose; `LANGUAGE` follows once it's stored
+/// The language the user chose; `LANGUAGE` follows
 pub const SET_LANGUAGE: &str = "set-language";
 /// Asks for `AUTOSTART`
 pub const READ_AUTOSTART: &str = "read-autostart";

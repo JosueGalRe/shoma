@@ -7,6 +7,7 @@ import App from './app'
 import { APP_NAME } from './hooks/use-i18n-utils'
 import { chooseRoot } from './main-utils'
 import NativeSettings from './native-settings'
+import { sharePreferences } from './preferences'
 
 export { APP_NAME }
 
@@ -27,6 +28,11 @@ async function mountApp() {
     },
     { native: NativeSettings, webview: App },
   )
+
+  if (Root === App) {
+    // Before anything reads them: something may have been chosen in the native window
+    await sharePreferences()
+  }
 
   ReactDOM.createRoot(root).render(
     <StrictMode>

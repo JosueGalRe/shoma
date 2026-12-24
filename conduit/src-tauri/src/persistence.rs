@@ -195,7 +195,7 @@ fn write_devices(device_path: &Path, devices: &[DeviceEntry]) -> Result<()> {
 
 /// Puts `contents` in `path` whole or not at all. Only the user can read the file: on Windows, by what it inherits from
 /// their profile.
-fn replace_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+pub(crate) fn replace_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let next = path.with_extension("tmp");
     // One that a crash left behind
     if let Err(error) = fs::remove_file(&next) {
@@ -276,6 +276,10 @@ pub fn list_approved_devices() -> Result<Vec<DeviceEntry>> {
 
 fn key_path() -> Result<PathBuf> {
     Ok(config_dir()?.join("keys.pem"))
+}
+
+pub fn preferences_path() -> Result<PathBuf> {
+    Ok(config_dir()?.join("preferences.json"))
 }
 
 fn token_path() -> Result<PathBuf> {

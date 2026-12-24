@@ -1,7 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use conduit::{
-    approvals, host::TauriHost, installation, manager, persistence, webview_window,
+    approvals,
+    host::TauriHost,
+    installation, manager, persistence,
+    preferences::{Preferences, PreferencesFile},
+    webview_window,
 };
 use tauri::Manager;
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -85,6 +89,18 @@ fn can_install_update(app: tauri::AppHandle) -> bool {
     installation::check(&app)
         .inspect_err(|error| tracing::error!(%error, "nothing to install an update over"))
         .is_ok()
+}
+
+/// The preferences the webview has, as it starts and each time the user changes one there. Gives the ones that count.
+#[tauri::command(async)]
+fn import_preferences(app: tauri::AppHandle, webview: Preferences) -> Preferences {
+    let preferences = app.state::<PreferencesFile>().import(webview);
+    #[cfg(native_window)]
+    if webview_window::is_native(&app) {
+        conduit::native::preferences_imported(&app);
+    }
+
+    preferences
 }
 
 /// The webview has its listeners for `events`
@@ -416,9 +432,11 @@ fn main() {
         })
         .manage(webview_window::Requests::default())
         .manage(approvals::Approvals::default())
+        .manage(PreferencesFile::new(persistence::preferences_path().ok()))
         .invoke_handler(tauri::generate_handler![
             get_connection_state,
             get_hub_code,
+            import_preferences,
             can_install_update,
             check_autostart,
             check_native,

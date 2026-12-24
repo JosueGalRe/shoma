@@ -13,7 +13,8 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::{
     approvals::{Approvals, Closed},
-    installation, native, webview_window,
+    installation, native,
+    preferences::{Preference, PreferencesFile},
 };
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -65,14 +66,7 @@ pub struct Status {
     pub stage: Stage,
 }
 
-/// The version a check found by itself. The webview's answer brings both back, so it only counts for that check.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Found {
-    pub check: u64,
-    pub version: String,
-}
-
-/// What the updates need from outside: the updater, the windows and the process
+/// What the updates need from outside: the updater, the window, the preferences and the process
 pub trait System: Send + Sync + 'static {
     type Update: Send + Sync + 'static;
 
@@ -94,9 +88,8 @@ pub trait System: Send + Sync + 'static {
     fn close_approvals(&self) -> impl Future<Output = Closed> + Send;
     /// Tells the native window how the update goes, or that there's none
     fn show(&self, status: Option<&Status>);
-    /// Asks the webview, which answers with `Updates::wanted` unless the user dismissed the version
-    fn ask_if_wanted(&self, found: &Found);
-    /// The webview remembers it
+    /// Whether `version` is the last one the user left for later
+    fn is_dismissed(&self, version: &str) -> bool;
     fn dismiss(&self, version: &str);
 }
 
@@ -108,8 +101,8 @@ pub struct Updates<S: System> {
 #[derive(Default)]
 struct State {
     status: Option<Status>,
-    /// Found by the last check without the user asking, until `wanted`
-    found: Option<Release>,
+    /// Whether the version on offer is there without the user asking
+    by_itself: bool,
     /// Counts the checks. One that ends after a newer one started offers nothing.
     checks: u64,
     /// The last one the user asked for, which another in the background doesn't make old
@@ -117,9 +110,8 @@ struct State {
 }
 
 impl State {
-    /// A newer check: what an older one found by itself no longer counts
+    /// A newer check: what an older one finds by itself no longer counts
     fn start_check(&mut self) -> u64 {
-        self.found = None;
         self.checks += 1;
         self.checks
     }
@@ -144,10 +136,6 @@ impl<S: System> Updates<S> {
         }
     }
 
-    pub fn system(&self) -> &S {
-        &self.system
-    }
-
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -168,9 +156,14 @@ impl<S: System> Updates<S> {
         self.set(&mut self.state(), Some(status));
     }
 
-    fn offer(&self, state: &mut State, release: Release) {
-        state.found = None;
+    fn offer(&self, state: &mut State, release: Release, by_itself: bool) {
         if state.is_free() {
+            // Once the user asks for it, finding it again by itself changes nothing
+            let is_same = state
+                .status
+                .as_ref()
+                .is_some_and(|status| status.release.version == release.version);
+            state.by_itself = by_itself && (state.by_itself || !is_same);
             let stage = Stage::Offered;
             self.set(state, Some(Status { release, stage }));
         }
@@ -189,26 +182,24 @@ impl<S: System> Updates<S> {
             Err(error) => return tracing::error!(%error, "update check failed"),
         };
         tracing::info!(version = %release.version, "update available");
-        let version = release.version.clone();
-        let found = Found { check, version };
-        {
-            let mut state = self.state();
-            if state.checks != check {
-                return;
-            }
-            state.found = Some(release);
+        let mut state = self.state();
+        if state.checks == check && !self.system.is_dismissed(&release.version) {
+            self.offer(&mut state, release, true);
         }
-        self.system.ask_if_wanted(&found);
     }
 
-    /// The user never dismissed what that check found
-    pub fn wanted(&self, found: &Found) {
+    /// Another version may be the dismissed one now: if it's the one on offer, and nobody asked for it, it goes
+    pub fn dismissal_changed(&self) {
         let mut state = self.state();
-        if state.checks != found.check {
-            return;
-        }
-        if let Some(release) = state.found.take_if(|now| now.version == found.version) {
-            self.offer(&mut state, release);
+        let is_dismissed = match &state.status {
+            Some(Status {
+                release,
+                stage: Stage::Offered,
+            }) => state.by_itself && self.system.is_dismissed(&release.version),
+            _ => false,
+        };
+        if is_dismissed {
+            self.set(&mut state, None);
         }
     }
 
@@ -230,7 +221,7 @@ impl<S: System> Updates<S> {
         let version = release.version.clone();
         let mut state = self.state();
         if state.asked == check {
-            self.offer(&mut state, release);
+            self.offer(&mut state, release, false);
         }
 
         Ok(Some(version))
@@ -244,10 +235,9 @@ impl<S: System> Updates<S> {
                 && matches!(status.stage, Stage::Offered | Stage::Failed { .. })
         });
         if is_over {
-            state.found = None;
-            self.set(&mut state, None);
-            drop(state);
+            // Before it goes, or a check that ends meanwhile would offer it again
             self.system.dismiss(version);
+            self.set(&mut state, None);
         }
     }
 
@@ -260,6 +250,8 @@ impl<S: System> Updates<S> {
             return None;
         }
         state.asked = state.start_check();
+        // Nor does another version that takes its place come by itself
+        state.by_itself = false;
         let stage = Stage::Downloading { percent: None };
         let status = Status {
             release: release.clone(),
@@ -413,12 +405,19 @@ impl<R: Runtime> System for App<R> {
         native::send_update(&self.0, status);
     }
 
-    fn ask_if_wanted(&self, found: &Found) {
-        webview_window::send(&self.0, "update-found", json!(found));
+    fn is_dismissed(&self, version: &str) -> bool {
+        let preferences = self.0.state::<PreferencesFile>().read();
+
+        preferences
+            .dismissed_version
+            .is_some_and(|dismissed| dismissed.value == version)
     }
 
     fn dismiss(&self, version: &str) {
-        webview_window::send(&self.0, "dismiss-update", version.into());
+        let preferences = self.0.state::<PreferencesFile>();
+        if let Err(error) = preferences.choose(Preference::DismissedVersion, version) {
+            tracing::error!(%error, "failed to store the dismissed version");
+        }
     }
 }
 
@@ -437,7 +436,6 @@ mod tests {
     #[derive(Debug, PartialEq)]
     enum Seen {
         Shown(Option<(String, Stage)>),
-        Asked(Found),
         Dismissed(String),
         Installed,
         Restarted,
@@ -450,6 +448,7 @@ mod tests {
         downloads: AtomicBool,
         installs: AtomicBool,
         is_installed: AtomicBool,
+        dismissed: Mutex<Option<String>>,
         approvals: Approvals,
         installing: Notify,
         installed: AtomicUsize,
@@ -518,11 +517,12 @@ mod tests {
             let _ = self.seen.send(Seen::Shown(shown));
         }
 
-        fn ask_if_wanted(&self, found: &Found) {
-            let _ = self.seen.send(Seen::Asked(found.clone()));
+        fn is_dismissed(&self, version: &str) -> bool {
+            self.dismissed.lock().unwrap().as_deref() == Some(version)
         }
 
         fn dismiss(&self, version: &str) {
+            *self.dismissed.lock().unwrap() = Some(version.into());
             let _ = self.seen.send(Seen::Dismissed(version.into()));
         }
     }
@@ -532,13 +532,6 @@ mod tests {
             version: version.into(),
             date: None,
             notes: None,
-        }
-    }
-
-    fn found(check: u64, version: &str) -> Found {
-        Found {
-            check,
-            version: version.into(),
         }
     }
 
@@ -570,6 +563,7 @@ mod tests {
                 downloads: true.into(),
                 installs: true.into(),
                 is_installed: true.into(),
+                dismissed: Mutex::default(),
                 approvals: Approvals::default(),
                 installing: Notify::new(),
                 installed: AtomicUsize::default(),
@@ -603,32 +597,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn one_found_by_itself_waits_for_who_knows_what_was_dismissed() {
+    async fn one_found_by_itself_is_offered_unless_that_version_was_dismissed() {
         let mut test = Test::new(&[]);
         test.answer(Ok(Some("9.9.9")));
         test.updates.check().await;
-        let asked = found(1, "9.9.9");
-        assert_eq!(test.seen(), [Seen::Asked(asked.clone())]);
-        test.updates.wanted(&found(1, "9.9.8"));
-        assert_eq!(test.seen(), []);
-        test.updates.wanted(&asked);
-        test.updates.wanted(&asked);
         assert_eq!(test.seen(), [shown("9.9.9", Stage::Offered)]);
 
         // Later: that version, once, and it doesn't come back by itself
         test.updates.dismiss("9.9.8");
         test.updates.dismiss("9.9.9");
         test.updates.dismiss("9.9.9");
-        assert_eq!(
-            test.seen(),
-            [Seen::Shown(None), Seen::Dismissed("9.9.9".into())]
-        );
-        test.updates.wanted(&asked);
+        let dismissed = [Seen::Dismissed("9.9.9".into()), Seen::Shown(None)];
+        assert_eq!(test.seen(), dismissed);
+        test.answer(Ok(Some("9.9.9")));
+        test.updates.check().await;
         assert_eq!(test.seen(), []);
 
-        // The user who looks for it gets it, and nothing else ends as an offer
+        // The user who looks for it gets it, and another check by itself changes nothing
         test.offer("9.9.9").await;
+        test.answer(Ok(Some("9.9.9")));
+        test.updates.check().await;
+        test.updates.dismissal_changed();
+        assert_eq!(test.seen(), []);
         test.updates.dismiss("9.9.9");
+        test.seen();
+
+        // Another version isn't that one, and nothing else ends as an offer
+        test.answer(Ok(Some("9.9.10")));
+        test.updates.check().await;
+        assert_eq!(test.seen(), [shown("9.9.10", Stage::Offered)]);
+        test.updates.dismiss("9.9.10");
         test.seen();
         for checked in [Ok(None), Err(())] {
             test.answer(checked);
@@ -642,18 +640,55 @@ mod tests {
         assert_eq!(test.seen(), []);
     }
 
-    /// The webview answers for an older check once a newer one started
+    /// The version the webview had as dismissed arrives after the first check
+    #[tokio::test]
+    async fn a_dismissal_that_arrives_late_takes_back_only_what_nobody_asked_for() {
+        let mut test = Test::new(&[]);
+        let arrives = |test: &Test, version: &str| {
+            *test.updates.system.dismissed.lock().unwrap() = Some(version.into());
+            test.updates.dismissal_changed();
+        };
+        test.answer(Ok(Some("9.9.9")));
+        test.updates.check().await;
+        test.seen();
+        arrives(&test, "9.9.8");
+        assert_eq!(test.seen(), []);
+        arrives(&test, "9.9.9");
+        assert_eq!(test.seen(), [Seen::Shown(None)]);
+
+        // The user looked for it, before or after it was found by itself
+        test.offer("9.9.9").await;
+        test.updates.dismissal_changed();
+        assert_eq!(test.seen(), []);
+        arrives(&test, "9.9.8");
+        test.answer(Ok(Some("9.9.9")));
+        test.updates.check().await;
+        arrives(&test, "9.9.9");
+        assert_eq!(test.seen(), []);
+
+        // Nor one the user already accepted
+        let mut test = Test::new(&[]);
+        for version in ["9.9.9", "9.9.9"] {
+            test.answer(Ok(Some(version)));
+        }
+        test.updates.check().await;
+        test.updates.system.downloads.store(false, Ordering::SeqCst);
+        test.updates.clone().install("9.9.9").await;
+        test.seen();
+        arrives(&test, "9.9.9");
+        assert_eq!(test.seen(), []);
+    }
+
+    /// Whatever the last check finds, one from before that ends later offers nothing
     #[tokio::test(start_paused = true)]
-    async fn an_answer_counts_only_for_the_last_check() {
+    async fn only_the_last_check_offers_what_it_finds() {
         for by_user in [true, false] {
             for newer in [Ok(None), Err(()), Ok(Some("9.9.9")), Ok(Some("9.9.10"))] {
                 let mut test = Test::new(&[]);
-                test.answer(Ok(Some("9.9.9")));
-                test.updates.check().await;
-                let old = found(1, "9.9.9");
-                assert_eq!(test.seen(), [Seen::Asked(old.clone())]);
-
-                test.checks.send((Duration::from_secs(1), newer)).unwrap();
+                for (seconds, checked) in [(3, Ok(Some("9.9.8"))), (1, newer)] {
+                    let after = Duration::from_secs(seconds);
+                    test.checks.send((after, checked)).unwrap();
+                }
                 let updates = test.updates.clone();
                 let checking = async {
                     if by_user {
@@ -662,28 +697,10 @@ mod tests {
                         updates.check().await;
                     }
                 };
-                // In the middle of the newer one
-                let answering = async {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                    updates.wanted(&old);
-                };
-                tokio::join!(checking, answering);
-                let expected = newer.ok().flatten().map(|version| {
-                    if by_user {
-                        shown(version, Stage::Offered)
-                    } else {
-                        Seen::Asked(found(2, version))
-                    }
-                });
+                tokio::join!(updates.check(), checking);
+                let expected = newer.ok().flatten();
+                let expected = expected.map(|version| shown(version, Stage::Offered));
                 assert_eq!(test.seen(), Vec::from_iter(expected), "{newer:?}");
-
-                // After it, even with the same version
-                updates.wanted(&old);
-                assert_eq!(test.seen(), [], "{newer:?}");
-                if let (false, Ok(Some(version))) = (by_user, newer) {
-                    updates.wanted(&found(2, version));
-                    assert_eq!(test.seen(), [shown(version, Stage::Offered)]);
-                }
             }
         }
     }
@@ -725,16 +742,8 @@ mod tests {
                     updates.clone().install("9.9.9").await;
                 };
                 tokio::join!(old, accepting);
-                // The webview answers at last to whatever it was asked
-                let check = updates.state().checks;
-                for check in 0..=check {
-                    updates.wanted(&found(check, "9.9.9"));
-                }
-
-                let mut seen = test.seen();
-                seen.retain(|seen| !matches!(seen, Seen::Asked(_)) || seconds > 2);
                 assert_eq!(
-                    seen,
+                    test.seen(),
                     [downloading("9.9.9", None), shown("10.0.0", Stage::Offered)],
                     "{what}"
                 );
@@ -748,12 +757,26 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_webview_gets_the_check_and_brings_it_back() {
-        let sent = json!({ "check": 3, "version": "9.9.9" });
-        assert_eq!(json!(found(3, "9.9.9")), sent);
-        assert_eq!(Found::deserialize(sent).unwrap(), found(3, "9.9.9"));
-        assert!(Found::deserialize(json!("9.9.9")).is_err());
+    /// The accepted one came by itself, but the one in its place was found because the user accepted
+    #[tokio::test]
+    async fn the_one_in_place_of_the_accepted_one_waits_for_the_user_even_if_dismissed() {
+        let mut test = Test::new(&[]);
+        test.answer(Ok(Some("9.9.9")));
+        test.updates.check().await;
+        test.answer(Ok(Some("10.0.0")));
+        test.updates.clone().install("9.9.9").await;
+        assert_eq!(test.seen().last(), Some(&shown("10.0.0", Stage::Offered)));
+
+        *test.updates.system.dismissed.lock().unwrap() = Some("10.0.0".into());
+        test.updates.dismissal_changed();
+        test.answer(Ok(Some("10.0.0")));
+        test.updates.check().await;
+        assert_eq!(test.seen(), []);
+        assert_eq!(test.updates.system.installed.load(Ordering::SeqCst), 0);
+
+        test.answer(Ok(Some("10.0.0")));
+        test.updates.clone().install("10.0.0").await;
+        assert_eq!(test.seen().last(), Some(&Seen::Restarted));
     }
 
     #[tokio::test(start_paused = true)]
@@ -950,6 +973,8 @@ mod tests {
     /// and was thrown away
     #[cfg(target_os = "macos")]
     mod with_the_plugin {
+        use std::path::PathBuf;
+
         use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
         use tokio::{
             io::{AsyncReadExt, AsyncWriteExt},
@@ -1002,8 +1027,12 @@ mod tests {
             fn show(&self, status: Option<&Status>) {
                 *self.last.lock().unwrap() = status.cloned();
             }
-            fn ask_if_wanted(&self, _: &Found) {}
-            fn dismiss(&self, _: &str) {}
+            fn is_dismissed(&self, version: &str) -> bool {
+                self.app.is_dismissed(version)
+            }
+            fn dismiss(&self, version: &str) {
+                self.app.dismiss(version);
+            }
         }
 
         /// Announces `version`, and gives `package` with the first `sent` bytes of it
@@ -1040,7 +1069,8 @@ mod tests {
             url
         }
 
-        async fn update_from(url: String) -> Arc<Updates<Counted>> {
+        /// Conduit as it starts, with its preferences in `preferences`
+        fn start(url: &str, preferences: Option<PathBuf>) -> Arc<Updates<Counted>> {
             let mut context = mock_context(noop_assets());
             context.config_mut().version = Some("1.0.0".into());
             context.config_mut().plugins.0.insert(
@@ -1053,18 +1083,50 @@ mod tests {
             );
             let app = mock_builder()
                 .plugin(tauri_plugin_updater::Builder::new().build())
+                .manage(PreferencesFile::new(preferences))
                 .build(context)
                 .unwrap();
-            let updates = Arc::new(Updates::new(Counted {
+
+            Arc::new(Updates::new(Counted {
                 app: App(app.handle().clone()),
                 installed: Mutex::default(),
                 restarts: AtomicUsize::default(),
                 last: Mutex::default(),
-            }));
+            }))
+        }
+
+        async fn update_from(url: String) -> Arc<Updates<Counted>> {
+            let updates = start(&url, None);
             let version = updates.check_now().await.unwrap().unwrap();
             updates.clone().install(&version).await;
 
             updates
+        }
+
+        #[tokio::test]
+        async fn a_dismissed_version_stays_so_when_conduit_starts_again() {
+            let dir = std::env::temp_dir().join(format!("conduit-test-{}", uuid::Uuid::new_v4()));
+            let path = Some(dir.join("preferences.json"));
+            let url = serve("9.9.9", PACKAGE, PACKAGE.len()).await;
+            let is_offered =
+                |updates: &Updates<Counted>| updates.system.last.lock().unwrap().is_some();
+
+            let updates = start(&url, path.clone());
+            updates.check().await;
+            assert!(is_offered(&updates));
+            updates.dismiss("9.9.9");
+            assert!(!is_offered(&updates));
+
+            let updates = start(&url, path.clone());
+            updates.check().await;
+            assert!(!is_offered(&updates));
+            updates.check_now().await.unwrap();
+            assert!(is_offered(&updates), "the user looked for it");
+
+            let updates = start(&serve("9.9.10", PACKAGE, 0).await, path);
+            updates.check().await;
+            assert!(is_offered(&updates), "it isn't the dismissed one");
+            std::fs::remove_dir_all(dir).unwrap();
         }
 
         /// These tests run outside of an app, as a build does: the real installation must stop before the updater

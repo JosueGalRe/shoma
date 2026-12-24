@@ -18,7 +18,8 @@ conduit/
 │   │   ├── host.rs           # What the manager needs from the app, and Tauri's
 │   │   ├── crypto.rs         # RSA keypair generation
 │   │   ├── protocol.rs       # Mobile frame protocol
-│   │   ├── persistence.rs    # Settings + approved-devices storage
+│   │   ├── persistence.rs    # Keys, token + approved-devices storage
+│   │   ├── preferences.rs    # Language + dismissed update, in preferences.json
 │   │   ├── tray.rs           # System tray + menu
 │   │   ├── approvals.rs      # Device approvals waiting for an answer
 │   │   ├── installation.rs   # Whether an update may replace what's running
@@ -44,6 +45,7 @@ conduit/
 ├── src/                      # Frontend (React + Vite + Tailwind v4)
 │   ├── main.tsx              # Entry: the window, or only its preferences with --nsh
 │   ├── native-settings.tsx   # What the hidden webview mounts with --nsh
+│   ├── preferences.ts        # The webview's copy of the preferences, shared with the app
 │   ├── app.tsx               # Composition root (reducer + hooks + JSX)
 │   ├── app-utils.ts          # Reducer + connection-state helpers
 │   ├── app-types.ts          # Shared app types
@@ -77,6 +79,16 @@ conduit/
 - **Antivirus:** Conduit is unsigned, autostarts and takes remote commands, so Defender's ML watches it closely. Never spawn processes (PowerShell, `cmd`, `wmic`) from the lockfile poll: a hidden PowerShell every 2s got 0.2.1 quarantined as `Behavior:Win32/DefenseEvasion.A!ml`. Don't use `sysinfo` on Windows either: it opens every process, LSASS included, with `PROCESS_VM_READ`. `running_process_exe` in `lcu/lockfile.rs` uses a Toolhelp32 snapshot instead. To see what Defender saw, check the `Microsoft-Windows-Windows Defender/Operational` events (1116/1117) and `C:\ProgramData\Microsoft\Windows Defender\Support\MPLog-*.log` (UTF-16, timestamps in UTC; look for `tainted` and `DETECTIONEVENT`).
 - **Windows-only code** isn't compiled by CI on `main` (Ubuntu only; Windows builds only on `conduit-v*` tags). Check it on a Windows machine before tagging.
 
+## PREFERENCES
+
+- `preferences.rs` has the language and the dismissed version in `preferences.json`, next to the other files of `persistence.rs`. Only what the user chose is there: without a value it's the system's language, and no version. The native window reads only this file.
+- **The newest choice counts.** Each one has the moment it was made (`chosenAt` in the file), always later than the one it replaces, whatever the clock says. A tie goes to the file. Taking a choice from the other side keeps its moment, so being up to date never passes for choosing.
+- The newest ones are also in memory (`PreferencesFile`), and count until Conduit ends even if they couldn't be stored. The next change or import that can be stored takes them along.
+- The webview still has its own copy in `localStorage` (`conduit-language`, `conduit-dismissed-version`), which is never deleted, and next to each value its moment (`…-chosen`, with the value again, which tells what an older Conduit changed). `import_preferences` gives the app the whole copy, at the start and after each change, and answers with what counts, which the copy takes. So what fails to arrive goes with the next one. Without `--nsh` that happens before anything is mounted.
+- Any use of `localStorage` may throw: go through `preferences.ts`, which keeps the choices in memory too.
+- A file that can't be read is an error, and nothing is written over it. A damaged one is kept as `preferences.damaged-<uuid>` and counts as empty. A wrong value counts as none, and what this Conduit doesn't know stays.
+- **When the webview goes** (decided 2026-12-24): who updates straight from 0.3.0 starts with the system's language and no dismissed version. Nothing has to read the old `localStorage`, neither a bridge version nor a webview. Who went through a version with this file keeps what it has. Delete `import`, its command and `native::preferences_imported` then.
+
 ## NATIVE WINDOW (NSH, OPT-IN)
 
 The webview window is still the default. A build with the `nsh` feature also has the main window drawn with NSH, which opens with `--nsh`:
@@ -99,11 +111,11 @@ cargo tauri dev --features nsh -- -- --nsh --leyline-http-url http://localhost:5
 `loom/.env` points loom at the production relay, so start it with `VITE_LEYLINE_HTTP_BASE_URL=http://localhost:51001 VITE_LEYLINE_WS_BASE_URL=ws://localhost:51001`. Either way Conduit uses the user's own stored data.
 
 - `src-tauri/src/native/mod.rs` puts NSH's `AppView` in a Tauri window and forwards `ConnectionManager`'s events over a `HostChannel`; `state.rs` derives the screen from them. The view knows nothing of Tauri.
-- The webview window stays loaded and never shows. It mounts `native-settings.tsx` instead of `app.tsx`, so it has neither the code nor the QR: it only keeps what is in `localStorage` (`conduit-language`, `conduit-dismissed-version`; export both before it goes), through `use-native-settings.ts`. Rust sends it requests through `webview_window::send`, which keeps them until React calls `webview_listening`; a plain `emit` before that is lost. It shares its language with `language-changed`.
-- Settings (`native/settings.rs`): the language goes to the webview (`set-language`), which stores it, and the view changes when `language-changed` comes back. "Check for updates" is Rust's (`updates.rs`), and `update-checked` always answers its attempt. Starting with the system is Rust's, with the same plugin as the webview: `autostart` always sends the state read after the change, which on Windows may not be the one asked for, without an error. Its entry has only `--autostart`, so what it starts is the webview window.
+- The webview window stays loaded and never shows. It mounts `native-settings.tsx` instead of `app.tsx`, so it has neither the code nor the QR: it only gives the app its copy of the preferences (see above), and nothing waits for it. Without `--nsh`, Rust sends it requests through `webview_window::send`, which keeps them until React calls `webview_listening`; a plain `emit` before that is lost.
+- Settings (`native/settings.rs`): the language goes to `preferences.rs` and comes back in `language` (`native::send_language`), even if it couldn't be stored: it counts until Conduit ends. "Check for updates" is Rust's (`updates.rs`), and `update-checked` always answers its attempt. Starting with the system is Rust's, with the same plugin as the webview: `autostart` always sends the state read after the change, which on Windows may not be the one asked for, without an error. Its entry has only `--autostart`, so what it starts is the webview window.
 - Updates: `updates.rs` finds, downloads, verifies, installs and restarts, with Tauri's updater as configured, and holds the state; `native/update.rs` only draws the `update` it's sent. What it needs from outside is the `System` trait, so the tests and the fixtures run the same logic without an installer. Without `--nsh` the webview still does all of it on its own.
   - The notes are the version's entry in `CHANGELOG.md`, which the release workflow leaves without empty lines. `native/update.rs` draws only the marks it has: `### ` headings, `- ` items, a `**title**` at the start of an item and `` `code` ``. Links, HTML and anything else stay as plain text, and nothing opens.
-  - One found by itself (at the start and every 24 h, release builds only) asks the webview (`update-found`), which answers `update-wanted` unless that exact version was dismissed. The answer brings back the check it's for, and only counts if no other started since. A manual check always offers it. "Later" stores the version (`dismiss-update`).
+  - One found by itself (at the start and every 24 h, release builds only) is offered unless that exact version was dismissed, and only if no other check started since. A manual check always offers it. "Later" stores the version. The webview's copy may come after the first check: if it had that version dismissed, the offer goes, unless the user asked for it (`Updates::dismissal_changed`). One that takes the place of an accepted version counts as asked for.
   - A check has 30 s. Accepting checks again: if another version came out meanwhile it's offered instead, and what any check from before accepting finds no longer counts. A download has no limit but 60 s without receiving anything.
   - The dialog needs the window open by the user (`code-visible`), not only up for a request, and gives way to any request. The installation waits in `Approvals::close` for every device that asks, until its approval is stored and its answer queued (`Approvals::pair`). From there to the end of the process, or to a failure, new ones are refused without asking the user. Restarting is automatic and keeps the arguments, `--nsh` too; on Windows the installer ends the process and opens the new version.
   - On macOS the updater replaces the folder it takes for the app: for an executable outside a bundle, such as `target/release/conduit`, the whole folder it's in. `installation::check` refuses anything but Conduit's own `.app` (its place in it, its identifier and its executable in `Info.plist`), before downloading and right before installing. The webview asks it too (`can_install_update`), at the same two moments (`installUpdate`), so it uses the plugin's `download` and `install` apart, and closes the update itself. Looking for updates works anywhere. To try an installation, use an `.app` in a guest.

@@ -4,6 +4,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { check } from '@tauri-apps/plugin-updater'
 
+import { choosePreference, readPreference } from '../preferences'
+
 import type { UpdateInfo } from '../app-types'
 
 export function useUpdater() {
@@ -33,7 +35,7 @@ export function useUpdater() {
   }
 
   const dismissUpdate = (version: string) => {
-    localStorage.setItem('conduit-dismissed-version', version)
+    void choosePreference('dismissedVersion', version)
     setUpdateInfo(null)
   }
 
@@ -42,9 +44,7 @@ export function useUpdater() {
     let unlisten: (() => void) | undefined
 
     listen<UpdateInfo>('conduit://update-available', (event) => {
-      const dismissed = localStorage.getItem('conduit-dismissed-version')
-
-      if (dismissed === event.payload.version) {
+      if (readPreference('dismissedVersion')?.value === event.payload.version) {
         return
       }
 

@@ -1,6 +1,8 @@
 import { useCallback, useState } from 'react'
 
-import { getInitialLanguage, STORAGE_KEY, translations } from './use-i18n-utils'
+import { choosePreference } from '../preferences'
+
+import { getInitialLanguage, translations } from './use-i18n-utils'
 
 import type { TranslationKey } from './use-i18n-types'
 
@@ -10,7 +12,7 @@ export const useI18n = () => {
 
   const updateLanguage = useCallback((lang: string) => {
     if (lang in translations) {
-      localStorage.setItem(STORAGE_KEY, lang)
+      void choosePreference('language', lang)
       setLanguage(lang)
     }
   }, [])

@@ -63,11 +63,6 @@ export function UpdatePrompt({ version, date, notes, onDismiss, t }: UpdatePromp
     }
   }
 
-  const handleLater = () => {
-    localStorage.setItem('conduit-dismissed-version', version)
-    onDismiss()
-  }
-
   return (
     <Card className="absolute right-4 bottom-4 left-4 z-[150] flex flex-col gap-3 border border-[var(--shoma-border-gold)]/30 bg-[var(--conduit-surface)]/95 p-4 shadow-xl backdrop-blur-md">
       <div className="flex items-start justify-between gap-2">
@@ -89,7 +84,7 @@ export function UpdatePrompt({ version, date, notes, onDismiss, t }: UpdatePromp
           <button
             aria-label={t('update.dismiss')}
             type="button"
-            onClick={handleLater}
+            onClick={onDismiss}
             className="cursor-pointer border-none bg-transparent p-1 text-[var(--shoma-text)] transition-colors hover:text-[var(--shoma-text)]"
           >
             <Icon name="x" size="sm" />
@@ -119,7 +114,7 @@ export function UpdatePrompt({ version, date, notes, onDismiss, t }: UpdatePromp
           </div>
         ) : (
           <>
-            <Button variant="secondary" onClick={handleLater} className="min-h-0 px-3 py-1 text-xs">
+            <Button variant="secondary" onClick={onDismiss} className="min-h-0 px-3 py-1 text-xs">
               {t('update.later')}
             </Button>
 

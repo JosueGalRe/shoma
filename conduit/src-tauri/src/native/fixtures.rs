@@ -4,7 +4,7 @@ use std::{
     error::Error,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc, Mutex, OnceLock, PoisonError, Weak,
+        Arc, Mutex, PoisonError,
     },
     time::Duration,
 };
@@ -20,7 +20,7 @@ use super::{
 use crate::{
     approvals::{self, Approvals, Closed},
     persistence::DeviceEntry,
-    updates::{self, Found, Release, Status, System, Updates},
+    updates::{self, Release, Status, System, Updates},
 };
 
 const WEB_URL: &str = "https://loom.example";
@@ -157,12 +157,10 @@ pub fn release(name: &str) -> Option<Release> {
 struct Simulated {
     app: AppHandle,
     name: String,
-    /// As the webview would have it stored
+    /// In place of the preferences
     dismissed: Mutex<Option<String>>,
     downloads: AtomicUsize,
     restarted: AtomicBool,
-    /// To answer `ask_if_wanted`
-    updates: OnceLock<Weak<Updates<Self>>>,
 }
 
 impl System for Simulated {
@@ -248,16 +246,13 @@ impl System for Simulated {
         send_update(&self.app, status);
     }
 
-    fn ask_if_wanted(&self, found: &Found) {
+    fn is_dismissed(&self, version: &str) -> bool {
         let dismissed = self
             .dismissed
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let is_wanted = dismissed.as_deref() != Some(&*found.version);
-        drop(dismissed);
-        if let (true, Some(updates)) = (is_wanted, self.updates.get().and_then(Weak::upgrade)) {
-            updates.wanted(found);
-        }
+
+        dismissed.as_deref() == Some(version)
     }
 
     fn dismiss(&self, version: &str) {
@@ -298,9 +293,7 @@ fn start_updates(app: &AppHandle, name: &str) -> Arc<Updates<Simulated>> {
         dismissed: Mutex::new((name == "settings-update").then(|| NEW_VERSION.into())),
         downloads: AtomicUsize::default(),
         restarted: AtomicBool::default(),
-        updates: OnceLock::new(),
     }));
-    let _ = updates.system().updates.set(Arc::downgrade(&updates));
     let accepts = ["update-downloading", "update-unknown-size"].contains(&name);
     let checking = updates.clone();
     tauri::async_runtime::spawn(async move {

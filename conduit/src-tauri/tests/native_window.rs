@@ -1409,6 +1409,7 @@ mod delivery {
         approvals::{self, Approvals},
         host::TauriHost,
         native::{self, answer_approval, app_hiding},
+        preferences::{Choice, Preference, Preferences, PreferencesFile},
         webview_window::{self, Requests, Startup},
     };
     use nsh_platform_macos::{
@@ -1803,6 +1804,84 @@ mod delivery {
         assert!(!answer.await.unwrap());
         assert!(on_screen(&app));
         view.wait_for("726 384").unwrap();
+    }
+
+    #[test]
+    fn the_window_keeps_its_language_without_the_webview_and_takes_the_one_it_brings() {
+        let dir = std::env::temp_dir().join(format!("conduit-test-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("preferences.json");
+        let open = || {
+            let view = start("connected");
+            let app = app(true, &view);
+            app.manage(PreferencesFile::new(Some(path.clone())));
+            native::send_language(app.handle(), None);
+            (view, app)
+        };
+        // From before anyone wrote down when it was chosen
+        let import = |app: &App<MockRuntime>, language: &str, version: Option<&str>| {
+            let choice = |value: &str| Choice {
+                value: value.into(),
+                at: 0,
+            };
+            app.state::<PreferencesFile>().import(Preferences {
+                language: Some(choice(language)),
+                dismissed_version: version.map(choice),
+            });
+            native::preferences_imported(app.handle());
+        };
+
+        // Nothing is chosen yet, until the webview brings what it has from before
+        let (mut view, app) = open();
+        view.settle();
+        assert!(view.screen().shows("Código de conexión"));
+        assert!(!path.exists());
+        import(&app, "en", None);
+        view.wait_for("Connection code").unwrap();
+        native::send_language(app.handle(), Some("es"));
+        view.wait_for("Código de conexión").unwrap();
+        native::send_language(app.handle(), Some("en"));
+        native::send_language(app.handle(), Some("es"));
+
+        // Conduit starts again, and the webview still has the old one
+        let (mut view, app) = open();
+        native::send_language(app.handle(), Some("en"));
+        import(&app, "en", None);
+        view.wait_for("Connection code").unwrap();
+        native::send_language(app.handle(), Some("es"));
+        let (mut view, app) = open();
+        view.send_host_event(host::LANGUAGE, json!("en")).unwrap();
+        view.wait_for("Connection code").unwrap();
+        import(&app, "en", None);
+        view.wait_for("Código de conexión").unwrap();
+
+        // It can't be stored, and the window speaks it anyway
+        let next = dir.join("preferences.tmp");
+        std::fs::create_dir_all(next.join("kept")).unwrap();
+        native::send_language(app.handle(), Some("en"));
+        view.wait_for("Connection code").unwrap();
+        let stored = PreferencesFile::new(Some(path.clone())).read();
+        assert_eq!(stored.language.unwrap().value, "es");
+
+        // Also when the webview brings the old one, along with a version that is news
+        import(&app, "es", Some("9.9.9"));
+        view.settle();
+        assert!(view.screen().shows("Connection code"));
+        let preferences = app.state::<PreferencesFile>();
+        assert_eq!(preferences.read().dismissed_version.unwrap().value, "9.9.9");
+        native::send_language(app.handle(), Some("es"));
+        view.wait_for("Código de conexión").unwrap();
+        native::send_language(app.handle(), Some("en"));
+        import(&app, "es", None);
+        view.wait_for("Connection code").unwrap();
+
+        // The next that can be stored takes it along
+        std::fs::remove_dir_all(next).unwrap();
+        preferences
+            .choose(Preference::DismissedVersion, "9.9.10")
+            .unwrap();
+        let (mut view, _app) = open();
+        view.wait_for("Connection code").unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

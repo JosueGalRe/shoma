@@ -1,6 +1,6 @@
 //! The main window drawn with NSH, in this process and on the same `ConnectionManager` (feature `nsh`, flag `--nsh`).
 //!
-//! The webview window stays hidden: it only stores the language and the version of an update the user dismissed.
+//! The webview window stays hidden: it only gives the preferences it has from before `preferences.rs`.
 
 #[cfg(target_os = "macos")]
 pub mod app_hiding;
@@ -51,8 +51,9 @@ use crate::{
     approvals::{self, Approvals},
     manager::ConnectionManager,
     persistence,
-    updates::{self, Found, Status, Updates},
-    webview_window::{self, bring_to_front},
+    preferences::{Preference, PreferencesFile},
+    updates::{self, Status, Updates},
+    webview_window::bring_to_front,
 };
 use presence::{Leave, Presence};
 use view::ConduitWindow;
@@ -144,6 +145,8 @@ pub struct View {
     devices: Mutex<()>,
     /// Held to change how the app starts, read it and send it, for the same
     autostart: Mutex<()>,
+    /// Held to change the language, read it and send it, for the same
+    language: Mutex<()>,
 }
 
 impl View {
@@ -154,6 +157,7 @@ impl View {
             revision: AtomicU64::default(),
             devices: Mutex::default(),
             autostart: Mutex::default(),
+            language: Mutex::default(),
         }
     }
 
@@ -410,6 +414,29 @@ pub async fn check_updates<R: Runtime>(app: &AppHandle<R>) {
     updates.check().await;
 }
 
+/// The webview gave its copy of the preferences, which may be news to the window
+pub fn preferences_imported<R: Runtime>(app: &AppHandle<R>) {
+    send_language(app, None);
+    if let Some(updates) = app.try_state::<Arc<Updates<updates::App<R>>>>() {
+        updates.dismissal_changed();
+    }
+}
+
+/// Takes the `chosen` language, if there's one, and sends the view the one that counts, stored or not. Without any the
+/// view speaks the system's.
+pub fn send_language<R: Runtime>(app: &AppHandle<R>, chosen: Option<&str>) {
+    let view = app.state::<View>();
+    let _changing = view.language.lock().unwrap_or_else(PoisonError::into_inner);
+    let preferences = app.state::<PreferencesFile>();
+    let stored = chosen.map(|language| preferences.choose(Preference::Language, language));
+    if let Some(Err(error)) = stored {
+        tracing::error!(%error, "failed to store the language");
+    }
+    if let Some(language) = preferences.read().language {
+        send(&view.channel, host::LANGUAGE, language.value.into());
+    }
+}
+
 /// What the view asks of the updates
 fn answer_update<S: updates::System>(updates: &Arc<Updates<S>>, call: &HostCall, request: Request) {
     let (updates, data) = (updates.clone(), call.data().clone());
@@ -490,14 +517,12 @@ fn autostart(
 pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
     let updates = Arc::new(Updates::new(updates::App(app.clone())));
     app.manage(updates.clone());
-    let update_requests = updates.clone();
     let channel = open(app, move |app, call, request| match request {
         Request::Retry => {
             let manager = app.state::<ConnectionManager>().inner().clone();
             tauri::async_runtime::spawn(async move { manager.reconnect_now().await });
         }
-        // The webview stores it and shares it with `language-changed`
-        Request::SetLanguage => webview_window::send(app, "set-language", call.data().clone()),
+        Request::SetLanguage => send_language(app, call.data().as_str()),
         Request::ReadAutostart => {
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || send_autostart(&app, None));
@@ -510,7 +535,7 @@ pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
             Err(error) => tracing::error!(%error, "unexpected change of autostart"),
         },
         Request::CheckUpdate | Request::InstallUpdate | Request::DismissUpdate => {
-            answer_update(&update_requests, call, request);
+            answer_update(&updates, call, request);
         }
         // `main.rs` hides the windows that close
         Request::Close => {
@@ -549,6 +574,7 @@ pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
     send(&channel, host::WEB_URL, web_url.into());
     let version = app.package_info().version.to_string();
     send(&channel, host::VERSION, version.into());
+    send_language(app, None);
 
     let connection = channel.clone();
     app.listen(
@@ -572,23 +598,9 @@ pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
     });
     // Before anyone opens the list, which would have nothing to show at first
     send_devices(app);
-    let generating = channel.clone();
     app.listen("access-code-generating", move |_| {
-        send(&generating, host::CODE, Value::Null)
+        send(&channel, host::CODE, Value::Null)
     });
-    app.listen("update-wanted", move |event| {
-        match serde_json::from_str::<Found>(event.payload()) {
-            Ok(found) => updates.wanted(&found),
-            Err(error) => tracing::error!(%error, "unexpected update-wanted payload"),
-        }
-    });
-    app.listen(
-        "language-changed",
-        move |event| match serde_json::from_str::<String>(event.payload()) {
-            Ok(language) => send(&channel, host::LANGUAGE, language.into()),
-            Err(error) => tracing::error!(%error, "unexpected language-changed payload"),
-        },
-    );
 
     Ok(())
 }
