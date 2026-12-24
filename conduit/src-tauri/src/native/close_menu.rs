@@ -54,8 +54,14 @@ fn close_focused<R: Runtime>(app: &AppHandle<R>) {
         .find(|window| window.is_focused().unwrap_or(false));
     if let Some(window) = focused {
         let _ = window.close();
-    } else if let Some(mtm) = MainThreadMarker::new() {
-        // AppKit's own windows, such as the About panel, close as before
+    } else {
+        perform_close();
+    }
+}
+
+/// Closes AppKit's own windows, such as the About panel, as before
+pub(crate) fn perform_close() {
+    if let Some(mtm) = MainThreadMarker::new() {
         // SAFETY: a standard action, sent as its menu item did
         unsafe {
             NSApplication::sharedApplication(mtm).sendAction_to_from(

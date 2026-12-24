@@ -14,8 +14,8 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Context, Manager, WindowEvent};
 
 use super::{
-    answer_update, host, open, presentable, request_over, send, send_approval, send_update, show,
-    shutdown, Request, View, LABEL,
+    answer_update, app::App, host, on_main, open, presentable, request_over, send, send_approval,
+    send_update, show, shutdown, tauri_app, Request, View,
 };
 use crate::{
     approvals::{self, Approvals, Closed},
@@ -230,9 +230,7 @@ impl System for Simulated {
         self.restarted.store(true, Ordering::SeqCst);
         tracing::info!("fixture: here Conduit would restart");
         let app = self.app.clone();
-        if let Some(window) = app.get_window(LABEL) {
-            let _ = window.close();
-        }
+        on_main(&app, |_, window, _| window.close());
         let version = release(&self.name).map(|release| release.version);
         send_update(&app, None);
         send(&app.state::<View>().channel, host::VERSION, json!(version));
@@ -348,13 +346,10 @@ pub fn run(
         })
         .setup(move |app| {
             let updates = start_updates(app.handle(), &name);
+            tauri_app::create(app.handle())?;
             let channel = open(app.handle(), move |app, call, request| match request {
                 Request::Retry => retry(call.sender()),
-                Request::Close if comes_back => {
-                    if let Some(window) = app.get_window(LABEL) {
-                        let _ = window.close();
-                    }
-                }
+                Request::Close if comes_back => on_main(app, |_, window, _| window.close()),
                 Request::Close => app.exit(0),
                 Request::ApprovalAnswer => {
                     tracing::info!(answer = %call.data(), "fixture: answered");
@@ -397,7 +392,7 @@ pub fn run(
                     let _ = call.sender().send(host::AUTOSTART, read);
                 }
                 Request::CheckUpdate | Request::InstallUpdate | Request::DismissUpdate => {
-                    answer_update(&updates, call, request);
+                    answer_update(&app.runtime(), &updates, call, request);
                 }
                 Request::Presentable => presentable(app, call.data()),
                 Request::Drag | Request::TextScale => {}

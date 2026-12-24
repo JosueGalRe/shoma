@@ -1,7 +1,9 @@
-//! The main window drawn with NSH, in this process and on the same `ConnectionManager` (feature `nsh`, flag `--nsh`).
+//! The main window drawn with NSH, in this process and on the same `ConnectionManager` (feature `nsh`). It knows its app
+//! only as `app::App`: Tauri's with `--nsh`, or Conduit's own (`desktop/`).
 //!
-//! The webview window stays hidden: it only gives the preferences it has from before `preferences.rs`.
+//! In Tauri's the webview window stays hidden: it only gives the preferences it has from before `preferences.rs`.
 
+pub mod app;
 #[cfg(target_os = "macos")]
 pub mod app_hiding;
 mod approval;
@@ -17,6 +19,7 @@ mod presence;
 mod qr;
 mod settings;
 mod state;
+pub mod tauri_app;
 mod update;
 mod view;
 
@@ -42,23 +45,29 @@ use nsh_platform_windows::{AppOptions, AppView};
 use nsh_engine::{HostCall, HostChannel, Root};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::{
-    window::WindowBuilder, AppHandle, Listener, LogicalSize, Manager, Runtime, Window, WindowEvent,
-};
-use tauri_plugin_autostart::ManagerExt;
 
 use crate::{
-    approvals::{self, Approvals},
-    manager::ConnectionManager,
-    persistence,
-    preferences::{Preference, PreferencesFile},
+    approvals, persistence,
+    preferences::Preference,
     updates::{self, Status, Updates},
-    webview_window::bring_to_front,
 };
+use app::{bring_to_front, App, Change, LogicalSize, Window};
 use presence::{Leave, Presence};
 use view::ConduitWindow;
 
-const LABEL: &str = "native";
+const CONNECTION_CHANGED: &str = "connection-state-changed";
+const CODE_CHANGED: &str = "access-code-changed";
+const CODE_GENERATING: &str = "access-code-generating";
+const DEVICES_CHANGED: &str = "approved-devices-changed";
+/// The connection's events that `emitted` takes
+pub const EVENTS: [&str; 4] = [
+    CONNECTION_CHANGED,
+    CODE_CHANGED,
+    CODE_GENERATING,
+    DEVICES_CHANGED,
+];
+/// At the system's usual text size
+pub const WINDOW_SIZE: LogicalSize = LogicalSize::new(art::WIDTH as f64, art::HEIGHT as f64);
 const REQUESTS: [(&str, Request); 14] = [
     (host::RETRY, Request::Retry),
     (host::CLOSE, Request::Close),
@@ -216,21 +225,17 @@ pub fn root() -> Root {
 }
 
 /// Acts on the window and its `Presence` one change after another
-fn on_main<R: Runtime>(
-    app: &AppHandle<R>,
-    act: impl FnOnce(&AppHandle<R>, &Window<R>, &View) + Send + 'static,
-) {
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let (Some(window), Some(view)) = (handle.get_window(LABEL), handle.try_state::<View>()) {
-            act(&handle, &window, &view);
+fn on_main<A: App>(app: &A, act: impl FnOnce(&A, &dyn Window, &View) + Send + 'static) {
+    app.on_main(move |app| {
+        if let (Some(window), Some(view)) = (app.window(), app.view()) {
+            act(app, &*window, view);
         }
     });
 }
 
 /// Brings the native window to the front because the user asks for it; `false` when the app runs without it
-pub fn show<R: Runtime>(app: &AppHandle<R>) -> bool {
-    if app.get_window(LABEL).is_none() {
+pub fn show<A: App>(app: &A) -> bool {
+    if app.view().is_none() {
         return false;
     }
     on_main(app, |_, window, view| {
@@ -243,7 +248,7 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) -> bool {
 
 /// The view has drawn a device approval: the window comes to the front, until `request_over`. Not before, as a window
 /// that was just closed still has the code; and not for another request, which the view may not have drawn yet.
-pub fn presentable<R: Runtime>(app: &AppHandle<R>, drawn: &Value) {
+pub fn presentable<A: App>(app: &A, drawn: &Value) {
     let drawn = match Drawn::deserialize(drawn) {
         Ok(drawn) => drawn,
         Err(error) => {
@@ -252,7 +257,7 @@ pub fn presentable<R: Runtime>(app: &AppHandle<R>, drawn: &Value) {
         }
     };
     on_main(app, move |app, window, view| {
-        if !app.state::<Approvals>().is_waiting_for(&drawn.approval_id) {
+        if !app.approvals().is_waiting_for(&drawn.approval_id) {
             return;
         }
         // Something changed meanwhile, such as the user closing the window
@@ -270,30 +275,25 @@ pub fn presentable<R: Runtime>(app: &AppHandle<R>, drawn: &Value) {
     });
 }
 
-#[cfg(target_os = "macos")]
-fn is_in_front<R: Runtime>(window: &Window<R>) -> bool {
-    window.is_focused().unwrap_or(false)
-}
-
 /// A device approval ended. After the last one the window goes back to how the user had it.
-pub fn request_over<R: Runtime>(app: &AppHandle<R>) {
+pub fn request_over<A: App>(app: &A) {
     on_main(app, |app, window, view| {
-        if app.state::<Approvals>().is_waiting() {
+        if app.approvals().is_waiting() {
             return;
         }
         // A user who went to another window of the app, such as About, stays there
         #[cfg(target_os = "macos")]
-        let in_other_window = app_hiding::has_key_window() && !is_in_front(window);
+        let in_other_window = app_hiding::has_key_window() && !window.is_focused();
         #[cfg(target_os = "macos")]
         let interrupted = view.update(|presence| {
             let front = app_hiding::front_app();
             presence.returns_to(front, app_hiding::own_process(), in_other_window)
         });
-        let _ = match view.update(Presence::requests_over) {
+        match view.update(Presence::requests_over) {
             Some(Leave::Hide) => window.hide(),
             Some(Leave::Minimize) => window.minimize(),
-            None => Ok(()),
-        };
+            None => {}
+        }
         // Before the app hides, which lets macOS choose the next one
         #[cfg(target_os = "macos")]
         if let Some(interrupted) = interrupted {
@@ -301,14 +301,14 @@ pub fn request_over<R: Runtime>(app: &AppHandle<R>) {
         }
         #[cfg(target_os = "macos")]
         if view.update(Presence::hides_app) {
-            let _ = app.hide();
+            app_hiding::hide();
         }
     });
 }
 
 /// The whole app hid or came back, by the user or for a device approval
 #[cfg(target_os = "macos")]
-fn app_hidden<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
+fn app_hidden<A: App>(app: &A, hidden: bool) {
     on_main(app, move |_, _, view| {
         view.update(|presence| presence.app_hidden(hidden));
     });
@@ -316,44 +316,64 @@ fn app_hidden<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
 
 /// The user went to another app
 #[cfg(target_os = "macos")]
-fn app_left<R: Runtime>(app: &AppHandle<R>) {
+fn app_left<A: App>(app: &A) {
     on_main(app, |_, _, view| view.update(Presence::left));
 }
 
+/// Something happened to the window. On the main thread.
+pub fn changed<A: App>(app: &A, change: Change) {
+    match change {
+        Change::Closing => closed(app),
+        Change::Resized(size) => {
+            #[cfg(windows)]
+            with_native(|native| native.place(size));
+            #[cfg(not(windows))]
+            let _ = size;
+            let minimized = app.window().is_some_and(|window| window.is_minimized());
+            resized(app, minimized);
+        }
+        Change::Rescaled => {
+            if let Some(window) = app.window() {
+                with_native(|native| native.fit(&*window));
+            }
+        }
+    }
+}
+
 /// The user closed the window: the next time it opens, it does without the dialog it had
-pub fn closed<R: Runtime>(app: &AppHandle<R>) {
+pub fn closed<A: App>(app: &A) {
     on_main(app, |_, _, view| {
         view.update(Presence::closed);
         view.send_drawn(host::CLOSED, Value::Null);
     });
 }
 
-/// The window was minimized or restored, by the user or for a device approval. On macOS Tauri doesn't tell
+/// The window was minimized or restored, by the user or for a device approval. On macOS neither Tauri nor Tao tells
 /// (`app_hiding::follow_minimizing`).
-pub fn resized<R: Runtime>(app: &AppHandle<R>, minimized: bool) {
+pub fn resized<A: App>(app: &A, minimized: bool) {
     on_main(app, move |_, _, view| {
         view.update(|presence| presence.resized(minimized));
     });
 }
 
 #[cfg(not(windows))]
-fn present<R: Runtime>(window: &Window<R>) {
+fn present(window: &dyn Window) {
     #[cfg(target_os = "macos")]
-    app_hiding::unhide(window.app_handle());
+    app_hiding::unhide();
     bring_to_front(window);
 }
 
 /// A window that comes back shows its last frame, which may have the code, until it draws again: it stays out of the
 /// screen meanwhile. NSH drops the window's buffers as it hides, so `redraw` always presents a frame of what is mounted.
 #[cfg(windows)]
-fn present<R: Runtime>(window: &Window<R>) {
-    let stale = !window.is_visible().unwrap_or(true) || window.is_minimized().unwrap_or(false);
+fn present(window: &dyn Window) {
+    let stale = !window.is_visible() || window.is_minimized();
     if stale {
         cloak(window, true);
-        let _ = window.show();
-        let _ = window.unminimize();
+        window.show();
+        window.unminimize();
         // Tao keeps the `Resized` of these for after this call, and NSH draws nothing in a view without a size
-        if let Ok(size) = window.inner_size() {
+        if let Some(size) = window.inner_size() {
             with_native(|native| native.place(size));
         }
         with_native(Native::redraw);
@@ -363,19 +383,25 @@ fn present<R: Runtime>(window: &Window<R>) {
 }
 
 #[cfg(windows)]
-fn cloak<R: Runtime>(window: &Window<R>, cloaked: bool) {
+fn cloak(window: &dyn Window, cloaked: bool) {
     use nsh_platform_windows::windows::Win32::{
         Foundation::HWND,
         Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK},
     };
 
-    let Ok(hwnd) = window.hwnd() else {
+    let Some(hwnd) = window.handle() else {
         return;
     };
     let value = i32::from(cloaked);
     // SAFETY: a BOOL, which is what the attribute takes, that outlives the call
-    let set =
-        unsafe { DwmSetWindowAttribute(HWND(hwnd.0), DWMWA_CLOAK, (&raw const value).cast(), 4) };
+    let set = unsafe {
+        DwmSetWindowAttribute(
+            HWND(hwnd.as_ptr()),
+            DWMWA_CLOAK,
+            (&raw const value).cast(),
+            4,
+        )
+    };
     if let Err(error) = set {
         tracing::error!(%error, cloaked, "failed to cloak the native window");
     }
@@ -383,8 +409,10 @@ fn cloak<R: Runtime>(window: &Window<R>, cloaked: bool) {
 
 /// Sends the view a change of the device approvals; a new one brings the window to the front. Not through the app's
 /// events: Tauri may leave one for later while another thread emits.
-pub fn send_approval<R: Runtime>(app: &AppHandle<R>, event: &str, payload: Value) {
-    let view = app.state::<View>();
+pub fn send_approval<A: App>(app: &A, event: &str, payload: Value) {
+    let Some(view) = app.view() else {
+        return;
+    };
     let id = payload["approvalId"].as_str().map(str::to_string);
     view.send_drawn(event, payload);
     if let (approvals::REQUESTED, Some(id)) = (event, id) {
@@ -393,10 +421,10 @@ pub fn send_approval<R: Runtime>(app: &AppHandle<R>, event: &str, payload: Value
 }
 
 /// Takes the user's answer from the view
-pub fn answer_approval<R: Runtime>(app: &AppHandle<R>, answer: &Value) {
+pub fn answer_approval<A: App>(app: &A, answer: &Value) {
     match ApprovalAnswer::deserialize(answer) {
         Ok(answer) => {
-            app.state::<Approvals>()
+            app.approvals()
                 .resolve(&answer.approval_id, answer.approved);
         }
         Err(error) => tracing::error!(%error, "unexpected answer to a device approval"),
@@ -404,30 +432,35 @@ pub fn answer_approval<R: Runtime>(app: &AppHandle<R>, answer: &Value) {
 }
 
 /// Shows how the update goes. The view keeps it for when the user has the window open.
-pub fn send_update<R: Runtime>(app: &AppHandle<R>, status: Option<&Status>) {
-    send(&app.state::<View>().channel, host::UPDATE, json!(status));
+pub fn send_update<A: App>(app: &A, status: Option<&Status>) {
+    if let Some(view) = app.view() {
+        send(&view.channel, host::UPDATE, json!(status));
+    }
 }
 
 /// Looks for an update, which is offered unless the user dismissed it
-pub async fn check_updates<R: Runtime>(app: &AppHandle<R>) {
-    let updates = app.state::<Arc<Updates<updates::App<R>>>>().inner().clone();
-    updates.check().await;
+pub async fn check_updates<A: App>(app: &A) {
+    if let Some(updates) = app.updates() {
+        updates.check().await;
+    }
 }
 
 /// The webview gave its copy of the preferences, which may be news to the window
-pub fn preferences_imported<R: Runtime>(app: &AppHandle<R>) {
+pub fn preferences_imported<A: App>(app: &A) {
     send_language(app, None);
-    if let Some(updates) = app.try_state::<Arc<Updates<updates::App<R>>>>() {
+    if let Some(updates) = app.updates() {
         updates.dismissal_changed();
     }
 }
 
 /// Takes the `chosen` language, if there's one, and sends the view the one that counts, stored or not. Without any the
 /// view speaks the system's.
-pub fn send_language<R: Runtime>(app: &AppHandle<R>, chosen: Option<&str>) {
-    let view = app.state::<View>();
+pub fn send_language<A: App>(app: &A, chosen: Option<&str>) {
+    let Some(view) = app.view() else {
+        return;
+    };
     let _changing = view.language.lock().unwrap_or_else(PoisonError::into_inner);
-    let preferences = app.state::<PreferencesFile>();
+    let preferences = app.preferences();
     let stored = chosen.map(|language| preferences.choose(Preference::Language, language));
     if let Some(Err(error)) = stored {
         tracing::error!(%error, "failed to store the language");
@@ -438,28 +471,35 @@ pub fn send_language<R: Runtime>(app: &AppHandle<R>, chosen: Option<&str>) {
 }
 
 /// What the view asks of the updates
-fn answer_update<S: updates::System>(updates: &Arc<Updates<S>>, call: &HostCall, request: Request) {
+fn answer_update<S: updates::System>(
+    runtime: &tokio::runtime::Handle,
+    updates: &Arc<Updates<S>>,
+    call: &HostCall,
+    request: Request,
+) {
     let (updates, data) = (updates.clone(), call.data().clone());
     let version = || data.as_str().unwrap_or_default().to_string();
     match request {
         Request::CheckUpdate => {
             let sender = call.sender();
-            tauri::async_runtime::spawn(async move {
+            runtime.spawn(async move {
                 let checked = updates::checked(&updates, &data).await;
                 let _ = sender.send(host::UPDATE_CHECKED, checked);
             });
         }
         Request::InstallUpdate => {
             let version = version();
-            tauri::async_runtime::spawn(async move { updates.install(&version).await });
+            runtime.spawn(async move { updates.install(&version).await });
         }
         Request::DismissUpdate => updates.dismiss(&version()),
         _ => {}
     }
 }
 
-fn send_devices<R: Runtime>(app: &AppHandle<R>) {
-    let view = app.state::<View>();
+fn send_devices<A: App>(app: &A) {
+    let Some(view) = app.view() else {
+        return;
+    };
     let _reading = view.devices.lock().unwrap_or_else(PoisonError::into_inner);
     let devices = persistence::list_approved_devices()
         .inspect_err(|error| tracing::error!(%error, "failed to read the approved devices"))
@@ -468,22 +508,16 @@ fn send_devices<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Makes the `change` and sends the view how the app starts now
-fn send_autostart<R: Runtime>(app: &AppHandle<R>, change: Option<AutostartChange>) {
-    let view = app.state::<View>();
+fn send_autostart<A: App>(app: &A, change: Option<AutostartChange>) {
+    let Some(view) = app.view() else {
+        return;
+    };
     let _changing = view
         .autostart
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    let autolaunch = app.autolaunch();
-    let read = || autolaunch.is_enabled().map_err(|error| error.to_string());
-    let switch = |enable| {
-        let switched = if enable {
-            autolaunch.enable()
-        } else {
-            autolaunch.disable()
-        };
-        switched.map_err(|error| error.to_string())
-    };
+    let switch = |enable| app.start_with_system(enable);
+    let read = || app.starts_with_system();
     send(
         &view.channel,
         host::AUTOSTART,
@@ -513,42 +547,43 @@ fn autostart(
     json!({ "enabled": enabled, "attempt": attempt, "failed": failed })
 }
 
-/// Opens the window on the manager's events. Call it before the manager starts, so it misses none.
-pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
+/// Puts the view in the app's window, on the connection's state, which `emitted` follows. Call it before the manager
+/// starts, so it misses nothing.
+pub fn setup<A: App>(app: &A, web_url: &str, version: &str) -> Result<(), Box<dyn Error>> {
     let system = updates::App::new(app.clone()).map_err(|error| -> Box<dyn Error> { error })?;
     let updates = Arc::new(Updates::new(system));
-    app.manage(updates.clone());
+    app.keep_updates(updates.clone());
     let channel = open(app, move |app, call, request| match request {
         Request::Retry => {
-            let manager = app.state::<ConnectionManager>().inner().clone();
-            tauri::async_runtime::spawn(async move { manager.reconnect_now().await });
+            if let Some(manager) = app.manager().cloned() {
+                app.runtime()
+                    .spawn(async move { manager.reconnect_now().await });
+            }
         }
         Request::SetLanguage => send_language(app, call.data().as_str()),
         Request::ReadAutostart => {
-            let app = app.clone();
-            tauri::async_runtime::spawn_blocking(move || send_autostart(&app, None));
+            let handle = app.clone();
+            app.runtime()
+                .spawn_blocking(move || send_autostart(&handle, None));
         }
         Request::SetAutostart => match AutostartChange::deserialize(call.data()) {
             Ok(change) => {
-                let app = app.clone();
-                tauri::async_runtime::spawn_blocking(move || send_autostart(&app, Some(change)));
+                let handle = app.clone();
+                app.runtime()
+                    .spawn_blocking(move || send_autostart(&handle, Some(change)));
             }
             Err(error) => tracing::error!(%error, "unexpected change of autostart"),
         },
         Request::CheckUpdate | Request::InstallUpdate | Request::DismissUpdate => {
-            answer_update(&updates, call, request);
+            answer_update(&app.runtime(), &updates, call, request);
         }
-        // `main.rs` hides the windows that close
-        Request::Close => {
-            if let Some(window) = app.get_window(LABEL) {
-                let _ = window.close();
-            }
-        }
+        // The app only hides the windows that close
+        Request::Close => on_main(app, |_, window, _| window.close()),
         Request::ApprovalAnswer => answer_approval(app, call.data()),
         Request::Presentable => presentable(app, call.data()),
         Request::ListDevices => {
-            let app = app.clone();
-            tauri::async_runtime::spawn_blocking(move || send_devices(&app));
+            let handle = app.clone();
+            app.runtime().spawn_blocking(move || send_devices(&handle));
         }
         Request::RevokeDevice => {
             let Revocation { identity, attempt } = match Revocation::deserialize(call.data()) {
@@ -558,9 +593,11 @@ pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
                     return;
                 }
             };
-            let (app, sender) = (app.clone(), call.sender());
-            tauri::async_runtime::spawn(async move {
-                let manager = app.state::<ConnectionManager>().inner().clone();
+            let Some(manager) = app.manager().cloned() else {
+                return;
+            };
+            let sender = call.sender();
+            app.runtime().spawn(async move {
                 let revoked = manager
                     .revoke_device(&identity)
                     .await
@@ -573,37 +610,32 @@ pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
         Request::Drag | Request::TextScale => {}
     })?;
     send(&channel, host::WEB_URL, web_url.into());
-    let version = app.package_info().version.to_string();
     send(&channel, host::VERSION, version.into());
     send_language(app, None);
-
-    let connection = channel.clone();
-    app.listen(
-        "connection-state-changed",
-        move |event| match serde_json::from_str::<ConnectionChanged>(event.payload()) {
-            Ok(changed) => send(&connection, host::CONNECTION, changed.state),
-            Err(error) => tracing::error!(%error, "unexpected connection-state-changed payload"),
-        },
-    );
-    let code = channel.clone();
-    app.listen(
-        "access-code-changed",
-        move |event| match serde_json::from_str::<CodeChanged>(event.payload()) {
-            Ok(changed) => send(&code, host::CODE, changed.code.into()),
-            Err(error) => tracing::error!(%error, "unexpected access-code-changed payload"),
-        },
-    );
-    let devices_app = app.clone();
-    app.listen("approved-devices-changed", move |_| {
-        send_devices(&devices_app)
-    });
     // Before anyone opens the list, which would have nothing to show at first
     send_devices(app);
-    app.listen("access-code-generating", move |_| {
-        send(&channel, host::CODE, Value::Null)
-    });
 
     Ok(())
+}
+
+/// Passes one of `EVENTS` on to the view
+pub fn emitted<A: App>(app: &A, event: &str, payload: &Value) {
+    let Some(View { channel, .. }) = app.view() else {
+        return;
+    };
+    match event {
+        CONNECTION_CHANGED => match ConnectionChanged::deserialize(payload) {
+            Ok(changed) => send(channel, host::CONNECTION, changed.state),
+            Err(error) => tracing::error!(%error, event, "unexpected payload"),
+        },
+        CODE_CHANGED => match CodeChanged::deserialize(payload) {
+            Ok(changed) => send(channel, host::CODE, changed.code.into()),
+            Err(error) => tracing::error!(%error, event, "unexpected payload"),
+        },
+        CODE_GENERATING => send(channel, host::CODE, Value::Null),
+        DEVICES_CHANGED => send_devices(app),
+        _ => {}
+    }
 }
 
 fn send(channel: &HostChannel, name: &str, data: Value) {
@@ -612,42 +644,22 @@ fn send(channel: &HostChannel, name: &str, data: Value) {
     }
 }
 
-/// The window, hidden, with the app's view in it. Main thread only.
-fn open(
-    app: &AppHandle,
-    on_request: impl Fn(&AppHandle, &HostCall, Request) + Clone + Send + Sync + 'static,
+/// Puts the view in the app's window, which is still hidden. Main thread only.
+fn open<A: App>(
+    app: &A,
+    on_request: impl Fn(&A, &HostCall, Request) + Clone + Send + Sync + 'static,
 ) -> Result<HostChannel, Box<dyn Error>> {
-    let builder = WindowBuilder::new(app, LABEL)
-        .title("Sho'ma Conduit")
-        .inner_size(f64::from(art::WIDTH), f64::from(art::HEIGHT))
-        .resizable(false)
-        .maximizable(false)
-        .decorations(false)
-        .shadow(true)
-        .center()
-        .visible(false);
-    // The view draws the rounded corners there
-    #[cfg(target_os = "macos")]
-    let builder = builder.transparent(true);
-    let window = builder.build()?;
-
-    let channel = HostChannel::new();
-    app.manage(View::new(channel.clone()));
-    let app = app.clone();
+    let window = app.window().ok_or("the native window has no window")?;
+    let view = app.view().ok_or("the native window has no view")?;
+    let channel = view.channel.clone();
+    let handle = app.clone();
     handle_requests(&channel, move |call, request| {
         match request {
-            Request::Drag => {
-                if let Some(window) = app.get_window(LABEL) {
-                    let _ = window.start_dragging();
-                }
-            }
+            Request::Drag => on_main(&handle, |_, window, _| window.drag()),
             Request::TextScale => {
                 let text_scale = call.data().as_f64().unwrap_or(1.0);
-                let window = app.get_window(LABEL);
-                let _ = app.run_on_main_thread(move || {
-                    if let Some(window) = window {
-                        set_text_scale(&window, text_scale);
-                    }
+                on_main(&handle, move |_, window, _| {
+                    set_text_scale(window, text_scale)
                 });
             }
             Request::Retry
@@ -663,45 +675,19 @@ fn open(
             | Request::InstallUpdate
             | Request::DismissUpdate => {}
         }
-        on_request(&app, call, request);
+        on_request(&handle, call, request);
     });
 
-    let native = embed(&window, channel.clone())?;
+    let native = embed(&*window, channel.clone())?;
     native.view.load(root().into());
     NATIVE.set(Some(ManuallyDrop::new(native)));
     #[cfg(target_os = "macos")]
     {
-        app_hiding::follow(window.app_handle());
-        // SAFETY: the window is alive, and this is the main thread
-        let ns_window = unsafe {
-            window
-                .ns_window()?
-                .cast::<nsh_platform_macos::objc2::runtime::AnyObject>()
-                .as_ref()
-        };
-        if let Some(ns_window) = ns_window {
-            app_hiding::follow_minimizing(window.app_handle(), ns_window);
+        app_hiding::follow(app);
+        if let Some(ns_window) = content_view(&*window)?.window() {
+            app_hiding::follow_minimizing(app, &ns_window);
         }
     }
-    let resized_window = window.clone();
-    window.on_window_event(move |event| {
-        #[cfg(windows)]
-        if let WindowEvent::Resized(size) = event {
-            with_native(|native| native.place(*size));
-        }
-        match event {
-            WindowEvent::CloseRequested { .. } => closed(resized_window.app_handle()),
-            WindowEvent::Resized(_) => {
-                let minimized = resized_window.is_minimized().unwrap_or(false);
-                resized(resized_window.app_handle(), minimized);
-            }
-            _ => {}
-        }
-        // Another monitor may have less room, or more
-        if let WindowEvent::ScaleFactorChanged { .. } = event {
-            with_native(|native| native.fit(&resized_window));
-        }
-    });
 
     Ok(channel)
 }
@@ -739,7 +725,7 @@ fn with_native(act: impl FnOnce(&Native)) {
     });
 }
 
-fn set_text_scale(window: &Window, text_scale: f64) {
+fn set_text_scale(window: &dyn Window, text_scale: f64) {
     let changed = NATIVE.with_borrow_mut(|native| {
         native.as_mut().is_some_and(|native| {
             std::mem::replace(&mut native.text_scale, text_scale) != text_scale
@@ -747,12 +733,12 @@ fn set_text_scale(window: &Window, text_scale: f64) {
     });
     if changed {
         with_native(|native| native.fit(window));
-        let _ = window.center();
+        window.center();
     }
 }
 
 /// How much larger than its design the window is drawn: the system's text size, as far as a screen of `room` holds it
-fn window_scale(text_scale: f64, room: Option<LogicalSize<f64>>) -> f64 {
+fn window_scale(text_scale: f64, room: Option<LogicalSize>) -> f64 {
     let fits = room.map_or(f64::INFINITY, |room| {
         (room.width / f64::from(art::WIDTH)).min(room.height / f64::from(art::HEIGHT))
     });
@@ -762,22 +748,11 @@ fn window_scale(text_scale: f64, room: Option<LogicalSize<f64>>) -> f64 {
 
 impl Native {
     /// The whole window follows the text size, not only its text, so everything keeps its place
-    fn fit(&self, window: &Window) {
-        let monitor = window
-            .current_monitor()
-            .ok()
-            .flatten()
-            .or_else(|| window.primary_monitor().ok().flatten());
-        let room = monitor.map(|monitor| {
-            monitor
-                .work_area()
-                .size
-                .to_logical::<f64>(monitor.scale_factor())
-        });
-        let scale = window_scale(self.text_scale, room);
+    fn fit(&self, window: &dyn Window) {
+        let scale = window_scale(self.text_scale, window.room());
         #[allow(clippy::cast_possible_truncation)]
         self.view.set_ui_scale(scale as f32);
-        let _ = window.set_size(LogicalSize::new(
+        window.resize(LogicalSize::new(
             f64::from(art::WIDTH) * scale,
             f64::from(art::HEIGHT) * scale,
         ));
@@ -785,8 +760,20 @@ impl Native {
 }
 
 #[cfg(target_os = "macos")]
-fn embed(window: &Window, host: HostChannel) -> Result<Native, Box<dyn Error>> {
-    use nsh_platform_macos::{objc2::MainThreadMarker, objc2_app_kit::NSView};
+fn content_view(
+    window: &dyn Window,
+) -> Result<&nsh_platform_macos::objc2_app_kit::NSView, Box<dyn Error>> {
+    let view = window
+        .handle()
+        .ok_or("the native window has no content view")?;
+
+    // SAFETY: the content view of a window that is alive, used on the main thread
+    Ok(unsafe { view.cast().as_ref() })
+}
+
+#[cfg(target_os = "macos")]
+fn embed(window: &dyn Window, host: HostChannel) -> Result<Native, Box<dyn Error>> {
+    use nsh_platform_macos::objc2::MainThreadMarker;
 
     let mtm = MainThreadMarker::new().ok_or("the native window opens on the main thread")?;
     let view = AppView::new(
@@ -799,9 +786,7 @@ fn embed(window: &Window, host: HostChannel) -> Result<Native, Box<dyn Error>> {
         },
     );
     let native = view.view();
-    let parent = window.ns_view()?.cast::<NSView>();
-    // SAFETY: the content view of a window that is alive, used on the main thread
-    let parent = unsafe { parent.as_ref() }.ok_or("the native window has no content view")?;
+    let parent = content_view(window)?;
     native.setFrame(parent.bounds());
     parent.addSubview(&native);
     // The keyboard goes to NSH's root view instead of the window's own
@@ -844,12 +829,13 @@ impl Drop for Ole {
 }
 
 #[cfg(windows)]
-fn embed(window: &Window, host: HostChannel) -> Result<Native, Box<dyn Error>> {
+fn embed(window: &dyn Window, host: HostChannel) -> Result<Native, Box<dyn Error>> {
     use nsh_platform_windows::windows::Win32::Foundation::HWND;
 
+    let hwnd = HWND(window.handle().ok_or("the native window is gone")?.as_ptr());
     let ole = Ole::start()?;
     let view = AppView::new(
-        Some(HWND(window.hwnd()?.0)),
+        Some(hwnd),
         AppOptions {
             host,
             ..AppOptions::default()
@@ -860,14 +846,16 @@ fn embed(window: &Window, host: HostChannel) -> Result<Native, Box<dyn Error>> {
         text_scale: 1.0,
         ole,
     };
-    native.place(window.inner_size()?);
-    forward_focus(HWND(window.hwnd()?.0), native.view.hwnd())?;
+    if let Some(size) = window.inner_size() {
+        native.place(size);
+    }
+    forward_focus(hwnd, native.view.hwnd())?;
 
     Ok(native)
 }
 
 /// Passes the keyboard on to `child` whenever Windows gives it to `host`, and only then, so it takes it from no other
-/// window. Tauri's `Focused` isn't enough: it can miss the first activation, which leaves the keyboard in `host`.
+/// window. The `Focused` of Tao isn't enough: it can miss the first activation, which leaves the keyboard in `host`.
 #[cfg(windows)]
 fn forward_focus(
     host: nsh_platform_windows::windows::Win32::Foundation::HWND,
@@ -908,7 +896,7 @@ unsafe extern "system" fn focus_proc(
     if message == WM_NCDESTROY {
         stop_forwarding(host);
     }
-    // SAFETY: the arguments as they came. Tauri's window goes first, so it still tracks its focus
+    // SAFETY: the arguments as they came. Tao's window goes first, so it still tracks its focus
     let result = unsafe { DefSubclassProc(host, message, wparam, lparam) };
     if message == WM_SETFOCUS {
         // SAFETY: `child` is a window of this thread (`forward_focus`)
@@ -920,10 +908,7 @@ unsafe extern "system" fn focus_proc(
 
 /// Fits the view in its window. A minimized one has no size, and tells it late: the view keeps the one it had.
 #[cfg(windows)]
-fn place(
-    view: nsh_platform_windows::windows::Win32::Foundation::HWND,
-    size: tauri::PhysicalSize<u32>,
-) {
+fn place(view: nsh_platform_windows::windows::Win32::Foundation::HWND, size: app::PhysicalSize) {
     use nsh_platform_windows::windows::Win32::UI::WindowsAndMessaging::MoveWindow;
 
     let (Ok(width @ 1..), Ok(height @ 1..)) =
@@ -939,7 +924,7 @@ fn place(
 
 #[cfg(windows)]
 impl Native {
-    fn place(&self, size: tauri::PhysicalSize<u32>) {
+    fn place(&self, size: app::PhysicalSize) {
         place(self.view.hwnd(), size);
     }
 
@@ -1040,9 +1025,11 @@ mod tests {
             objc2_foundation::NSNotificationCenter,
         };
 
+        use tauri::{window::WindowBuilder, Manager};
+
         let app = tauri::test::mock_app();
         app.manage(View::new(HostChannel::new()));
-        WindowBuilder::new(&app, LABEL).build().unwrap();
+        WindowBuilder::new(&app, "native").build().unwrap();
         app_hiding::follow(app.handle());
         let view = app.state::<View>();
         let interrupt = || view.update(|presence| presence.interrupts(Some(2)));
@@ -1151,7 +1138,7 @@ mod tests {
         }
         .unwrap();
         let after = |width, height| {
-            place(view, tauri::PhysicalSize::new(width, height));
+            place(view, app::PhysicalSize::new(width, height));
             let mut rect = RECT::default();
             // SAFETY: this thread's window, with a local out value
             unsafe { GetClientRect(view, &raw mut rect) }.unwrap();

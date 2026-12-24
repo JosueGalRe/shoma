@@ -410,7 +410,7 @@ fn main() {
             app.manage(connection_manager.clone());
             #[cfg(native_window)]
             if is_native {
-                conduit::native::setup(app.handle(), &loom_web_url)?;
+                conduit::native::tauri_app::setup(app.handle(), &loom_web_url)?;
                 if !is_autostart {
                     conduit::native::show(app.handle());
                 }

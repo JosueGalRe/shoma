@@ -1,5 +1,5 @@
-//! What Tauri's window events don't tell on macOS: the whole app hides (⌘H, its menu, "Hide Others"), or a window is
-//! minimized. And which app a request interrupts.
+//! What neither Tauri's nor Tao's window events tell on macOS: the whole app hides (⌘H, its menu, "Hide Others"), or a
+//! window is minimized. And which app a request interrupts.
 
 use std::ptr::NonNull;
 
@@ -14,10 +14,11 @@ use nsh_platform_macos::{
     },
     objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName},
 };
-use tauri::{AppHandle, Runtime};
+
+use super::app::App;
 
 /// Follows the app as it hides, comes back and leaves the front, until it exits. Main thread only, where AppKit posts.
-pub fn follow<R: Runtime>(app: &AppHandle<R>) {
+pub fn follow<A: App>(app: &A) {
     // SAFETY: AppKit's own names
     let (hid, unhid, resigned) = unsafe {
         (
@@ -32,7 +33,7 @@ pub fn follow<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Follows the native window as it is minimized and restored, like `follow`
-pub fn follow_minimizing<R: Runtime>(app: &AppHandle<R>, window: &AnyObject) {
+pub fn follow_minimizing<A: App>(app: &A, window: &AnyObject) {
     // SAFETY: AppKit's own names
     let (minimized, restored) = unsafe {
         (
@@ -48,11 +49,11 @@ pub fn follow_minimizing<R: Runtime>(app: &AppHandle<R>, window: &AnyObject) {
     });
 }
 
-fn observe<R: Runtime>(
-    app: &AppHandle<R>,
+fn observe<A: App>(
+    app: &A,
     sender: Option<&AnyObject>,
     name: &NSNotificationName,
-    changed: fn(&AppHandle<R>),
+    changed: fn(&A),
 ) {
     let app = app.clone();
     let block = RcBlock::new(move |_: NonNull<NSNotification>| changed(&app));
@@ -68,15 +69,20 @@ fn observe<R: Runtime>(
 }
 
 /// A window of a hidden app doesn't come to the front on its own
-pub fn unhide<R: Runtime>(app: &AppHandle<R>) {
-    let hidden =
-        MainThreadMarker::new().is_some_and(|mtm| NSApplication::sharedApplication(mtm).isHidden());
-    if hidden {
-        let _ = app.show();
+pub fn unhide() {
+    let app = MainThreadMarker::new().map(NSApplication::sharedApplication);
+    if let Some(app) = app.filter(|app| app.isHidden()) {
+        app.unhide(None);
     }
 }
 
-/// Whether a window or panel of this app has the keyboard, also those Tauri doesn't know, such as About
+pub fn hide() {
+    if let Some(mtm) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(mtm).hide(None);
+    }
+}
+
+/// Whether a window or panel of this app has the keyboard, also AppKit's own, such as About
 pub fn has_key_window() -> bool {
     MainThreadMarker::new()
         .is_some_and(|mtm| NSApplication::sharedApplication(mtm).keyWindow().is_some())

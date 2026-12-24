@@ -8,12 +8,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager, Runtime};
 
 use crate::{
-    approvals::{Approvals, Closed},
+    approvals::Closed,
     native,
-    preferences::{Preference, PreferencesFile},
+    preferences::Preference,
     updater::{self, Update, Updater},
 };
 
@@ -344,13 +343,13 @@ pub async fn checked<S: System>(updates: &Updates<S>, attempt: &Value) -> Value 
 }
 
 /// The app's own: the updater, and what it needs from the app
-pub struct App<R: Runtime> {
-    app: AppHandle<R>,
+pub struct App<A> {
+    app: A,
     updater: Updater,
 }
 
-impl<R: Runtime> App<R> {
-    pub fn new(app: AppHandle<R>) -> Result<Self> {
+impl<A: native::app::App> App<A> {
+    pub fn new(app: A) -> Result<Self> {
         let updater = Updater::new()?;
 
         Ok(Self { app, updater })
@@ -361,20 +360,20 @@ impl<R: Runtime> App<R> {
     fn run_elevated(&self, command: &str) -> Result<()> {
         let source = updater::macos::elevated_script(command);
         let (sender, ended) = std::sync::mpsc::channel();
-        self.app.run_on_main_thread(move || {
+        self.app.on_main_alone(move |_| {
             use osakit::{Language, Script};
 
             let mut script = Script::new_from_source(Language::AppleScript, &source);
             let ran = script.compile().map_err(|error| error.to_string());
             let ran = ran.and_then(|()| script.execute().map_err(|error| error.to_string()));
             let _ = sender.send(ran.map(drop));
-        })?;
+        });
 
         Ok(ended.recv()??)
     }
 }
 
-impl<R: Runtime> System for App<R> {
+impl<A: native::app::App> System for App<A> {
     type Update = Update;
 
     async fn check(&self) -> Result<Option<Update>> {
@@ -408,29 +407,27 @@ impl<R: Runtime> System for App<R> {
     fn install(&self, update: &Update, package: &[u8]) -> Result<()> {
         let installed = || self.updater.installed();
         let elevate = |command: &str| self.run_elevated(command);
+        let install = || self.updater.install(update, package, installed, elevate);
 
-        self.updater.install(update, package, installed, elevate)
+        self.app.uninterrupted(install).ok_or("Conduit is ending")?
     }
 
     #[cfg(windows)]
     fn install(&self, update: &Update, package: &[u8]) -> Result<()> {
         use updater::windows::{args, open};
 
-        self.updater.open_installer(update, package, args(), open)
+        let install = || self.updater.open_installer(update, package, args(), open);
+
+        self.app.uninterrupted(install).ok_or("Conduit is ending")?
     }
 
-    /// With the arguments it has now, `--nsh` among them
     fn restart(&self, closed: Closed) {
         std::mem::forget(closed);
-        #[cfg(target_os = "macos")]
-        self.app.request_restart();
-        // The installer opens it again
-        #[cfg(windows)]
-        std::process::exit(0);
+        self.app.end_for_update();
     }
 
     async fn close_approvals(&self) -> Closed {
-        self.app.state::<Approvals>().close().await
+        self.app.approvals().close().await
     }
 
     fn show(&self, status: Option<&Status>) {
@@ -438,7 +435,7 @@ impl<R: Runtime> System for App<R> {
     }
 
     fn is_dismissed(&self, version: &str) -> bool {
-        let preferences = self.app.state::<PreferencesFile>().read();
+        let preferences = self.app.preferences().read();
 
         preferences
             .dismissed_version
@@ -446,7 +443,7 @@ impl<R: Runtime> System for App<R> {
     }
 
     fn dismiss(&self, version: &str) {
-        let preferences = self.app.state::<PreferencesFile>();
+        let preferences = self.app.preferences();
         if let Err(error) = preferences.choose(Preference::DismissedVersion, version) {
             tracing::error!(%error, "failed to store the dismissed version");
         }
@@ -460,6 +457,7 @@ mod tests {
     use tokio::sync::{mpsc, Notify};
 
     use super::*;
+    use crate::approvals::Approvals;
 
     const INSTALLED: Duration = Duration::from_secs(1);
 
@@ -1011,11 +1009,12 @@ mod tests {
         use tauri_plugin_updater::UpdaterExt;
 
         use super::*;
+        use crate::preferences::PreferencesFile;
         use crate::updater::testing::{
             encoded, latest, serve, serve_with, target, Server, KEY, SETUP, UNVERSIONED, VERSION,
         };
 
-        type Native = App<MockRuntime>;
+        type Native = App<tauri::AppHandle<MockRuntime>>;
 
         /// The same system, but with Tauri's updater
         struct Plugin(Native);
