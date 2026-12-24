@@ -10,6 +10,8 @@ on:
       - '.github/workflows/conduit-packages.yml'
       - 'scripts/release-conduit-packages*'
       - 'conduit/src-tauri/build.rs'
+      - 'conduit/src-tauri/native.conf.json'
+      - 'conduit/src-tauri/nsis/**'
 
 permissions:
   contents: read
@@ -81,7 +83,7 @@ jobs:
         run: pnpm install
 
       - name: Test the check of the packages
-        run: bun test ../scripts/release-conduit-packages.test.ts
+        run: bun test ../scripts/release-conduit-packages.test.ts ../scripts/release-conduit-packages-minimum.test.ts
 
       # Without a cache or anything already compiled. With the signal, `build.rs` refuses the fixtures, or no `nsh`.
       - name: Compile Conduit
@@ -93,8 +95,15 @@ jobs:
           mkdir "$RUNNER_TEMP/compiled"
           cp "src-tauri/target/$TARGET/release/$EXECUTABLE" "$RUNNER_TEMP/compiled/$EXECUTABLE"
 
+      # `native.conf.json` is what only the native packages have, until `tauri.conf.json` is theirs. `-vv` is for `makensis`.
       - name: Bundle it
-        run: pnpm dlx @tauri-apps/cli@2.13.0 bundle --no-sign --features nsh --target "$TARGET" --bundles "$BUNDLES"
+        run: |
+          pnpm dlx @tauri-apps/cli@2.13.0 bundle -vv --no-sign --features nsh --target "$TARGET" --bundles "$BUNDLES" \
+            --config src-tauri/native.conf.json | tee "$RUNNER_TEMP/bundle.log"
+
+      - name: Check that the installer refuses an old Windows first
+        if: matrix.system == 'windows'
+        run: bun ../scripts/release-conduit-packages-minimum.ts "$RUNNER_TEMP/bundle.log"
 
       - name: Check the packages
         run: |
