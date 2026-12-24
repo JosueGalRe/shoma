@@ -86,7 +86,7 @@ fn check_native(startup: tauri::State<'_, webview_window::Startup>) -> bool {
 /// Whether the webview may install an update
 #[tauri::command]
 fn can_install_update(app: tauri::AppHandle) -> bool {
-    installation::check(&app)
+    installation::check(&app.config().identifier)
         .inspect_err(|error| tracing::error!(%error, "nothing to install an update over"))
         .is_ok()
 }

@@ -515,7 +515,8 @@ fn autostart(
 
 /// Opens the window on the manager's events. Call it before the manager starts, so it misses none.
 pub fn setup(app: &AppHandle, web_url: &str) -> Result<(), Box<dyn Error>> {
-    let updates = Arc::new(Updates::new(updates::App(app.clone())));
+    let system = updates::App::new(app.clone()).map_err(|error| -> Box<dyn Error> { error })?;
+    let updates = Arc::new(Updates::new(system));
     app.manage(updates.clone());
     let channel = open(app, move |app, call, request| match request {
         Request::Retry => {

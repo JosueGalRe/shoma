@@ -1,60 +1,76 @@
 //! Whether an update may be installed over what's running.
 
-use tauri::{AppHandle, Runtime};
-
-pub type Result = std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>;
-
-/// Fails unless what the updater would replace is Conduit's own app. On macOS it replaces the whole folder it takes for
-/// the app, which for an executable outside a bundle is the one it's in, with everything there. Windows's installer has
-/// its own place.
-pub fn check<R: Runtime>(app: &AppHandle<R>) -> Result {
-    #[cfg(target_os = "macos")]
-    return check_bundle(
-        &tauri::utils::platform::current_exe()?,
-        &app.config().identifier,
-    );
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        Ok(())
-    }
-}
-
 #[cfg(target_os = "macos")]
-fn check_bundle(executable: &std::path::Path, identifier: &str) -> Result {
-    let replaced = tauri_plugin_updater::extract_path_from_executable(executable)?;
-    let outside = || format!("{} isn't Conduit's app", replaced.display());
-    // The updater looks for "Contents/MacOS" anywhere in the path
-    if replaced.extension().is_none_or(|kind| kind != "app")
-        || executable.parent() != Some(&replaced.join("Contents/MacOS"))
-    {
-        return Err(outside().into());
-    }
+use std::path::{Path, PathBuf};
 
-    let info = plist::Value::from_file(replaced.join("Contents/Info.plist"))?;
-    let is = |key: &str, value: Option<&str>| {
-        let found = info.as_dictionary().and_then(|info| info.get(key));
-        value.is_some() && found.and_then(plist::Value::as_string) == value
-    };
-    let name = executable.file_name().and_then(|name| name.to_str());
-    if !is("CFBundleIdentifier", Some(identifier)) || !is("CFBundleExecutable", name) {
-        return Err(outside().into());
-    }
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+/// Fails unless what the updater would replace is Conduit's own app, the one with `identifier`. On macOS it replaces the
+/// whole folder it takes for the app, which for an executable outside a bundle is the one it's in, with everything
+/// there. Windows's installer has its own place.
+pub fn check(identifier: &str) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    app(identifier)?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = identifier;
 
     Ok(())
 }
 
+/// Conduit's app, if that's what is running
+#[cfg(target_os = "macos")]
+pub fn app(identifier: &str) -> Result<PathBuf> {
+    app_of(&std::env::current_exe()?, identifier)
+}
+
+#[cfg(target_os = "macos")]
+fn app_of(executable: &Path, identifier: &str) -> Result<PathBuf> {
+    // It could lead to another place by the time the app is replaced
+    if let Some(link) = executable.ancestors().find(|path| path.is_symlink()) {
+        return Err(format!("{} is a symbolic link", link.display()).into());
+    }
+    let executable = executable.canonicalize()?;
+    let outside = || format!("{} isn't in Conduit's app", executable.display());
+    let app = executable.ancestors().nth(3).ok_or_else(outside)?;
+    if app.extension().is_none_or(|kind| kind != "app")
+        || executable.parent() != Some(&app.join("Contents/MacOS"))
+        || executable != executable_of(app, identifier)?
+    {
+        return Err(outside().into());
+    }
+
+    Ok(app.to_owned())
+}
+
+/// The executable that `app` says it has, if it's Conduit's
+#[cfg(target_os = "macos")]
+pub fn executable_of(app: &Path, identifier: &str) -> Result<PathBuf> {
+    let info = plist::Value::from_file(app.join("Contents/Info.plist"))?;
+    let text = |key| info.as_dictionary()?.get(key)?.as_string();
+    // A name with directories in it could lead out of the app
+    let is_name = |name: &str| Path::new(name).file_name() == Some(name.as_ref());
+    match text("CFBundleExecutable") {
+        Some(name) if is_name(name) && text("CFBundleIdentifier") == Some(identifier) => {
+            Ok(app.join("Contents/MacOS").join(name))
+        }
+        _ => Err(format!("{} isn't Conduit's app", app.display()).into()),
+    }
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
-    use std::{fs, path::Path};
+    use std::fs;
 
     use super::*;
 
     const ID: &str = "com.shoma.conduit";
 
     /// An executable at `path`, in the bundle `app` with the `Info.plist` of `identifier` and `name`
-    fn check_in(path: &str, app: Option<(&str, &str, &str)>) -> Result {
-        let root = std::env::temp_dir().join(format!("shoma-bundle-{}", uuid::Uuid::new_v4()));
+    fn check_in(path: &str, app: Option<(&str, &str, &str)>) -> Result<()> {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("shoma-bundle-{}", uuid::Uuid::new_v4()));
         let executable = root.join(path);
         fs::create_dir_all(executable.parent().unwrap()).unwrap();
         fs::write(&executable, "inert").unwrap();
@@ -67,11 +83,14 @@ mod tests {
             fs::create_dir_all(root.join(app).join("Contents")).unwrap();
             fs::write(root.join(app).join("Contents/Info.plist"), info).unwrap();
         }
-        let checked = check_bundle(&executable, ID);
+        let checked = app_of(&executable, ID);
         assert_eq!(fs::read(&executable).unwrap(), b"inert");
+        if let (Ok(found), Some((app, ..))) = (&checked, app) {
+            assert_eq!(*found, root.join(app));
+        }
         fs::remove_dir_all(root).unwrap();
 
-        checked
+        checked.map(drop)
     }
 
     #[test]
@@ -108,6 +127,16 @@ mod tests {
             ),
             ("deeper", "C.app/Contents/MacOS/tools/conduit", own("C.app")),
             (
+                "a name with directories",
+                "C.app/Contents/MacOS/conduit",
+                Some(("C.app", ID, "../MacOS/conduit")),
+            ),
+            (
+                "a name with a dot",
+                "C.app/Contents/MacOS/conduit",
+                Some(("C.app", ID, "./conduit")),
+            ),
+            (
                 "a build in an app",
                 "C.app/Contents/MacOS/target/release/conduit",
                 own("C.app"),
@@ -125,6 +154,30 @@ mod tests {
         ] {
             assert!(check_in(path, app).is_err(), "{what}");
         }
+    }
+
+    /// Whoever can change the link would choose what's replaced
+    #[test]
+    fn an_app_reached_through_a_link_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let app = root.join("C.app");
+        fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        fs::write(app.join("Contents/MacOS/conduit"), "inert").unwrap();
+        let info = [
+            ("CFBundleIdentifier", ID),
+            ("CFBundleExecutable", "conduit"),
+        ];
+        let info = info.map(|(key, value)| (key.to_string(), plist::Value::from(value)));
+        plist::Value::from(plist::Dictionary::from_iter(info))
+            .to_file_xml(app.join("Contents/Info.plist"))
+            .unwrap();
+        std::os::unix::fs::symlink(&app, root.join("Link.app")).unwrap();
+
+        app_of(&app.join("Contents/MacOS/conduit"), ID).unwrap();
+        let linked = app_of(&root.join("Link.app/Contents/MacOS/conduit"), ID);
+        let error = linked.unwrap_err().to_string();
+        assert!(error.ends_with("Link.app is a symbolic link"), "{error}");
     }
 
     /// What the check is for: the updater's own rule gives the folder of the build

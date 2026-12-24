@@ -35,7 +35,7 @@ tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "local-time"] }
-url = "2"
+url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 whoami = "2"
 
@@ -43,6 +43,10 @@ whoami = "2"
 irelia = { version = "0.11.2", features = ["rest", "ws"] }
 
 # The native window (feature `nsh`), only for the platforms Conduit ships on
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.minisign-verify]
+version = "0.3"
+optional = true
+
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.nsh-core]
 version = "0.10.1"
 optional = true
@@ -61,15 +65,28 @@ optional = true
 version = "1.8"
 optional = true
 
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.semver]
+version = "1"
+features = ["serde"]
+optional = true
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.tempfile]
+version = "3"
+optional = true
+
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies.time]
 version = "0.3"
-features = ["local-offset"]
+features = ["local-offset", "parsing"]
 optional = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6", optional = true }
+flate2 = { version = "1", optional = true }
+libc = { version = "0.2", optional = true }
 nsh-platform-macos = { version = "0.10.1", default-features = false, optional = true }
+osakit = { version = "0.3", features = ["full"], optional = true }
 plist = "1"
+tar = { version = "0.4", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 nsh-platform-windows = { version = "0.10.1", default-features = false, optional = true }
@@ -77,12 +94,15 @@ windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]
 # pkcs1v15 only for the test that checks OAEP decryption rejects PKCS#1 v1.5 ciphertext
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 rqrr = { version = "0.9", default-features = false }
+tempfile = "3"
 tokio-test = "0.4"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
@@ -93,16 +113,28 @@ custom-protocol = ["tauri/custom-protocol"]
 # The main window drawn with NSH instead of the webview (macOS and Windows)
 nsh = [
   "dep:block2",
+  "dep:flate2",
+  "dep:libc",
+  "dep:minisign-verify",
   "dep:nsh-core",
   "dep:nsh-engine",
   "dep:nsh-platform-macos",
   "dep:nsh-platform-windows",
+  "dep:osakit",
   "dep:qrcodegen",
+  "dep:semver",
+  "dep:tar",
+  "dep:tempfile",
   "dep:time",
   "tauri/unstable",
 ]
 # `--fixture <state>`: the native window with synthetic data and no network, for QA; never in a release
 nsh-fixtures = ["nsh", "dep:nsh-testing"]
+
+# The updater, without the rest of the app or Tauri
+[[test]]
+name = "signed_packages"
+required-features = ["nsh"]
 
 [[test]]
 name = "native_window"

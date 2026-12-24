@@ -9,19 +9,17 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, Runtime};
-use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::{
     approvals::{Approvals, Closed},
-    installation, native,
+    native,
     preferences::{Preference, PreferencesFile},
+    updater::{self, Update, Updater},
 };
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
-/// A download has no limit of its own, only this one without receiving anything
-const STALLED: Duration = Duration::from_secs(60);
 
-pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+pub use updater::Result;
 
 /// What the user is told of a version
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -80,9 +78,9 @@ pub trait System: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Vec<u8>>> + Send;
     /// Fails when what an installation would replace isn't Conduit's app
     fn installable(&self) -> Result<()>;
-    /// Blocks. On Windows it ends the process, and the installer opens the new version.
+    /// Blocks. On Windows it only opens the installer, which goes on once the process ends.
     fn install(&self, update: &Self::Update, package: &[u8]) -> Result<()>;
-    /// Nobody can ask for approval until the process ends
+    /// Ends the process, and opens the new version unless the installer does. Until then nobody can ask for approval.
     fn restart(&self, closed: Closed);
     /// Waits for the devices that ask for approval, and lets no more ask
     fn close_approvals(&self) -> impl Future<Output = Closed> + Send;
@@ -345,30 +343,49 @@ pub async fn checked<S: System>(updates: &Updates<S>, attempt: &Value) -> Value 
     json!({ "attempt": attempt, "failed": checked.is_err(), "version": checked.ok().flatten() })
 }
 
-/// The app's own: Tauri's updater, with its endpoint, key and installer as they are configured
-pub struct App<R: Runtime>(pub AppHandle<R>);
+/// The app's own: the updater, and what it needs from the app
+pub struct App<R: Runtime> {
+    app: AppHandle<R>,
+    updater: Updater,
+}
+
+impl<R: Runtime> App<R> {
+    pub fn new(app: AppHandle<R>) -> Result<Self> {
+        let updater = Updater::new()?;
+
+        Ok(Self { app, updater })
+    }
+
+    /// Where the system lets it ask for an administrator
+    #[cfg(target_os = "macos")]
+    fn run_elevated(&self, command: &str) -> Result<()> {
+        let source = updater::macos::elevated_script(command);
+        let (sender, ended) = std::sync::mpsc::channel();
+        self.app.run_on_main_thread(move || {
+            use osakit::{Language, Script};
+
+            let mut script = Script::new_from_source(Language::AppleScript, &source);
+            let ran = script.compile().map_err(|error| error.to_string());
+            let ran = ran.and_then(|()| script.execute().map_err(|error| error.to_string()));
+            let _ = sender.send(ran.map(drop));
+        })?;
+
+        Ok(ended.recv()??)
+    }
+}
 
 impl<R: Runtime> System for App<R> {
     type Update = Update;
 
     async fn check(&self) -> Result<Option<Update>> {
-        let updater = self
-            .0
-            .updater_builder()
-            .configure_client(|client| client.connect_timeout(STALLED).read_timeout(STALLED))
-            // The plugin's own hides every window and drops the tray's events before it opens the installer on Windows,
-            // which may fail. Once it's open the process ends at once, and all of it goes with it.
-            .on_before_exit(|| {})
-            .build()?;
-
-        Ok(updater.check().await?)
+        self.updater.check().await
     }
 
     fn release(update: &Update) -> Release {
         Release {
-            version: update.version.clone(),
+            version: update.version.to_string(),
             date: update.date.map(|date| date.unix_timestamp()),
-            notes: update.body.clone(),
+            notes: update.notes.clone(),
         }
     }
 
@@ -377,36 +394,51 @@ impl<R: Runtime> System for App<R> {
         update: &Update,
         on_chunk: impl FnMut(usize, Option<u64>) + Send,
     ) -> Result<Vec<u8>> {
-        Ok(update.download(on_chunk, || {}).await?)
+        self.updater.download(update, on_chunk).await
     }
 
     fn installable(&self) -> Result<()> {
-        installation::check(&self.0)
+        #[cfg(target_os = "macos")]
+        self.updater.installed()?;
+
+        Ok(())
     }
 
+    #[cfg(target_os = "macos")]
     fn install(&self, update: &Update, package: &[u8]) -> Result<()> {
-        // Once more: the app may have been moved while it downloaded
-        self.installable()?;
+        let installed = || self.updater.installed();
+        let elevate = |command: &str| self.run_elevated(command);
 
-        Ok(update.install(package)?)
+        self.updater.install(update, package, installed, elevate)
     }
 
-    /// With the arguments it has now, `--nsh` among them. On Windows the installer passes them on.
+    #[cfg(windows)]
+    fn install(&self, update: &Update, package: &[u8]) -> Result<()> {
+        use updater::windows::{args, open};
+
+        self.updater.open_installer(update, package, args(), open)
+    }
+
+    /// With the arguments it has now, `--nsh` among them
     fn restart(&self, closed: Closed) {
         std::mem::forget(closed);
-        self.0.request_restart();
+        #[cfg(target_os = "macos")]
+        self.app.request_restart();
+        // The installer opens it again
+        #[cfg(windows)]
+        std::process::exit(0);
     }
 
     async fn close_approvals(&self) -> Closed {
-        self.0.state::<Approvals>().close().await
+        self.app.state::<Approvals>().close().await
     }
 
     fn show(&self, status: Option<&Status>) {
-        native::send_update(&self.0, status);
+        native::send_update(&self.app, status);
     }
 
     fn is_dismissed(&self, version: &str) -> bool {
-        let preferences = self.0.state::<PreferencesFile>().read();
+        let preferences = self.app.state::<PreferencesFile>().read();
 
         preferences
             .dismissed_version
@@ -414,7 +446,7 @@ impl<R: Runtime> System for App<R> {
     }
 
     fn dismiss(&self, version: &str) {
-        let preferences = self.0.state::<PreferencesFile>();
+        let preferences = self.app.state::<PreferencesFile>();
         if let Err(error) = preferences.choose(Preference::DismissedVersion, version) {
             tracing::error!(%error, "failed to store the dismissed version");
         }
@@ -969,52 +1001,96 @@ mod tests {
         assert_eq!(percent(u64::MAX / 2, Some(u64::MAX)), Some(1));
     }
 
-    /// Tauri's own updater, on a server in this process and with a key that signed only `PACKAGE` for the version 9.9.9
-    /// and was thrown away
+    /// The app's own system and Tauri's updater, which the webview still has, on the same releases of a server in this
+    /// process
     #[cfg(target_os = "macos")]
-    mod with_the_plugin {
+    mod with_an_updater {
         use std::path::PathBuf;
 
         use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
-        use tokio::{
-            io::{AsyncReadExt, AsyncWriteExt},
-            net::TcpListener,
-        };
+        use tauri_plugin_updater::UpdaterExt;
 
         use super::*;
+        use crate::updater::testing::{
+            encoded, latest, serve, serve_with, target, Server, KEY, SETUP, UNVERSIONED, VERSION,
+        };
 
-        const KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJFQzFFMUM0QTgxNzU2QzUKUldURlZoZW94T0hCTHBUMWtwTjVOUzRWdDZGSGZ5R0pROU01QlIyOFNSclNlZU5VYm9SaHdUbHEK";
-        const SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVURlZoZW94T0hCTHRCMnpUNS80M3BpWlAyKzVETWV0cEp1b1ltU2JjbE5lbDJvbmxvNDlpOFBPbEV6UHphM004ZzFselFXRUZYYzRWeFlvNlR2Nm1QU0FyaW91Z3NKbndRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDg1NDIzCWZpbGU6cGFja2FnZS5iaW4JdmVyc2lvbjo5LjkuOQpUY25PS1dScXRVWG5ZdE5KUytxNjRNRlJJS01KYU5SR3FVYVp3QThVS2RkbkswajMwbkJJSFFWSHA0TmU4VDY1WmlIZFBVaWpmTm0rOEd1R2JsUzBBZz09Cg==";
-        const PACKAGE: &[u8] = b"inert bytes, not an installer";
+        type Native = App<MockRuntime>;
 
-        /// The app's, but for the installer and the restart, which only count
-        struct Counted {
-            app: App<MockRuntime>,
+        /// The same system, but with Tauri's updater
+        struct Plugin(Native);
+
+        impl System for Plugin {
+            type Update = tauri_plugin_updater::Update;
+
+            async fn check(&self) -> Result<Option<Self::Update>> {
+                let updater = self.0.app.updater_builder().no_proxy().build()?;
+
+                Ok(updater.check().await?)
+            }
+            fn release(update: &Self::Update) -> Release {
+                Release {
+                    version: update.version.clone(),
+                    date: update.date.map(|date| date.unix_timestamp()),
+                    notes: update.body.clone(),
+                }
+            }
+            async fn download(
+                &self,
+                update: &Self::Update,
+                on_chunk: impl FnMut(usize, Option<u64>) + Send,
+            ) -> Result<Vec<u8>> {
+                Ok(update.download(on_chunk, || {}).await?)
+            }
+            fn installable(&self) -> Result<()> {
+                self.0.installable()
+            }
+            fn install(&self, _: &Self::Update, _: &[u8]) -> Result<()> {
+                unreachable!("`Counted` installs");
+            }
+            fn restart(&self, _: Closed) {
+                unreachable!("`Counted` restarts");
+            }
+            async fn close_approvals(&self) -> Closed {
+                Approvals::default().close().await
+            }
+            fn show(&self, _: Option<&Status>) {}
+            fn is_dismissed(&self, version: &str) -> bool {
+                self.0.is_dismissed(version)
+            }
+            fn dismiss(&self, version: &str) {
+                self.0.dismiss(version);
+            }
+        }
+
+        /// The installation and the restart only count
+        struct Counted<S> {
+            system: S,
             installed: Mutex<Vec<Vec<u8>>>,
             restarts: AtomicUsize,
             last: Mutex<Option<Status>>,
         }
 
-        impl System for Counted {
-            type Update = Update;
+        impl<S: System> System for Counted<S> {
+            type Update = S::Update;
 
-            async fn check(&self) -> Result<Option<Update>> {
-                self.app.check().await
+            async fn check(&self) -> Result<Option<S::Update>> {
+                self.system.check().await
             }
-            fn release(update: &Update) -> Release {
-                App::<MockRuntime>::release(update)
+            fn release(update: &S::Update) -> Release {
+                S::release(update)
             }
             async fn download(
                 &self,
-                update: &Update,
+                update: &S::Update,
                 on_chunk: impl FnMut(usize, Option<u64>) + Send,
             ) -> Result<Vec<u8>> {
-                self.app.download(update, on_chunk).await
+                self.system.download(update, on_chunk).await
             }
             fn installable(&self) -> Result<()> {
                 Ok(())
             }
-            fn install(&self, _: &Update, package: &[u8]) -> Result<()> {
+            fn install(&self, _: &S::Update, package: &[u8]) -> Result<()> {
                 self.installed.lock().unwrap().push(package.into());
                 Ok(())
             }
@@ -1028,57 +1104,23 @@ mod tests {
                 *self.last.lock().unwrap() = status.cloned();
             }
             fn is_dismissed(&self, version: &str) -> bool {
-                self.app.is_dismissed(version)
+                self.system.is_dismissed(version)
             }
             fn dismiss(&self, version: &str) {
-                self.app.dismiss(version);
+                self.system.dismiss(version);
             }
         }
 
-        /// Announces `version`, and gives `package` with the first `sent` bytes of it
-        async fn serve(version: &'static str, package: &'static [u8], sent: usize) -> String {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = format!("http://{}", listener.local_addr().unwrap());
-            let platform = json!({ "signature": SIGNATURE, "url": format!("{url}/package") });
-            let manifest = json!({
-                "version": version,
-                "notes": "synthetic",
-                "pub_date": "2026-12-22T22:24:00Z",
-                "platforms": { "darwin-aarch64": platform, "darwin-x86_64": platform },
-            });
-            let manifest = manifest.to_string().into_bytes();
-            tokio::spawn(async move {
-                while let Ok((mut stream, _)) = listener.accept().await {
-                    let mut request = [0; 2048];
-                    let read = stream.read(&mut request).await.unwrap();
-                    let (body, sent) = if request[..read].starts_with(b"GET /package") {
-                        (package, sent)
-                    } else {
-                        (&manifest[..], manifest.len())
-                    };
-                    let head = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    );
-                    stream.write_all(head.as_bytes()).await.unwrap();
-                    stream.write_all(&body[..sent]).await.unwrap();
-                    let _ = stream.shutdown().await;
-                }
-            });
-
-            url
-        }
-
-        /// Conduit as it starts, with its preferences in `preferences`
-        fn start(url: &str, preferences: Option<PathBuf>) -> Arc<Updates<Counted>> {
+        /// Conduit 1.0.0 with its preferences in `preferences`
+        fn native(url: &str, preferences: Option<PathBuf>) -> Native {
             let mut context = mock_context(noop_assets());
-            context.config_mut().version = Some("1.0.0".into());
+            context.package_info_mut().version = "1.0.0".parse().unwrap();
             context.config_mut().plugins.0.insert(
                 "updater".into(),
                 json!({
                     "dangerousInsecureTransportProtocol": true,
                     "endpoints": [url],
-                    "pubkey": KEY,
+                    "pubkey": encoded(KEY),
                 }),
             );
             let app = mock_builder()
@@ -1087,88 +1129,224 @@ mod tests {
                 .build(context)
                 .unwrap();
 
+            App {
+                app: app.handle().clone(),
+                updater: Updater::on(url),
+            }
+        }
+
+        fn start<S: System>(system: S) -> Arc<Updates<Counted<S>>> {
             Arc::new(Updates::new(Counted {
-                app: App(app.handle().clone()),
+                system,
                 installed: Mutex::default(),
                 restarts: AtomicUsize::default(),
                 last: Mutex::default(),
             }))
         }
 
-        async fn update_from(url: String) -> Arc<Updates<Counted>> {
-            let updates = start(&url, None);
-            let version = updates.check_now().await.unwrap().unwrap();
-            updates.clone().install(&version).await;
-
-            updates
-        }
-
         #[tokio::test]
         async fn a_dismissed_version_stays_so_when_conduit_starts_again() {
             let dir = std::env::temp_dir().join(format!("conduit-test-{}", uuid::Uuid::new_v4()));
             let path = Some(dir.join("preferences.json"));
-            let url = serve("9.9.9", PACKAGE, PACKAGE.len()).await;
+            let url = |version| async move {
+                serve(|url| latest(url, version, ""), b"", 0, false)
+                    .await
+                    .url
+            };
             let is_offered =
-                |updates: &Updates<Counted>| updates.system.last.lock().unwrap().is_some();
+                |updates: &Updates<Counted<Native>>| updates.system.last.lock().unwrap().is_some();
 
-            let updates = start(&url, path.clone());
+            let first = url("9.9.9").await;
+            let updates = start(native(&first, path.clone()));
             updates.check().await;
             assert!(is_offered(&updates));
             updates.dismiss("9.9.9");
             assert!(!is_offered(&updates));
 
-            let updates = start(&url, path.clone());
+            let updates = start(native(&first, path.clone()));
             updates.check().await;
             assert!(!is_offered(&updates));
             updates.check_now().await.unwrap();
             assert!(is_offered(&updates), "the user looked for it");
 
-            let updates = start(&serve("9.9.10", PACKAGE, 0).await, path);
+            let updates = start(native(&url("9.9.10").await, path));
             updates.check().await;
             assert!(is_offered(&updates), "it isn't the dismissed one");
             std::fs::remove_dir_all(dir).unwrap();
         }
 
-        /// These tests run outside of an app, as a build does: the real installation must stop before the updater
+        /// These tests run outside of an app, as a build does: the real installation must stop there
         #[tokio::test]
         async fn the_real_installation_refuses_a_build() {
-            let updates = update_from(serve("9.9.9", PACKAGE, PACKAGE.len()).await).await;
-            let app = &updates.system.app;
+            let manifest = |url: &str| latest(url, VERSION, SETUP.signature);
+            let server = serve(manifest, SETUP.bytes, SETUP.bytes.len(), false).await;
+            let app = native(&server.url, None);
             let update = app.check().await.unwrap().unwrap();
-            for failed in [app.installable(), app.install(&update, PACKAGE)] {
+            for failed in [app.installable(), app.install(&update, SETUP.bytes)] {
                 let error = failed.unwrap_err().to_string();
-                assert!(error.ends_with("isn't Conduit's app"), "{error}");
+                assert!(error.ends_with("isn't in Conduit's app"), "{error}");
+            }
+        }
+
+        /// What the user gets of a release
+        #[derive(Debug, PartialEq)]
+        struct Outcome {
+            /// The version found, if the check didn't fail
+            checked: std::result::Result<Option<String>, ()>,
+            installed: Vec<Vec<u8>>,
+            /// The last thing on the screen
+            status: Option<Status>,
+        }
+
+        async fn update<S: System>(system: S) -> Outcome {
+            let updates = start(system);
+            let checked = updates.check_now().await.map_err(drop);
+            if let Ok(Some(version)) = &checked {
+                updates.clone().install(version).await;
+            }
+            let installed = updates.system.installed.lock().unwrap().clone();
+            assert_eq!(
+                updates.system.restarts.load(Ordering::SeqCst),
+                installed.len()
+            );
+            let status = updates.system.last.lock().unwrap().clone();
+
+            Outcome {
+                checked,
+                installed,
+                status,
+            }
+        }
+
+        const FAILED: Stage = Stage::Failed {
+            failure: Failure::Download,
+        };
+
+        #[derive(Clone, Copy, Debug)]
+        enum Expected {
+            /// The check fails, and there's nothing to say about it
+            Error,
+            NoUpdate,
+            /// It's offered, but its download fails
+            Offer,
+            Installed,
+        }
+
+        /// Both end as `expected` with what the server has
+        async fn both_end_as(expected: Expected, what: &str, server: Server) {
+            let ours = update(native(&server.url, None)).await;
+            let theirs = update(Plugin(native(&server.url, None))).await;
+            assert_eq!(ours, theirs, "{what}");
+            let (offers, installs, stage) = match expected {
+                Expected::Error => (Err(()), 0, None),
+                Expected::NoUpdate => (Ok(false), 0, None),
+                Expected::Offer => (Ok(true), 0, Some(FAILED)),
+                Expected::Installed => (Ok(true), 1, Some(Stage::Installing)),
+            };
+            assert_eq!(ours.checked.map(|found| found.is_some()), offers, "{what}");
+            assert_eq!(ours.installed, vec![SETUP.bytes; installs], "{what}");
+            assert_eq!(ours.status.map(|status| status.stage), stage, "{what}");
+        }
+
+        #[tokio::test]
+        async fn both_do_the_same_with_a_release() {
+            const OTHER: &[u8] = b"MZ\0inert bytes, not the signed ones";
+            let (right, whole) = (SETUP.bytes, SETUP.bytes.len());
+            for (what, version, package, sent, expected) in [
+                ("right", VERSION, right, whole, Expected::Installed),
+                ("with a v", "v9.9.9", right, whole, Expected::Installed),
+                ("other bytes", VERSION, OTHER, OTHER.len(), Expected::Offer),
+                ("cut", VERSION, right, 5, Expected::Offer),
+                ("another version", "9.9.10", right, whole, Expected::Offer),
+                ("this version", "1.0.0", right, whole, Expected::NoUpdate),
+                ("older", "0.3.0", right, whole, Expected::NoUpdate),
+                ("not a version", "latest", right, whole, Expected::Error),
+            ] {
+                let manifest = |url: &str| latest(url, version, SETUP.signature);
+                let server = serve(manifest, package, sent, false).await;
+                both_end_as(expected, what, server).await;
+            }
+        }
+
+        /// Each comes with what would be right for a `200 OK`
+        #[tokio::test]
+        async fn both_take_the_same_of_an_answer() {
+            const OK: &str = "200 OK";
+            for (manifest, package, expected) in [
+                ("204 No Content", OK, Expected::NoUpdate),
+                ("300 Multiple Choices", OK, Expected::Error),
+                ("302 Found", OK, Expected::Error),
+                ("302 Found\r\nLocation: /moved", OK, Expected::Installed),
+                ("404 Not Found", OK, Expected::Error),
+                (OK, "201 Created", Expected::Installed),
+                (OK, "204 No Content", Expected::Offer),
+                (OK, "300 Multiple Choices", Expected::Offer),
+                (OK, "302 Found", Expected::Offer),
+                (
+                    OK,
+                    "302 Found\r\nLocation: /moved/package",
+                    Expected::Installed,
+                ),
+                (OK, "404 Not Found", Expected::Offer),
+            ] {
+                let statuses = [manifest, package];
+                let manifest = |url: &str| latest(url, VERSION, SETUP.signature);
+                let whole = SETUP.bytes.len();
+                let server = serve_with(statuses, manifest, SETUP.bytes, whole, false).await;
+                both_end_as(expected, &format!("{statuses:?}"), server).await;
             }
         }
 
         #[tokio::test]
-        async fn only_the_signed_package_of_that_version_installs() {
-            let updates = update_from(serve("9.9.9", PACKAGE, PACKAGE.len()).await).await;
-            assert_eq!(*updates.system.installed.lock().unwrap(), [PACKAGE]);
-            assert_eq!(updates.system.restarts.load(Ordering::SeqCst), 1);
-            let last = updates.system.last.lock().unwrap().clone().unwrap();
-            assert_eq!(last.release.date, Some(1_797_978_240));
-            assert_eq!(last.release.notes.as_deref(), Some("synthetic"));
-
-            let other: &[u8] = b"inert bytes, not the signed ones";
-            for (what, version, package, sent) in [
-                ("other bytes", "9.9.9", other, other.len()),
-                ("a cut download", "9.9.9", PACKAGE, 5),
-                ("another version", "9.9.10", PACKAGE, PACKAGE.len()),
+        async fn both_read_the_same_of_a_manifest() {
+            let (short, long) = (target(), format!("{}-app", target()));
+            let platform = |url: &str| {
+                let url = format!("{url}/package");
+                json!({ "signature": encoded(SETUP.signature), "url": url })
+            };
+            let (installed, error) = (Expected::Installed, Expected::Error);
+            for (what, key, value, expected) in [
+                ("only the short name", "platforms", Some(&*short), installed),
+                ("only the long name", "platforms", Some(&long), installed),
+                (
+                    "for another system",
+                    "platforms",
+                    Some("linux-x86_64"),
+                    error,
+                ),
+                ("without notes", "notes", None, installed),
+                ("without a date", "pub_date", None, installed),
+                ("without packages", "platforms", None, error),
+                ("with a name for a version", "version", None, installed),
             ] {
-                let updates = update_from(serve(version, package, sent).await).await;
-                assert!(
-                    updates.system.installed.lock().unwrap().is_empty(),
-                    "{what}"
-                );
-                assert_eq!(updates.system.restarts.load(Ordering::SeqCst), 0, "{what}");
-                let failure = Failure::Download;
-                assert_eq!(
-                    updates.system.last.lock().unwrap().as_ref().unwrap().stage,
-                    Stage::Failed { failure },
-                    "{what}"
-                );
+                let manifest = |url: &str| {
+                    let mut manifest = latest(url, VERSION, SETUP.signature);
+                    let old = manifest[key].take();
+                    match value {
+                        Some(name) => manifest[key] = json!({ name: platform(url) }),
+                        None if key == "version" => {
+                            manifest.as_object_mut().unwrap().remove(key);
+                            manifest["name"] = old;
+                        }
+                        None => {}
+                    }
+                    manifest
+                };
+                let server = serve(manifest, SETUP.bytes, SETUP.bytes.len(), false).await;
+                both_end_as(expected, what, server).await;
             }
+        }
+
+        /// A difference on purpose: `requireSignedVersion` is off for Tauri's
+        #[tokio::test]
+        async fn only_ours_refuses_a_signature_without_a_version() {
+            let manifest = |url: &str| latest(url, VERSION, UNVERSIONED.signature);
+            let server = serve(manifest, SETUP.bytes, SETUP.bytes.len(), false).await;
+            let theirs = update(Plugin(native(&server.url, None))).await;
+            assert_eq!(theirs.installed, [SETUP.bytes]);
+            let ours = update(native(&server.url, None)).await;
+            assert!(ours.installed.is_empty());
+            assert_eq!(ours.status.unwrap().stage, FAILED);
         }
     }
 }
