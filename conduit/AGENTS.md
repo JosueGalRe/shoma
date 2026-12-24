@@ -34,7 +34,8 @@ conduit/
 │   │       ├── hub.rs        # Rift hub WebSocket client
 │   │       └── mod.rs        # Rift module exports
 │   ├── tests/
-│   │   ├── close_menu.rs     # Menu bar of `--nsh` on macOS (feature `nsh-fixtures`)
+│   │   ├── close_menu.rs     # Menu bar of `--nsh` on macOS (AppKit, only in a macOS guest)
+│   │   ├── keyboard_focus.rs # Keyboard focus of the native dialogs (AppKit, only in a macOS guest)
 │   │   ├── integration.rs    # Rust integration tests
 │   │   └── native_window.rs  # NSH window, headless (feature `nsh-fixtures`)
 │   └── Cargo.toml            # Rust deps + Tauri features
@@ -77,7 +78,7 @@ conduit/
 The webview window is still the default. A build with the `nsh` feature also has the main window drawn with NSH, which opens with `--nsh`:
 
 ```bash
-# from conduit/ (build the frontend first: the settings window still uses it)
+# from conduit/ (build the frontend first: the updates window still uses it)
 pnpm exec vp build
 cd src-tauri
 cargo build --release --features custom-protocol,nsh
@@ -94,11 +95,16 @@ cargo tauri dev --features nsh -- -- --nsh --leyline-http-url http://localhost:5
 `loom/.env` points loom at the production relay, so start it with `VITE_LEYLINE_HTTP_BASE_URL=http://localhost:51001 VITE_LEYLINE_WS_BASE_URL=ws://localhost:51001`. Either way Conduit uses the user's own stored data.
 
 - `src-tauri/src/native/mod.rs` puts NSH's `AppView` in a Tauri window and forwards `ConnectionManager`'s events over a `HostChannel`; `state.rs` derives the screen from them. The view knows nothing of Tauri.
-- The webview window stays loaded and hidden: settings, devices and updates are still its own, and it shows only while one of them is open (`use-native-window.ts`). Rust sends it requests through `webview_window::send`, which keeps them until React calls `webview_listening`; a plain `emit` before that is lost. It shares its language with `language-changed`.
+- The webview window stays loaded and hidden: it has the updater and what `localStorage` keeps (`conduit-language`, `conduit-dismissed-version`; export both before it goes), and it shows only for an update (`use-native-window.ts`). Rust sends it requests through `webview_window::send`, which keeps them until React calls `webview_listening`; a plain `emit` before that is lost. It shares its language with `language-changed`.
+- Settings (`native/settings.rs`): the language goes to the webview (`set-language`), which stores it, and the view changes when `language-changed` comes back. "Check for updates" goes there too (`check-update`, `use-native-settings.ts`) and `update-checked` answers its attempt; an update opens the webview's own prompt. A check that ends after a newer one started does nothing (`use-updater-utils.ts`). The webview gives up after 30 s, and the view after 35 s if it says nothing. Starting with the system is Rust's, with the same plugin as the webview: `autostart` always sends the state read after the change, which on Windows may not be the one asked for, without an error. Its entry has only `--autostart`, so what it starts is the webview window.
+- Keys that aren't Return, Space or Tab: `on_key_with` with `for_focus`, bound while the element has the focus. NSH's `on_key_down` compiles, but its headless driver sends it only as Linux.
 - `build.rs` sets `cfg(native_window)` when `nsh` is on and the target is macOS or Windows. Use it instead of `feature = "nsh"`, so `--all-features` builds on Linux.
 - The window grows as a whole with the system's text size (`Native::fit`), so every text goes through `design_text`, which doesn't scale on its own. It also turns off macOS's font smoothing, which makes Playfair look bold.
+- Focus in the native dialogs: macOS's Tab follows where the views are, among siblings, so a layer over the whole window goes before a dialog's "Close"; put controls straight into the panel, or in a box that starts below the heading. macOS also leaves the focus on what a dialog covers, so every control goes through `controls::button` (`dialog::yields_focus`), and `dialog::shell` is called before what goes in it. `focus()` does nothing before the element is laid out (`on_layout`). NSH's headless driver shows neither of the first two; `tests/keyboard_focus.rs` does, with AppKit.
 - Device approvals (`approvals::request`) go to one window only: the native dialog (`native/approval.rs`) with `--nsh`, the webview's modal without it. Closing the window answers nothing; the request expires after 60 s. The dialog's panel needs its `.key(approval_id)`: NSH's `dynamic` reuses views by position, so the next request would get the button that still has the keyboard's focus.
-- `approved-devices-changed` tells the open device list to read again, once `mobile/session.rs` has stored the device.
+- `approved-devices-changed` tells the device lists, the webview's and the native one, to read again: `mobile/session.rs` has stored a device, or `ConnectionManager::revoke_device` has removed one.
+- Linked devices (`native/devices.rs`) opens from the main window's link. The question before revoking closes with the app's answer to its attempt (`revoke-ended`, with the number the view gave it), or when the device leaves the list; a late answer to a question that was closed does nothing. While a request waits the question is unmounted, and it comes back unarmed, so the second click on "Authorize" or "Reject" (at the same places) neither confirms nor cancels it. Closing the window drops both. Devices that may look the same in either language, or once a long name is cut, get a number (`Tags`) that each keeps until the list opens again; never show any of their identity. `native/dialog.rs` has what the dialogs share.
+- The devices file (`persistence.rs`) is replaced whole through `devices.tmp`. What is neither the JSON list nor the old Conduit's UUIDs, one per line, is an error: nothing is approved or revoked over it. A session takes its identity in the same `hold_revocations` as its permission, so a revocation either comes first or finds the session to disconnect.
 - The hub (`rift/hub.rs`) handles frames one at a time, in order, but reads up to 256 ahead while one waits. A message gets a `Wait` that ends its wait for the user: `Left` when its peer's close is among them or the connection ends (nothing is answered or stored), `Crowded` when they are 256, since a later close would go unseen (rejected, as when it expires; the frames behind it are still handled). Only closes the relay or the socket report count: there's no heartbeat.
 - While a request waits, the webview window doesn't come to the front (`native::show_webview`): what it has to show, such as an update, gets a `native-window-shown` once the request is over.
 - `native/presence.rs` tracks whether the user has the native window open, by what they do (tray, Dock, close, minimize), not by asking the window. A request may show it without that, and after the last one it hides or minimizes again (`native::request_over`). The code and the QR are drawn only while the user has it open (`code-visible`), so a window shown for a request has none behind the dialog. It comes up only once the view says it has mounted everything it was sent (`present` → `presentable`, with a revision that a later change makes stale) and if that request still waits (another one may be registered but not drawn yet): right after closing, the old frame still has the code. On Windows `present` cloaks a window that comes back until it has drawn, since DWM first shows its last frame.
@@ -109,6 +115,7 @@ cargo tauri dev --features nsh -- -- --nsh --leyline-http-url http://localhost:5
 - Nothing says a phone has a session: `PeerOpened` comes before the phone is approved.
 - `nsh-fixtures` adds `--fixture <state>` (`--language en|es`): the native window alone on synthetic data, without the manager, network, tray or stored data. States in `native/fixtures.rs`. Never build a release with it.
 - Tests: `cargo test --features nsh-fixtures`. They run on NSH's headless driver and open no window.
+- AppKit tests: `tests/keyboard_focus.rs` and `tests/close_menu.rs` both create an `NSApplication`, and `keyboard_focus` also an `NSWindow`, though it's never shown. Run them only in a macOS guest. On the host, compile them with `cargo test --features nsh-fixtures --test keyboard_focus --test close_menu --no-run`, copy the two binaries to the guest and run each there with `--in-macos-guest`. `test = false` keeps them out of `cargo test`; if something still starts them, they skip without that argument. Count them apart from the rest.
 - `native/fonts/` are static instances of `packages/ui`'s variable Playfair (`opsz` 18, 400 and 500), under the OFL license next to them; Marcellus and its license are in `packages/ui/src/fonts/`.
 
 ### Pairing URLs
