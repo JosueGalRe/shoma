@@ -887,23 +887,29 @@ describe.if(Bun.which('rustc') !== null)('what may be compiled', () => {
     const directory = temporary()
     const script = join(directory, 'script.exe')
     const root = join(import.meta.dir, '../conduit/src-tauri')
+    const cargo = {
+      CARGO_PKG_VERSION: '12.34.56',
+      CARGO_PKG_VERSION_MAJOR: '12',
+      CARGO_PKG_VERSION_MINOR: '34',
+      CARGO_PKG_VERSION_PATCH: '56',
+      OUT_DIR: directory,
+    }
 
     writeFileSync(join(directory, 'static_vcruntime.rs'), 'pub fn metabuild() { println!("the runtime is in it") }')
 
     writeFileSync(
-      join(directory, 'tauri_winres.rs'),
-      `pub struct WindowsResource;
-       impl WindowsResource {
-         pub fn new() -> Self { Self }
-         pub fn set_icon_with_id(&mut self, path: &str, id: &str) -> &mut Self { println!("icon {path} {id}"); self }
-         pub fn set_manifest(&mut self, text: &str) -> &mut Self { println!("manifest {}", text.contains("Common-Controls")); self }
-         pub fn set(&mut self, name: &str, value: &str) -> &mut Self { println!("{name}: {value}"); self }
-         pub fn compile_for_everything(&self) -> Result<(), String> { println!("for everything"); Ok(()) }
+      join(directory, 'embed_resource.rs'),
+      `pub const NONE: () = ();
+       pub struct Compiled;
+       impl Compiled { pub fn manifest_required(self) -> Result<(), String> { println!("required"); Ok(()) } }
+       pub fn compile_for_everything(path: std::path::PathBuf, _: ()) -> Compiled {
+         println!("{}for everything", std::fs::read_to_string(path).unwrap());
+         Compiled
        }`,
     )
 
     for (const args of [
-      ...['static_vcruntime', 'tauri_winres'].map((name) => {
+      ...['static_vcruntime', 'embed_resource'].map((name) => {
         return ['--crate-type', 'rlib', '--out-dir', directory, join(directory, `${name}.rs`)]
       }),
       [
@@ -914,7 +920,7 @@ describe.if(Bun.which('rustc') !== null)('what may be compiled', () => {
         '--extern',
         'static_vcruntime',
         '--extern',
-        'tauri_winres',
+        'embed_resource',
         '-o',
         script,
         join(root, 'build.rs'),
@@ -941,7 +947,10 @@ describe.if(Bun.which('rustc') !== null)('what may be compiled', () => {
       ['macos', signs, null],
       ['linux', {}, null],
     ] as const) {
-      const { exitCode, stderr, stdout } = Bun.spawnSync([script], { cwd: root, env: { CARGO_CFG_TARGET_OS: system, ...env } })
+      const { exitCode, stderr, stdout } = Bun.spawnSync([script], {
+        cwd: root,
+        env: { ...cargo, CARGO_CFG_TARGET_OS: system, ...env },
+      })
       const said = stdout.toString()
 
       expect(stderr.toString()).toContain(error ?? '')
@@ -950,12 +959,22 @@ describe.if(Bun.which('rustc') !== null)('what may be compiled', () => {
       expect(said.includes('cargo:rustc-cfg=native_window\n')).toBe(system !== 'linux')
 
       for (const line of [
-        'icon icons/icon.ico 32512',
-        'manifest true',
-        'ProductName: Shoma Conduit',
-        'FileDescription: Shoma Conduit',
-        'CompanyName: shoma',
+        '1 VERSIONINFO',
+        'FILEVERSION 12, 34, 56, 0',
+        'PRODUCTVERSION 12, 34, 56, 0',
+        'VALUE "CompanyName", "shoma"',
+        'VALUE "FileDescription", "Shoma Conduit"',
+        'VALUE "FileVersion", "12.34.56"',
+        'VALUE "ProductName", "Shoma Conduit"',
+        'VALUE "ProductVersion", "12.34.56"',
+        // No language, in Unicode
+        'BLOCK "000004b0"',
+        'VALUE "Translation", 0x0, 0x04b0',
+        `32512 ICON "${join(root, 'icons/icon.ico').replaceAll('\\', String.raw`\\`)}"`,
+        '1 24',
+        '" name=""Microsoft.Windows.Common-Controls"" "',
         'for everything',
+        'required',
         'the runtime is in it',
       ]) {
         expect(said.includes(`${line}\n`)).toBe(system === 'windows' && error === null)

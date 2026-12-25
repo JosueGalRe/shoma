@@ -5,8 +5,8 @@ edition = "2021"
 build = "build.rs"
 
 [build-dependencies]
+embed-resource = "3"
 static_vcruntime = "3"
-tauri-winres = "0.3"
 
 [dependencies]
 aes = "0.9"

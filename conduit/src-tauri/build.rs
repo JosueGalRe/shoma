@@ -41,16 +41,57 @@ fn describe_to_windows() {
 
     println!("cargo:rerun-if-changed={ICON}");
     println!("cargo:rerun-if-changed={MANIFEST}");
-    let manifest = std::fs::read_to_string(MANIFEST).expect("the manifest is there");
-    let mut resource = tauri_winres::WindowsResource::new();
-    resource
-        // `desktop::ICON`, for the window and the tray
-        .set_icon_with_id(ICON, "32512")
-        .set_manifest(&manifest)
-        .set("ProductName", NAME)
-        .set("FileDescription", NAME)
-        .set("CompanyName", "shoma");
-    resource
-        .compile_for_everything()
+    let var = |name: &str| std::env::var(name).expect("Cargo sets it");
+    let version = var("CARGO_PKG_VERSION");
+    let numbers = ["MAJOR", "MINOR", "PATCH"].map(|part| var(&format!("CARGO_PKG_VERSION_{part}")));
+    let numbers = numbers.join(", ");
+    let icon = std::path::absolute(ICON).expect("the icon has a path");
+    let icon = icon.display().to_string().replace('\\', r"\\");
+    // Of what a resource script escapes, it only has quotes
+    let manifest: String = std::fs::read_to_string(MANIFEST)
+        .expect("the manifest is there")
+        .lines()
+        .map(|line| format!("\" {} \"\n", line.trim().replace('"', "\"\"")))
+        .collect();
+
+    // What tauri-winres 0.3.7 wrote (MIT, Copyright (c) 2016 Max Resch, 2023 Tauri Apps Contributors), in no language and
+    // in Unicode. The icon is `desktop::ICON`, for the window and the tray.
+    let script = format!(
+        r#"#pragma code_page(65001)
+1 VERSIONINFO
+FILEVERSION {numbers}, 0
+PRODUCTVERSION {numbers}, 0
+FILEOS 0x40004
+FILETYPE 0x1
+FILESUBTYPE 0x0
+FILEFLAGSMASK 0x3f
+FILEFLAGS 0x0
+{{
+BLOCK "StringFileInfo"
+{{
+BLOCK "000004b0"
+{{
+VALUE "CompanyName", "shoma"
+VALUE "FileDescription", "{NAME}"
+VALUE "FileVersion", "{version}"
+VALUE "ProductName", "{NAME}"
+VALUE "ProductVersion", "{version}"
+}}
+}}
+BLOCK "VarFileInfo" {{
+VALUE "Translation", 0x0, 0x04b0
+}}
+}}
+32512 ICON "{icon}"
+1 24
+{{
+{manifest}}}
+
+"#
+    );
+    let path = std::path::Path::new(&var("OUT_DIR")).join("resource.rc");
+    std::fs::write(&path, script).expect("the resources of the executable are written");
+    embed_resource::compile_for_everything(path, embed_resource::NONE)
+        .manifest_required()
         .expect("the resources of the executable compile");
 }
