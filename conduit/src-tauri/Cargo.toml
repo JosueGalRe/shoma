@@ -88,6 +88,13 @@ tokio-test = "0.4"
 # Only for QA, never in a release. `--fixture <state>`: the window with synthetic data and no network
 nsh-fixtures = ["dep:nsh-testing"]
 
+[profile.release]
+opt-level = 3
+lto = "fat"
+strip = "symbols"
+# NSH unwinds in its normal flow
+panic = "unwind"
+
 [[test]]
 name = "native_window"
 required-features = ["nsh-fixtures"]

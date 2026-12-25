@@ -93,9 +93,11 @@ jobs:
         working-directory: conduit/src-tauri
         env:
           CONDUIT_NATIVE_PACKAGE: 1
+          # On macOS, rustc strips with a tool that only finds its LLVM with what rustup sets
+          RUSTUP_RUN: ${{ matrix.system == 'macos' && 'rustup run stable' || '' }}
         run: |
           test ! -e target
-          cargo build --release --locked --bin conduit --target "$TARGET"
+          $RUSTUP_RUN cargo build --release --locked --bin conduit --target "$TARGET"
           mkdir "$RUNNER_TEMP/compiled"
           cp "target/$TARGET/release/$EXECUTABLE" "$RUNNER_TEMP/compiled/$EXECUTABLE"
 
