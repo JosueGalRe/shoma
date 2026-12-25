@@ -132,3 +132,16 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+
+      # Only in `main`, and after all the rest: the packages made without Tauri's CLI, from the same executable. Nothing
+      # takes them from here.
+      - name: Test what makes the macOS packages without Tauri
+        if: matrix.system == 'macos' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: bun test ../scripts/release-conduit-packages-macos.test.ts
+
+      - name: Compare them with the ones of Tauri's CLI
+        if: matrix.system == 'macos' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          bun ../scripts/release-conduit-packages-macos.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial"
+          bun ../scripts/release-conduit-packages-trial.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" \
+            "src-tauri/target/$TARGET/release/bundle" "$RUNNER_TEMP/trial"

@@ -21,7 +21,8 @@ import config from '../conduit/src-tauri/tauri.conf.json'
 import { parseConduitTag, publishedNames } from './release-conduit-utils.ts'
 
 const { identifier, productName, version } = config
-const appName = `${productName}.app`
+
+export const appName = `${productName}.app`
 
 export const packageNames = {
   macos: [`dmg/${productName}_${version}_aarch64.dmg`, `macos/${appName}.tar.gz`],
@@ -453,7 +454,7 @@ function sha256(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-function run(command: string, args: string[], env: Record<string, string> = {}): Buffer {
+export function run(command: string, args: string[], env: Record<string, string> = {}): Buffer {
   const { exitCode, stderr, stdout } = Bun.spawnSync([command, ...args], { env: { ...process.env, ...env } })
 
   check(exitCode === 0, `${command} ended with ${exitCode}: ${stderr.toString()}`)
@@ -461,7 +462,7 @@ function run(command: string, args: string[], env: Record<string, string> = {}):
   return stdout
 }
 
-function withDirectory(work: (directory: string) => void): void {
+export function withDirectory(work: (directory: string) => void): void {
   const directory = mkdtempSync(join(tmpdir(), 'conduit-package-'))
 
   try {

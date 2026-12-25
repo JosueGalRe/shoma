@@ -1507,6 +1507,106 @@ describe('release workflow', () => {
       }),
     ).toEqual(["github.ref_type == 'tag'"])
   })
+
+  /** The steps that run there, by name. It only knows what the conditions of these steps use. */
+  const on = (system: string, event: string, ref: string): string[] => {
+    const context: Record<string, string> = {
+      'github.event_name': event,
+      'github.ref': ref,
+      'github.ref_type': ref.startsWith('refs/tags/') ? 'tag' : 'branch',
+      'matrix.system': system,
+    }
+
+    return steps(making).flatMap(({ if: condition, name }) => {
+      const comparisons = typeof condition === 'string' ? condition.split(' && ') : []
+      const runs = comparisons.every((comparison) => {
+        const { left = '', right = '' } = /^(?<left>[\w.]+) == '(?<right>[^']*)'$/.exec(comparison)?.groups ?? {}
+
+        expect(Object.keys(context)).toContain(left)
+
+        return context[left] === right
+      })
+
+      return runs ? [String(name)] : []
+    })
+  }
+
+  describe('the packages made without Tauri', () => {
+    const trials = ['Test what makes the macOS packages without Tauri', "Compare them with the ones of Tauri's CLI"]
+
+    test('are only tried on macOS, in a push to `main`', () => {
+      expect(on('macos', 'push', 'refs/heads/main').slice(-3)).toEqual(['Check the packages', ...trials])
+
+      for (const [system, event, ref] of [
+        ['windows', 'push', 'refs/heads/main'],
+        ['macos', 'push', 'refs/heads/other'],
+        ['macos', 'pull_request', 'refs/pull/1/merge'],
+        ['macos', 'push', 'refs/tags/conduit-v9.9.9'],
+        ['macos', 'push', 'refs/tags/main'],
+        ['windows', 'push', 'refs/tags/conduit-v9.9.9'],
+      ] as const) {
+        const names = on(system, event, ref)
+
+        expect(names).toContain('Check the packages')
+        expect(names).not.toContain(trials[0])
+        expect(names).not.toContain(trials[1])
+      }
+    })
+
+    test('leave a tag as it was', () => {
+      const made = [
+        'Checkout code',
+        'Install Rust stable',
+        'Fix cargo PATH',
+        'Install pnpm',
+        'Install Node.js',
+        'Install Bun',
+        'Test the check of the packages',
+        'Compile Conduit',
+        'Bundle it',
+      ]
+
+      expect(on('macos', 'push', 'refs/tags/conduit-v9.9.9')).toEqual([...made, 'Check the packages', 'Hand them over'])
+
+      expect(on('windows', 'push', 'refs/tags/conduit-v9.9.9')).toEqual([
+        ...made,
+        'Check what the installer does first, and that it brings no WebView2',
+        'Check the packages',
+        'Hand them over',
+      ])
+
+      expect(making.outputs).toEqual({
+        macos: '${{ steps.check.outputs.macos }}',
+        windows: '${{ steps.check.outputs.windows }}',
+      })
+    })
+
+    test('come last, in a directory of their own, from the same executable, and give nothing to anyone', () => {
+      const found = steps(making).slice(-2)
+
+      expect(
+        found.map((step) => {
+          return [step.name, Object.keys(step)]
+        }),
+      ).toEqual(
+        trials.map((name) => {
+          return [name, ['name', 'if', 'run']]
+        }),
+      )
+
+      expect(found[0]?.run).toBe('bun test ../scripts/release-conduit-packages-macos.test.ts')
+
+      expect(
+        String(found[1]?.run)
+          .replaceAll(/\\\n */g, '')
+          .trim()
+          .split('\n'),
+      ).toEqual([
+        'bun ../scripts/release-conduit-packages-macos.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial"',
+        'bun ../scripts/release-conduit-packages-trial.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "src-tauri/target/$TARGET/release/bundle" "$RUNNER_TEMP/trial"',
+      ])
+    })
+  })
 })
 
 describe('origin', () => {
