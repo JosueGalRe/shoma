@@ -23,6 +23,7 @@
     "i18next": "^27.2.12",
     "ky": "^2.3.0",
     "lucide-react": "catalog:",
+    "qr": "^0.7.2",
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-i18next": "^18.0.3",

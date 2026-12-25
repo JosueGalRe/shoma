@@ -57,6 +57,11 @@ export default defineConfig(({ mode }) => {
                 name: 'i18n',
                 test: /node_modules\/(?<pkg>i18next|react-i18next)\//,
               },
+              // Before vendor, which the entry loads: only the scanner needs it
+              {
+                name: 'qr',
+                test: /node_modules\/qr\//,
+              },
               {
                 name: 'vendor',
                 test: /node_modules\//,

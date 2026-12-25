@@ -92,6 +92,13 @@ const initialRelayStoreState: RelayStoreState = {
   status: 'idle',
 }
 
+// A pairing link (/?code=) waits for its CONNECT, so the last session doesn't come back over it
+function isPairingLink(): boolean {
+  const { pathname, search } = globalThis.location
+
+  return pathname === '/' && new URLSearchParams(search).has('code')
+}
+
 function normalizeCode(code: string): string {
   return code.trim()
 }
@@ -110,7 +117,7 @@ export function createInitialRelayStoreState(): RelayStoreState {
   return {
     ...initialRelayStoreState,
     code,
-    status: code.length > 0 ? 'connecting' : 'idle',
+    status: code.length > 0 && !isPairingLink() ? 'connecting' : 'idle',
   }
 }
 

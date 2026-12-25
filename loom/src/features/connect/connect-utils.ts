@@ -1,5 +1,5 @@
 import { MobileOpcode } from '@shoma/protocol-contract'
-import { array, safeParse, unknown } from 'valibot'
+import { array, fallback, object, optional, picklist, pipe, regex, safeParse, string, unknown } from 'valibot'
 
 import { RelayClientState } from '@/core/relay/relay-client'
 
@@ -7,8 +7,24 @@ import type { ConnectionErrorKey, ConnectionState } from './connect-types'
 
 export const CONNECT_CODE_LENGTH = 6
 
+const CONNECT_CODE_PATTERN = /^\d{6}$/
+
+// Anything else in the URL is ignored, so a wrong link opens the empty form
+export const connectSearchSchema = object({
+  code: fallback(optional(pipe(string(), regex(CONNECT_CODE_PATTERN))), undefined),
+  view: fallback(optional(picklist(['scan', 'sessions'])), undefined),
+})
+
 export function isCompleteConnectCode(code: string): boolean {
-  return code.length === CONNECT_CODE_LENGTH
+  return CONNECT_CODE_PATTERN.test(code)
+}
+
+// The code of a Conduit's QR, which is exactly `<this app>/?code=<code>` (`pairing_link` in conduit's native/state.rs).
+// Compared whole and never opened, so a link to anywhere else, or written any other way, is no code
+export function readPairingLink(link: string, origin: string): string | null {
+  const code = link.slice(-CONNECT_CODE_LENGTH)
+
+  return isCompleteConnectCode(code) && link === `${origin}/?code=${code}` ? code : null
 }
 
 // The loader holds from the first connect until the lobby takes over.

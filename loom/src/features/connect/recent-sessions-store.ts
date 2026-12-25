@@ -1,4 +1,4 @@
-import { createPersistedStore } from '@/core/state/create-persisted-store'
+import { createPersistedStore, rereadPersistedStore } from '@/core/state/create-persisted-store'
 import { isRecord } from '@/lib/type-guards'
 
 import { isCompleteConnectCode } from './connect-utils'
@@ -151,6 +151,7 @@ export function getRecentSessions(): RecentSession[] {
 }
 
 export function removeRecentSession(code: string): void {
+  rereadPersistedStore(useRecentSessionsStore)
   useRecentSessionsStore.getState().removeRecentSession(code)
 }
 

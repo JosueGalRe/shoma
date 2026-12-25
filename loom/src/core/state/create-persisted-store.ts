@@ -163,5 +163,23 @@ export function createPersistedStore<T>(creator: StateCreator<T>, options: Persi
   )
 }
 
+// Zustand leaves `persist` out of a store without storage
+interface RereadableStore {
+  persist?: {
+    getOptions: () => { name?: string }
+    rehydrate: () => Promise<void> | void
+  }
+}
+
+// Takes what another tab saved since this one loaded, so a write that drops one entry doesn't bring back or lose others.
+// With nothing to read, the store keeps what it has in memory. localStorage only, and synchronous with it
+export function rereadPersistedStore({ persist: persistence }: RereadableStore): void {
+  const name = persistence?.getOptions().name
+
+  if (name && readLegacyLocalStorageValue(name) !== null) {
+    void persistence?.rehydrate()
+  }
+}
+
 // Run one-time storage migration from old mimic: prefix to shoma: prefix
 runStorageMigration()

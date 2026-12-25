@@ -8,6 +8,7 @@ import {
   hasSessionStorage,
   readLegacyLocalStorageValue,
   readLegacySessionStorageValue,
+  rereadPersistedStore,
 } from './create-persisted-store'
 
 const LEGACY_DEVICE_ID_KEY = 'deviceID'
@@ -171,6 +172,15 @@ function areSessionStoreStatesEqual(left: SessionStore, right: SessionStore): bo
     left.setReturnUrl === right.setReturnUrl &&
     left.setSessionCode === right.setSessionCode
   )
+}
+
+// So the next start doesn't resume `code`; the session that another tab may have connected since stays
+export function forgetConnectionCode(code: string): void {
+  rereadPersistedStore(useConnectionSessionStore)
+
+  if (useConnectionSessionStore.getState().connectionCode === code) {
+    useConnectionSessionStore.setState({ connectionCode: '' })
+  }
 }
 
 let cachedSessionStoreState = createSessionStoreState()

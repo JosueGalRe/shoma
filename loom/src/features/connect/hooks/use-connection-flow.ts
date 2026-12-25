@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { MobileOpcode } from '@shoma/protocol-contract'
 import { useNavigate, useSearch } from '@tanstack/react-router'
@@ -6,6 +6,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { useSharedRelayClient } from '@/core/relay/use-relay-client'
 import { relayStoreSelectors, useRelayStore } from '@/core/state/relay-store'
+import { forgetConnectionCode } from '@/core/state/session-store'
 import { requestNotificationPermission } from '@/features/notifications/notification-manager'
 
 import { getConnectionErrorKey, isCompleteConnectCode, readDeviceNameFrame } from '../connect-utils'
@@ -52,6 +53,13 @@ export function useConnectionFlow() {
 
   const { client, state: clientState } = useSharedRelayClient()
 
+  // Idle never had a client to lose: a pairing link leaves the last session saved until its CONNECT
+  const handleDisconnected = useEffectEvent(() => {
+    if (status !== 'idle') {
+      disconnect()
+    }
+  })
+
   // External system sync: bridges external Relay client lifecycle events into navigation, notification permission, and connection errors.
   useEffect(() => {
     if (clientState === RelayClientState.CONNECTED) {
@@ -90,7 +98,7 @@ export function useConnectionFlow() {
       void navigate({ to: '/connected/lobby' })
     } else if (clientState === RelayClientState.DISCONNECTED) {
       pendingRecentSessionCode.current = null
-      disconnect()
+      handleDisconnected()
     } else {
       const connectionError = getConnectionErrorKey(clientState)
 
@@ -126,16 +134,18 @@ export function useConnectionFlow() {
     [connect, setError],
   )
 
-  const handleReconnectRecent = useCallback(
-    (recentCode: string) => {
-      setFormCode(recentCode)
-      handleConnect(recentCode)
+  // From a recent session or a QR: the form keeps the code, to try it again
+  const handleFillAndConnect = useCallback(
+    (nextCode: string) => {
+      setFormCode(nextCode)
+      handleConnect(nextCode)
     },
     [handleConnect],
   )
 
   const handleRemoveRecent = useCallback((recentCode: string) => {
     removeRecentSession(recentCode)
+    forgetConnectionCode(recentCode)
   }, [])
 
   const handleCancel = useCallback(() => {
@@ -148,9 +158,9 @@ export function useConnectionFlow() {
     clientState,
     code: formCode,
     error,
+    fillAndConnect: handleFillAndConnect,
     handleCancel,
     handleConnect,
-    onReconnectRecent: handleReconnectRecent,
     onRemoveRecent: handleRemoveRecent,
     recentSessions,
     setCode: setFormCode,

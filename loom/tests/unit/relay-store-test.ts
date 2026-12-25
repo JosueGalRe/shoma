@@ -88,6 +88,16 @@ describe('relay session store integration', () => {
     expect(createInitialRelayStoreState()).toEqual({ code: '222222', error: null, lostReason: null, status: 'connecting' })
   })
 
+  test("a pairing link waits for its CONNECT instead of resuming the last session", () => {
+    useSessionStore.getState().setConnectionCode('222222')
+    globalThis.history.replaceState(null, '', '/?code=123456')
+
+    expect(createInitialRelayStoreState().status).toBe('idle')
+
+    globalThis.history.replaceState(null, '', '/')
+    expect(createInitialRelayStoreState().status).toBe('connecting')
+  })
+
   test('reads and clears return URLs through session utilities', () => {
     useSessionStore.getState().setReturnUrl('/connected/lobby')
 

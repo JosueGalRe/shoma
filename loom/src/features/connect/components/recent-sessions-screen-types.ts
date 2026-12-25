@@ -1,6 +1,7 @@
 import type { RecentSession } from '../recent-sessions-store'
 
-export interface RecentSessionsListProps {
+export interface RecentSessionsScreenProps {
+  onClose: () => void
   onReconnect: (code: string) => void
   onRemove: (code: string) => void
   sessions: RecentSession[]

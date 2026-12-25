@@ -1,13 +1,16 @@
+import { parse } from 'valibot'
 import { describe, expect, test } from 'vitest'
 
 import { RelayClientState } from '@/core/relay/relay-client'
 
 import {
   CONNECT_CODE_LENGTH,
+  connectSearchSchema,
   getConnectionErrorKey,
   getConnectionStatusMessage,
   isCompleteConnectCode,
   isConnectionPending,
+  readPairingLink,
 } from './connect-utils'
 
 function translate(key: string): string {
@@ -15,10 +18,49 @@ function translate(key: string): string {
 }
 
 describe('connect utils', () => {
-  test('treats only six-character codes as complete', () => {
+  test('treats only six-digit codes as complete', () => {
     expect(isCompleteConnectCode('12345')).toBe(false)
     expect(isCompleteConnectCode('123456')).toBe(true)
     expect(CONNECT_CODE_LENGTH).toBe(6)
+  })
+
+  test.each(['12345a', ' 12345', '123456\n', '1234567', '١٢٣٤٥٦', '-12345', '1e1000'])('refuses %j as a code', (code) => {
+    expect(isCompleteConnectCode(code)).toBe(false)
+    expect(parse(connectSearchSchema, { code })).toEqual({ code: undefined })
+  })
+
+  test('takes a code and a view from the URL, and ignores any other view', () => {
+    expect(parse(connectSearchSchema, { code: '012345', view: 'scan' })).toEqual({ code: '012345', view: 'scan' })
+    expect(parse(connectSearchSchema, { code: 123_456, view: 'admin' })).toEqual({ code: undefined, view: undefined })
+  })
+
+  test("reads the code of this app's pairing link", () => {
+    expect(readPairingLink('https://app.shoma.lol/?code=012345', 'https://app.shoma.lol')).toBe('012345')
+    expect(readPairingLink('http://192.168.1.20:5176/?code=123456', 'http://192.168.1.20:5176')).toBe('123456')
+  })
+
+  test.each([
+    '123456',
+    'https://evil.example/?code=123456',
+    'https://app.shoma.lol.evil.example/?code=123456',
+    'https://app.shoma.lol@evil.example/?code=123456',
+    'https://user@app.shoma.lol/?code=123456',
+    'http://app.shoma.lol/?code=123456',
+    'https://app.shoma.lol:8443/?code=123456',
+    'https://app.shoma.lol/connected/lobby?code=123456',
+    'https://app.shoma.lol?code=123456',
+    'https://app.shoma.lol/?code=123456&next=x',
+    'https://app.shoma.lol/?next=x&code=123456',
+    'https://app.shoma.lol/?code=123456#x',
+    'https://app.shoma.lol/?code=1234567',
+    'https://app.shoma.lol/?code=12345',
+    'https://app.shoma.lol/?code=1e1000',
+    'https://app.shoma.lol/?code=%31%32%33%34%35%36',
+    ' https://app.shoma.lol/?code=123456',
+    'data:text/html,//?code=123456',
+    '',
+  ])('refuses the QR %j', (link) => {
+    expect(readPairingLink(link, 'https://app.shoma.lol')).toBe(null)
   })
 
   // Approved, but the lobby's loader is still fetching: the form would flash the code until it lands

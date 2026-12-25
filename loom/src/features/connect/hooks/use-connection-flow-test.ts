@@ -17,8 +17,8 @@ interface FakeRelayClient {
 
 interface ConnectionFlowResult {
   code: string
+  fillAndConnect: (code: string) => void
   handleConnect: (code: string) => void
-  onReconnectRecent: (code: string) => void
   onRemoveRecent: (code: string) => void
   recentSessions: RecentSession[]
 }
@@ -277,12 +277,12 @@ describe('useConnectionFlow', () => {
     expect(mocks.addRecentSession).toHaveBeenCalledWith('336077')
   })
 
-  it('connects from recent sessions through the exposed reconnect handler', () => {
+  it('connects from recent sessions filling the form too', () => {
     renderHook()
     vi.clearAllMocks()
 
     act(() => {
-      requireResult().onReconnectRecent('111111')
+      requireResult().fillAndConnect('111111')
     })
 
     expect(requireResult().code).toBe('111111')
@@ -305,7 +305,7 @@ describe('useConnectionFlow', () => {
     renderHook()
 
     act(() => {
-      requireResult().onReconnectRecent('111111')
+      requireResult().fillAndConnect('111111')
     })
 
     mocks.clientState = RelayClientState.FAILED_INVALID_CODE
@@ -319,7 +319,7 @@ describe('useConnectionFlow', () => {
     renderHook()
 
     act(() => {
-      requireResult().onReconnectRecent('111111')
+      requireResult().fillAndConnect('111111')
     })
 
     mocks.clientState = RelayClientState.FAILED_SESSION_EXPIRED

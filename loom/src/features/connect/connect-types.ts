@@ -1,8 +1,12 @@
 import type { RelayClientState } from '@/core/relay/relay-client'
 import type { RelayStatus } from '@/core/state/relay-store'
 
+// What opens over the code form; the URL keeps it, so the browser's Back closes it
+export type ConnectView = 'scan' | 'sessions'
+
 export interface ConnectSearch {
   code?: string
+  view?: ConnectView
 }
 
 export interface ConnectScreenProps {

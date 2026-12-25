@@ -1,0 +1,7 @@
+export type QrScannerStatus = 'denied' | 'failed' | 'paused' | 'scanning' | 'starting'
+
+export interface UseQrScannerOptions {
+  // Only when a tap opened the scanner: a reload or the browser's Forward waits for one
+  autoStart: boolean
+  onCode: (code: string) => void
+}

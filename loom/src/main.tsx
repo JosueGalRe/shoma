@@ -7,6 +7,7 @@ import ReactDOM from 'react-dom/client'
 import { LiveClientTransportProvider } from '@/core/live-client/live-client-transport-provider'
 import { RelayClientProvider } from '@/core/relay/relay-client-provider'
 
+import { parseSearch, stringifySearch } from './lib/search-params'
 import { routeTree } from './routeTree.gen'
 // eslint-disable-next-line import/no-unassigned-import -- @font-face rules of the new design system.
 import '@shoma/ui/fonts.css'
@@ -48,7 +49,9 @@ export const router = createRouter({
       return fromLocation && pathChanged ? [] : false
     },
   },
+  parseSearch,
   routeTree,
+  stringifySearch,
 })
 
 const rootElement = document.getElementById('root')
