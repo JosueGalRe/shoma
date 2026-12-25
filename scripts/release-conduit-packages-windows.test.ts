@@ -5,9 +5,8 @@ import { join, resolve } from 'node:path'
 
 import { describe, expect, test } from 'bun:test'
 
-import config from '../conduit/src-tauri/tauri.conf.json'
-
-import { checkLog, checkTemporary, compilerArgs, makeInstaller } from './release-conduit-packages-windows.ts'
+import { version } from './release-conduit-packages-utils.ts'
+import { checkLog, checkTemporary, compilerArgs, makeInstaller, withNsis } from './release-conduit-packages-windows.ts'
 
 /** Without its comments. Git gives it CRLF on Windows. */
 const source = readFileSync(join(import.meta.dir, '../conduit/src-tauri/nsis/installer.nsi'), 'utf8')
@@ -84,7 +83,7 @@ describe('makensis', () => {
         '/DPRODUCTNAME=Shoma Conduit',
         '/DPUBLISHER=shoma',
         '/DSIZE=2',
-        `/DVERSION=${config.version}`,
+        `/DVERSION=${version}`,
       ].join('\n'),
     )
 
@@ -116,16 +115,38 @@ describe('makensis', () => {
     }
   })
 
-  test("says that the installer refuses an old Windows, and has nothing of WebView2's or Tauri's", () => {
+  test('only comes from the official file, and nothing of another is unpacked', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'conduit packages windows '))
+    const zip = join(directory, 'nsis-3.13.zip')
+    let used = false
+
+    try {
+      for (const error of ['ENOENT', "isn't the official NSIS v3.13"]) {
+        expect(() => {
+          withNsis(zip, () => {
+            used = true
+          })
+        }).toThrow(error)
+
+        writeFileSync(zip, 'another')
+      }
+
+      expect(used).toBe(false)
+    } finally {
+      rmSync(directory, { recursive: true })
+    }
+  })
+
+  test('says that the installer refuses an old Windows, and has nothing of WebView2 or Tauri', () => {
     checkLog(log)
     checkLog(log.replaceAll('\n', '\r\n'))
 
     for (const [wrong, error] of [
       [log.replace('v3.13', 'v3.12'), 'MakeNSIS v3.12 compiled it'],
       [log.replace('17763', '17762'), "doesn't refuse it"],
-      [`${log}ReadRegStr $R0 HKLM\\EdgeUpdate\\pv\n`, "isn't its own"],
+      [`${log}ReadRegStr $R0 HKLM\\EdgeUpdate\\pv\n`, 'something of WebView2'],
       [`${log}File: "nsis_tauri_utils.dll"\n`, "isn't its own"],
-      [`${log}Plugin command: download https://example.com/a.exe a.exe\n`, 'brings WebView2'],
+      [`${log}Plugin command: download https://example.com/a.exe a.exe\n`, 'something of WebView2'],
     ] as const) {
       expect(() => {
         checkLog(wrong)

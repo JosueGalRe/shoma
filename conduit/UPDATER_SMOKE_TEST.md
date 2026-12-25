@@ -55,7 +55,7 @@ Only when the owner has decided to publish that version, for its own sake. Here 
 ./scripts/release-conduit.sh --bump minor
 ```
 
-It sets the version in `package.json`, `Cargo.toml`, `Cargo.lock` and `tauri.conf.json`, writes the notes in `CHANGELOG.md`, runs `cargo check` and the whole `cargo test`, commits, tags and pushes. Then it waits for the `publish` job and checks the release: its notes, its packages and `latest.json`. Don't edit a version or create the tag by hand.
+It sets the version in `Cargo.toml` and `Cargo.lock`, writes the notes in `CHANGELOG.md`, runs `cargo check` and the whole `cargo test`, commits, tags and pushes. Then it waits for the `publish` job and checks the release: its notes, its packages and `latest.json`. Don't edit a version or create the tag by hand.
 
 If it fails, it undoes nothing. Before running it again, see whether the tag was pushed: the next version would count from it.
 

@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -17,10 +18,9 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import config from '../conduit/src-tauri/tauri.conf.json'
-
-import { checkCargo, checkNoAttributes, makeApp, makeArchive } from './release-conduit-packages-macos.ts'
-import { checkApp, checkArchive, packageNames } from './release-conduit-packages.ts'
+import { makeApp, makeArchive } from './release-conduit-packages-macos.ts'
+import { version } from './release-conduit-packages-utils.ts'
+import { checkApp, checkArchive, checkEvents, checkNoAttributes, packageNames } from './release-conduit-packages.ts'
 
 const name = 'Shoma Conduit.app'
 const conduit = join(import.meta.dir, '../conduit/src-tauri')
@@ -70,22 +70,12 @@ function command(...line: string[]): string {
   return stdout.toString()
 }
 
-test('the packages say the version that Cargo compiles', () => {
-  checkCargo(readFileSync(join(conduit, 'Cargo.toml'), 'utf8'))
-
-  for (const toml of ['[package]\nversion = "9.9.9"', `[package]\n[dependencies]\nversion = "${config.version}"`]) {
-    expect(() => {
-      checkCargo(toml)
-    }).toThrow('Cargo.toml: version is')
-  }
-})
-
 /**
  * Commands for a script to find instead of macOS's: an `hdiutil` that mounts nothing, whose images only say in which
  * directory they have their files. They're the only ones it finds, so without one of these it fails: it never gets to the
  * real one. As the real one, it has the disk of an image apart from its volume, and says what's attached, which always
  * has somebody else's image with the same name, and something that can't be converted to JSON. Only by its disk is one
- * detached.
+ * detached. It keeps the events of a volume that can be written, but with `no_log`, unless `LOGS` says so.
  */
 function fakeTools(): string {
   const tools = temporary()
@@ -110,7 +100,9 @@ function fakeTools(): string {
           if [[ -n "$ONLY_ATTACHES" ]]; then echo "$said"; exit 1; fi
           cp -R "$(<"$last")/." "$volume"
           chmod "$(stat -f %Lp "$(<"$last")")" "$volume"
-          mkdir "$volume/.fseventsd"
+          if [[ "$3" == -readwrite && ( -n "$LOGS" || ! -e "$volume/.fseventsd/no_log" ) ]]; then
+            mkdir -p "$volume/.fseventsd"; echo synthetic > "$volume/.fseventsd/fseventsd-uuid"
+          fi
           echo "$said"
           printf '%s\\n' "$3" "$(<"$last")" "$volume" > "$mounted" ;;
         detach)
@@ -215,6 +207,99 @@ function make({ bundle = join(temporary(), 'bundle'), scripts = import.meta.dir,
   return { bundle, compiled, ...runScript(join(scripts, 'release-conduit-packages-macos.ts'), [compiled, bundle], options) }
 }
 
+/** Checks what was just made, but for `change` */
+function look(change?: (bundle: string, compiled: string) => void, env?: (bundle: string) => Options['env']) {
+  const { bundle, compiled } = make()
+
+  change?.(bundle, compiled)
+
+  return runScript(join(import.meta.dir, 'release-conduit-packages.ts'), ['macos', compiled, bundle], {
+    env: env?.(bundle),
+  })
+}
+
+const notOnlyOurs = "the disk image's .fseventsd has to be a directory (700) with only an empty no_log (600)"
+
+function volumeWith(change: (events: string) => void): string {
+  const volume = temporary()
+  const events = join(volume, '.fseventsd')
+
+  mkdirSync(events, { mode: 0o700 })
+  writeFileSync(join(events, 'no_log'), '', { mode: 0o600 })
+  change(events)
+
+  return volume
+}
+
+/** Nobody can read the files that shouldn't be there: if they were read, the error would be another one */
+test.if(process.platform !== 'win32')('the events of a volume are known by their metadata alone', () => {
+  const secret = { mode: 0o000 }
+
+  checkEvents(
+    volumeWith(() => {
+      // As it's made
+    }),
+  )
+
+  const changes: Record<string, (events: string) => void> = {
+    'a directory for others': (events) => {
+      chmodSync(events, 0o755)
+    },
+    'a file in its place': (events) => {
+      rmSync(events, { recursive: true })
+      writeFileSync(events, 'synthetic', secret)
+    },
+    'a link to a right one': (events) => {
+      renameSync(events, `${events}.other`)
+      symlinkSync(`${events}.other`, events)
+    },
+    'a mark for others': (events) => {
+      chmodSync(join(events, 'no_log'), 0o644)
+    },
+    'a mark that is a directory': (events) => {
+      rmSync(join(events, 'no_log'))
+      mkdirSync(join(events, 'no_log'), { mode: 0o600 })
+    },
+    'a mark that is a link': (events) => {
+      rmSync(join(events, 'no_log'))
+      writeFileSync(join(events, '../empty'), '', { mode: 0o600 })
+      symlinkSync('../empty', join(events, 'no_log'))
+    },
+    'a mark with something': (events) => {
+      writeFileSync(join(events, 'no_log'), 'synthetic')
+    },
+    'a record': (events) => {
+      writeFileSync(join(events, '0000000000000001'), 'synthetic', secret)
+    },
+    'an identifier': (events) => {
+      writeFileSync(join(events, 'fseventsd-uuid'), 'synthetic', secret)
+    },
+    'another directory': (events) => {
+      mkdirSync(join(events, 'other'))
+    },
+    'no mark': (events) => {
+      rmSync(join(events, 'no_log'))
+    },
+    nothing: (events) => {
+      rmSync(events, { recursive: true })
+    },
+  }
+
+  for (const [what, change] of Object.entries(changes)) {
+    const volume = volumeWith(change)
+    let said = `takes ${what}`
+
+    try {
+      checkEvents(volume)
+    } catch (error) {
+      said = error instanceof Error ? error.message : ''
+    }
+
+    // All of it: neither a name nor a hash
+    expect(said).toBe(notOnlyOurs)
+  }
+})
+
 // With `plutil`, the `tar` and the modes that are only there
 describe.if(process.platform === 'darwin')('for macOS', () => {
   test('the app has what it always had, whatever the umask is', () => {
@@ -238,8 +323,8 @@ describe.if(process.platform === 'darwin')('for macOS', () => {
       CFBundleInfoDictionaryVersion: '6.0',
       CFBundleName: 'Shoma Conduit',
       CFBundlePackageType: 'APPL',
-      CFBundleShortVersionString: config.version,
-      CFBundleVersion: config.version,
+      CFBundleShortVersionString: version,
+      CFBundleVersion: version,
       CSResourcesFileMapped: true,
       LSMinimumSystemVersion: '14.0',
       LSRequiresCarbon: true,
@@ -301,6 +386,12 @@ describe.if(process.platform === 'darwin')('for macOS', () => {
     }).toThrow('conduit file 644')
   })
 
+  const detach = 'hdiutil detach disk4'
+  const insisting = Array.from({ length: 5 }, () => {
+    return detach
+  })
+  const kept = [expect.stringMatching(/^conduit-image-/)]
+
   describe('the disk image', () => {
     const upToTheVolume = [
       'SetFile -c icnC .VolumeIcon.icns',
@@ -308,11 +399,6 @@ describe.if(process.platform === 'darwin')('for macOS', () => {
       'hdiutil attach -plist -readwrite -nobrowse -noautoopen -mountpoint volume image.dmg',
     ]
     const upToTheIcon = [...upToTheVolume, 'SetFile -a C volume']
-    const detach = 'hdiutil detach disk4'
-    const insisting = Array.from({ length: 5 }, () => {
-      return detach
-    })
-    const kept = [expect.stringMatching(/^conduit-image-/)]
 
     test('has the app, where it goes and its icon, with the other two where they are looked for', () => {
       const umask = process.umask(0o077)
@@ -336,7 +422,9 @@ describe.if(process.platform === 'darwin')('for macOS', () => {
       const icon = join(volume, '.VolumeIcon.icns')
 
       checkApp(join(volume, name), executable)
-      expect(readdirSync(volume).toSorted()).toEqual(['.VolumeIcon.icns', 'Applications', name])
+      expect(readdirSync(volume).toSorted()).toEqual(['.VolumeIcon.icns', '.fseventsd', 'Applications', name])
+      expect(readdirSync(join(volume, '.fseventsd'))).toEqual(['no_log'])
+      expect(readFileSync(join(volume, '.fseventsd/no_log'))).toHaveLength(0)
       expect(lstatSync(volume).mode % 0o1000).toBe(0o755)
       expect(readlinkSync(join(volume, 'Applications'))).toBe('/Applications')
       expect(lstatSync(icon).mode % 0o1000).toBe(0o644)
@@ -472,193 +560,215 @@ describe.if(process.platform === 'darwin')('for macOS', () => {
     })
   })
 
-  describe('the trial', () => {
-    interface Both {
-      readonly compiled: string
-      readonly reference: string
-      readonly trial: string
-    }
-
+  describe('the check', () => {
     const [image, archive] = packageNames.macos
 
-    /** Compares two that are the same but for `change`, as if Tauri's CLI had made the first one */
-    function compare(change?: (both: Both) => void, env?: Options['env'] | ((both: Both) => Options['env'])) {
-      const { bundle: reference, compiled } = make()
-      const both = { compiled, reference, trial: make().bundle }
-
-      change?.(both)
-
-      return runScript(join(import.meta.dir, 'release-conduit-packages-trial.ts'), [compiled, reference, both.trial], {
-        env: typeof env === 'function' ? env(both) : env,
-      })
-    }
-
-    test('takes the same packages, and only reads them', () => {
-      const { called, error, exitCode, left } = compare(({ reference }) => {
-        // Tauri's CLI writes them in another order
-        const info = join(reference, 'macos', name, 'Contents/Info.plist')
-        const values: object = JSON.parse(command('plutil', '-convert', 'json', '-o', '-', info))
-
-        writeFileSync(info, JSON.stringify(Object.fromEntries(Object.entries(values).toReversed())))
-      })
-      const attach = 'hdiutil attach -plist -readonly -nobrowse -noautoopen -mountpoint volume image.dmg'
-      const imageinfo = 'hdiutil imageinfo -format Shoma Conduit_'
-      const mounting = called.filter((call) => {
-        return call.startsWith('hdiutil')
-      })
+    test('takes them, and only reads a copy of the disk image, once', () => {
+      const { called, error, exitCode, left } = look()
 
       expect([exitCode, error, left]).toEqual([0, '', []])
 
-      expect(mounting).toEqual([
-        expect.stringMatching(imageinfo),
-        attach,
-        'hdiutil detach disk4',
-        expect.stringMatching(imageinfo),
-        attach,
+      expect(called).toEqual([
+        expect.stringMatching(/^hdiutil imageinfo -format Shoma Conduit_/),
+        'hdiutil attach -plist -readonly -nobrowse -noautoopen -mountpoint volume image.dmg',
+        'diskutil info -plist volume',
+        'GetFileInfo -ac volume',
         'hdiutil detach disk4',
       ])
     })
 
-    test.each<[string, string, (both: Both) => void]>([
+    test('leaves a package attached if it already was', () => {
+      const { called, error, exitCode, left } = look(undefined, (bundle) => {
+        return { OTHERS: join(bundle, image) }
+      })
+
+      expect([exitCode, error, left]).toEqual([0, '', []])
+      expect(called.join('\n')).not.toMatch(/attach .*Conduit_|detach disk7/)
+    })
+
+    test('forces nothing if the volume is in use, and keeps the copy', () => {
+      const { called, error, exitCode, left } = look(undefined, () => {
+        return { REFUSES: 'hdiutil detach' }
+      })
+
+      expect(exitCode).toBe(1)
+      expect(error).toContain("didn't detach /dev/disk4")
+      expect(error).toContain('still attached as /dev/disk4')
+      expect(called.slice(-5)).toEqual(insisting)
+      expect(called.join('\n')).not.toContain('-force')
+      expect(left).toEqual(kept)
+    }, 20_000)
+
+    const withTheApp = 'what the disk image has with the app'
+
+    /** In the volume, by where its files are */
+    function inVolume(change: (volume: string) => void): (bundle: string) => void {
+      return (bundle) => {
+        change(filesOf(join(bundle, image)))
+      }
+    }
+
+    test.each<[string, string, (bundle: string, compiled: string) => void]>([
       [
-        'the disk image has with the app',
         'another link',
-        ({ trial }) => {
-          rmSync(join(filesOf(join(trial, image)), 'Applications'))
-          symlinkSync('/tmp', join(filesOf(join(trial, image)), 'Applications'))
-        },
+        withTheApp,
+        inVolume((volume) => {
+          rmSync(join(volume, 'Applications'))
+          symlinkSync('/tmp', join(volume, 'Applications'))
+        }),
       ],
       [
-        'the disk image has with the app',
-        'no link in the one of the CLI',
-        ({ reference }) => {
-          rmSync(join(filesOf(join(reference, image)), 'Applications'))
-        },
+        'no link',
+        withTheApp,
+        inVolume((volume) => {
+          rmSync(join(volume, 'Applications'))
+        }),
       ],
       [
-        'the disk image has with the app',
         'another icon',
-        ({ trial }) => {
-          writeFileSync(join(filesOf(join(trial, image)), '.VolumeIcon.icns'), 'another')
-        },
+        withTheApp,
+        inVolume((volume) => {
+          writeFileSync(join(volume, '.VolumeIcon.icns'), 'another')
+        }),
       ],
       [
-        'the disk image has with the app',
         'an icon only for its owner',
-        ({ trial }) => {
-          chmodSync(join(filesOf(join(trial, image)), '.VolumeIcon.icns'), 0o600)
-        },
+        withTheApp,
+        inVolume((volume) => {
+          chmodSync(join(volume, '.VolumeIcon.icns'), 0o600)
+        }),
       ],
       [
-        'the disk image has with the app',
         'something else',
-        ({ trial }) => {
-          writeFileSync(join(filesOf(join(trial, image)), 'other'), '')
-        },
+        withTheApp,
+        inVolume((volume) => {
+          writeFileSync(join(volume, 'other'), '')
+        }),
       ],
       [
-        'the package has the executable',
+        'attributes of a file apart',
+        withTheApp,
+        inVolume((volume) => {
+          writeFileSync(join(volume, '._Applications'), '')
+        }),
+      ],
+      [
+        'a volume that others can write',
+        withTheApp,
+        inVolume((volume) => {
+          chmodSync(volume, 0o777)
+        }),
+      ],
+      [
         'another executable in the image',
-        ({ trial }) => {
-          writeFileSync(join(filesOf(join(trial, image)), name, 'Contents/MacOS/conduit'), 'another')
-        },
+        'the package has the executable',
+        inVolume((volume) => {
+          writeFileSync(join(volume, name, 'Contents/MacOS/conduit'), 'another')
+        }),
       ],
       [
-        'the package has the executable',
         'the compiled one written again',
-        ({ compiled }) => {
+        'the package has the executable',
+        (_, compiled) => {
           writeFileSync(compiled, Buffer.concat([executable, Buffer.alloc(1)]))
         },
       ],
       [
-        "the app made without Tauri's CLI",
-        'another value in the app',
-        ({ trial }) => {
-          command('plutil', '-replace', 'CFBundleName', '-string', 'other', join(trial, 'macos', name, 'Contents/Info.plist'))
-        },
-      ],
-      [
-        "the volume made without Tauri's CLI",
-        'another value in the image',
-        ({ trial }) => {
-          command('plutil', '-remove', 'LSRequiresCarbon', join(filesOf(join(trial, image)), name, 'Contents/Info.plist'))
-        },
-      ],
-      [
-        "the volume made without Tauri's CLI",
-        'a volume that others can write',
-        ({ trial }) => {
-          chmodSync(filesOf(join(trial, image)), 0o777)
-        },
-      ],
-      [
+        'attributes in the archive',
         'the attributes in the package',
-        'attributes',
-        ({ trial }) => {
-          command('xattr', '-w', 'com.example.kept', 'extended attribute', join(trial, 'macos', name))
-          command('tar', '-czf', join(trial, archive), '-C', join(trial, 'macos'), name)
+        (bundle) => {
+          command('xattr', '-w', 'com.example.kept', 'extended attribute', join(bundle, 'macos', name))
+          command('tar', '-czf', join(bundle, archive), '-C', join(bundle, 'macos'), name)
         },
       ],
       [
-        'the packages',
         'one more package',
-        ({ trial }) => {
-          writeFileSync(join(trial, 'other.sig'), '')
+        'the packages',
+        (bundle) => {
+          writeFileSync(join(bundle, 'other.sig'), '')
         },
       ],
-    ])('says that %s are other ones, with %s', (error, _, change) => {
-      const { error: said, exitCode, left } = compare(change)
+    ])("doesn't take them with %s", (_, error, change) => {
+      const { error: said, exitCode, left } = look(change)
 
       expect(exitCode).toBe(1)
       expect(said).toContain(error)
       expect(left).toEqual([])
     })
 
+    test("doesn't take what macOS would write in the volume even so, nor says what it is", () => {
+      const { bundle, compiled, exitCode } = make({ env: { LOGS: '1' } })
+
+      expect(exitCode).toBe(0)
+
+      const { error } = runScript(join(import.meta.dir, 'release-conduit-packages.ts'), ['macos', compiled, bundle])
+
+      expect(error).toContain(notOnlyOurs)
+      expect(error).not.toMatch(/fseventsd-uuid|synthetic/)
+      expect(error).not.toContain(new Bun.CryptoHasher('sha256').update('synthetic\n').digest('hex'))
+    })
+
+    test("doesn't say, nor read, what else is in the volume", () => {
+      const { error } = look(
+        inVolume((volume) => {
+          writeFileSync(join(volume, 'private name'), 'synthetic')
+        }),
+      )
+
+      expect(error).toContain(withTheApp)
+      expect(error).not.toContain('private name')
+      expect(error).not.toContain(new Bun.CryptoHasher('sha256').update('synthetic').digest('hex'))
+    })
+
     test.each([
       { env: { ICON: '0' }, error: 'has its icon: 0' },
       { env: { VOLUME: 'other' }, error: 'VolumeName: other' },
-      { env: { FILESYSTEM: '' }, error: "doesn't say the FilesystemType" },
-      { env: { FILESYSTEM: '<key>FilesystemType</key><string>hfs</string>' }, error: "doesn't say the FilesystemName" },
+      { env: { FILESYSTEM: '' }, error: 'FilesystemType: unknown' },
+      { env: { FILESYSTEM: '<key>FilesystemType</key><string>hfs</string>' }, error: 'FilesystemName: unknown' },
       {
         env: { FILESYSTEM: '<key>FilesystemType</key><string>apfs</string><key>FilesystemName</key><string>APFS</string>' },
         error: 'FilesystemType: apfs',
       },
       { env: { FORMAT: 'UDRO' }, error: `${image} is UDRO, not UDZO` },
     ])('needs what the system says of an image and its volume: $env', ({ env, error }) => {
-      const { error: said, exitCode } = compare(undefined, env)
+      const { error: said, exitCode } = look(undefined, () => {
+        return env
+      })
 
       expect(exitCode).toBe(1)
       expect(said).toContain(error)
     })
-
-    test('leaves a package attached if it already was, and looks at a copy', () => {
-      const { called, error, exitCode, left } = compare(undefined, ({ reference }) => {
-        return { OTHERS: join(reference, image) }
-      })
-
-      expect([exitCode, error, left]).toEqual([0, '', []])
-      expect(called.join('\n')).not.toMatch(/attach .*Conduit_|detach disk7/)
-    })
   })
 
-  test("nothing is made if Cargo doesn't compile that version", () => {
+  test('they have the version that Cargo compiles, and nothing else has to say it', () => {
     const repo = temporary()
 
-    for (const file of ['release-conduit-packages-macos.ts', 'release-conduit-packages.ts', 'release-conduit-utils.ts']) {
+    for (const file of [
+      'release-conduit-packages-image.ts',
+      'release-conduit-packages-macos.ts',
+      'release-conduit-packages-utils.ts',
+      'release-conduit-packages.ts',
+      'release-conduit-utils.ts',
+    ]) {
       cpSync(join(import.meta.dir, file), join(repo, 'scripts', file))
     }
 
-    for (const file of ['tauri.conf.json', 'icons/icon.icns']) {
+    for (const file of ['app.json', 'icons/icon.icns']) {
       cpSync(join(conduit, file), join(repo, 'conduit/src-tauri', file))
     }
 
     writeFileSync(join(repo, 'conduit/src-tauri/Cargo.toml'), '[package]\nversion = "9.9.9"\n')
 
-    const { bundle, called, error, exitCode } = make({ scripts: join(repo, 'scripts') })
+    const { bundle, error, exitCode } = make({ scripts: join(repo, 'scripts') })
 
-    expect(exitCode).toBe(1)
-    expect(error).toContain(`Cargo.toml: version is 9.9.9, not ${config.version}`)
-    expect(called).toEqual([])
-    expect(existsSync(bundle)).toBe(false)
+    expect([exitCode, error]).toEqual([0, ''])
+    expect(readdirSync(join(bundle, 'dmg'))).toEqual(['Shoma Conduit_9.9.9_aarch64.dmg'])
+
+    const info = join(bundle, 'macos', name, 'Contents/Info.plist')
+
+    expect(JSON.parse(command('plutil', '-convert', 'json', '-o', '-', info))).toMatchObject({
+      CFBundleShortVersionString: '9.9.9',
+      CFBundleVersion: '9.9.9',
+    })
   })
 })

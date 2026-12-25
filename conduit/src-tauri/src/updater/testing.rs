@@ -227,10 +227,10 @@ impl Updater {
     pub fn on(url: &str) -> Self {
         let mut updater = Self::new().unwrap();
         updater.https_only = false;
-        updater.config.version = Version::new(1, 0, 0);
-        updater.config.plugins.updater = Source {
-            pubkey: encoded(KEY),
-            endpoints: [url.parse().unwrap()],
+        updater.version = Version::new(1, 0, 0);
+        updater.config.updater = Source {
+            key: encoded(KEY),
+            url: url.parse().unwrap(),
         };
         updater.temp = NOWHERE.into();
         #[cfg(target_os = "macos")]

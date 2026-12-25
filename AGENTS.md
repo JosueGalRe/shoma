@@ -139,7 +139,7 @@ pnpm --filter @shoma/leyline test     # bun test
 
 ```bash
 pnpm --filter @shoma/conduit dev        # cargo run
-pnpm --filter @shoma/conduit build      # cargo build + cargo tauri bundle (needs the signing key)
+pnpm --filter @shoma/conduit build      # compiles it and makes this computer's packages, unsigned (see conduit/AGENTS.md)
 pnpm --filter @shoma/conduit build:windows-x64
 pnpm --filter @shoma/conduit build:mac-arm64
 pnpm --filter @shoma/conduit typecheck  # cargo check

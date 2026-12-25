@@ -55,7 +55,7 @@ use crate::{
 use instance::{Claim, Instance};
 use tray::Tray;
 
-/// As in `tauri.conf.json`: other Conduits, the system's entry and the notifications go by them
+/// As in `app.json`: other Conduits, the system's entry and the notifications go by them
 const IDENTIFIER: &str = "com.shoma.conduit";
 const NAME: &str = "Shoma Conduit";
 /// The executable's icon, where `build.rs` puts it
@@ -698,10 +698,9 @@ mod tests {
 
     #[test]
     fn its_names_are_the_apps() {
-        let app: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let app: Value = serde_json::from_str(include_str!("../../app.json")).unwrap();
         assert_eq!(app["identifier"], IDENTIFIER);
-        assert_eq!(app["productName"], NAME);
-        assert_eq!(app["version"], version());
+        assert_eq!(app["name"], NAME);
     }
 
     #[test]

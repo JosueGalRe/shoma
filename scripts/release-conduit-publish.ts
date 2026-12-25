@@ -11,7 +11,8 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { check, checkDigests, checkSame, checkValues, headCommit, type System } from './release-conduit-packages.ts'
+import { check, checkSame, checkValues } from './release-conduit-packages-utils.ts'
+import { checkDigests, headCommit, type System } from './release-conduit-packages.ts'
 import {
   assetUrl,
   createLatestJson,
@@ -32,7 +33,7 @@ export interface PublishDeps {
   /** The directory with the packages and their signatures */
   readonly files: {
     readonly list: () => string[]
-    readonly read: (name: string) => Buffer
+    readonly read: (name: string) => Buffer<ArrayBuffer>
     readonly write: (name: string, text: string) => void
   }
   /** Fails unless Conduit's own updater would take what's in the directory */
@@ -43,7 +44,7 @@ export interface PublishDeps {
   readonly token: string
 }
 
-type File = [name: string, bytes: Buffer]
+type File = [name: string, bytes: Buffer<ArrayBuffer>]
 
 const api = `https://api.github.com/repos/${releaseRepo}`
 /** Where the clients look for a new version */
@@ -218,7 +219,7 @@ function prepare(
 async function request(
   { fetch, token }: PublishDeps,
   url: string,
-  { body, method = 'GET', status = 200 }: { body?: Buffer | string; method?: string; status?: number } = {},
+  { body, method = 'GET', status = 200 }: { body?: Buffer<ArrayBuffer> | string; method?: string; status?: number } = {},
 ): Promise<string> {
   const response = await fetch(url, {
     body,

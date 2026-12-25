@@ -37,27 +37,21 @@ const TARGET: [&str; 2] = ["windows", "nsis"];
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// What the updater takes from `tauri.conf.json`, as Tauri's does
+/// What the updater takes from `app.json`
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct Config {
     #[cfg(any(windows, test))]
-    product_name: String,
-    pub(crate) version: Version,
+    name: String,
     #[cfg(any(target_os = "macos", test))]
     identifier: String,
-    plugins: Plugins,
-}
-
-#[derive(Deserialize)]
-struct Plugins {
     updater: Source,
 }
 
+/// Where `latest.json` is, and the key that signs the packages
 #[derive(Deserialize)]
 struct Source {
-    pubkey: String,
-    endpoints: [Url; 1],
+    key: String,
+    url: Url,
 }
 
 /// `latest.json`. Nothing signs it, only the packages.
@@ -100,6 +94,8 @@ pub struct Update {
 
 pub struct Updater {
     pub(crate) config: Config,
+    /// The one that's running
+    pub(crate) version: Version,
     https_only: bool,
     /// How long a server may say nothing. A download has no other limit of its own.
     stalled: Duration,
@@ -113,7 +109,8 @@ pub struct Updater {
 impl Updater {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            config: serde_json::from_str(include_str!("../../tauri.conf.json"))?,
+            config: serde_json::from_str(include_str!("../../app.json"))?,
+            version: env!("CARGO_PKG_VERSION").parse()?,
             https_only: true,
             stalled: Duration::from_secs(60),
             #[cfg(target_os = "macos")]
@@ -141,15 +138,14 @@ impl Updater {
     }
 
     pub async fn check(&self) -> Result<Option<Update>> {
-        let [endpoint] = &self.config.plugins.updater.endpoints;
-        let request = self.client()?.get(endpoint.clone());
+        let request = self.client()?.get(self.config.updater.url.clone());
         let response = successful(request.header(ACCEPT, "application/json").send().await?)?;
         if response.status() == StatusCode::NO_CONTENT {
             return Ok(None);
         }
         let mut manifest: Manifest = response.json().await?;
         let (version, date) = manifest.release()?;
-        if version <= self.config.version {
+        if version <= self.version {
             return Ok(None);
         }
         let [system, kind] = TARGET;
@@ -193,7 +189,7 @@ impl Updater {
     /// give an old package, with its own signature, as a new one.
     pub(crate) fn verify(&self, update: &Update, package: &[u8]) -> Result<()> {
         let decode = |text: &str| Result::Ok(String::from_utf8(STANDARD.decode(text)?)?);
-        let key = PublicKey::decode(&decode(&self.config.plugins.updater.pubkey)?)?;
+        let key = PublicKey::decode(&decode(&self.config.updater.key)?)?;
         let signature = Signature::decode(&decode(&update.package.signature)?)?;
         key.verify(package, &signature, true)?;
 
@@ -243,7 +239,7 @@ impl Updater {
         open: impl FnOnce(&std::path::Path, &[u16]) -> Result<()>,
     ) -> Result<()> {
         self.verify(update, package)?;
-        let name = format!("{}-{}", self.config.product_name, update.version);
+        let name = format!("{}-{}", self.config.name, update.version);
 
         windows::install(package, &name, &self.temp, args, open)
     }
@@ -509,18 +505,16 @@ mod tests {
     }
 
     #[test]
-    fn it_has_the_key_and_the_place_of_the_apps_config() {
-        let config = Updater::new().unwrap().config;
-        let raw: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
-        let updater = &raw["plugins"]["updater"];
-        assert_eq!(updater["pubkey"], config.plugins.updater.pubkey);
-        let [endpoint] = &config.plugins.updater.endpoints;
-        assert_eq!(updater["endpoints"], json!([endpoint]));
-        assert_eq!(endpoint.scheme(), "https");
-        assert_eq!(config.version.to_string(), env!("CARGO_PKG_VERSION"));
-        assert_eq!(raw["identifier"], config.identifier);
-        // What `windows.rs` asks of the installer
-        let windows = json!({ "installMode": "passive" });
-        assert_eq!(updater["windows"], windows);
+    fn it_has_its_own_key_and_place_and_the_version_of_cargo() {
+        let updater = Updater::new().unwrap();
+        let Source { key, url } = &updater.config.updater;
+        let key = String::from_utf8(STANDARD.decode(key).unwrap()).unwrap();
+        PublicKey::decode(&key).unwrap();
+        // Every Conduit there is asks here
+        assert_eq!(
+            url.as_str(),
+            "https://github.com/JosueGalRe/shoma/releases/latest/download/latest.json"
+        );
+        assert_eq!(updater.version.to_string(), env!("CARGO_PKG_VERSION"));
     }
 }

@@ -24,12 +24,8 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let tag = tag.to_string_lossy();
-    let checked = updater::Updater::new().and_then(|updater| {
-        if updater.config.version.to_string() != env!("CARGO_PKG_VERSION") {
-            return Err("tauri.conf.json and Cargo.toml have different versions".into());
-        }
-        check::check(&updater, &tag, dir.as_ref())
-    });
+    let checked =
+        updater::Updater::new().and_then(|updater| check::check(&updater, &tag, dir.as_ref()));
     if let Err(error) = checked {
         eprintln!("{tag} can't be published: {error}");
         return ExitCode::FAILURE;

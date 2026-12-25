@@ -11,7 +11,7 @@ pub fn check(updater: &Updater, tag: &str, dir: &Path) -> Result<()> {
         .strip_prefix("conduit-v")
         .ok_or("the tag isn't `conduit-v` and a version")?;
     let version = Version::parse(version)?;
-    let own = &updater.config.version;
+    let own = &updater.version;
     if *own != version {
         return Err(format!("this Conduit is {own}").into());
     }
@@ -105,7 +105,7 @@ mod tests {
     /// Conduit 9.9.9 with the key of the tests
     fn updater() -> Updater {
         let mut updater = Updater::on("https://example.com");
-        updater.config.version = VERSION.parse().unwrap();
+        updater.version = VERSION.parse().unwrap();
 
         updater
     }
@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn conduits_own_key_refuses_what_another_one_signed() {
         let mut own = Updater::new().unwrap();
-        own.config.version = VERSION.parse().unwrap();
+        own.version = VERSION.parse().unwrap();
         let failed = check(&own, TAG, release(|_| ()).path()).unwrap_err();
         let expected = format!("{MAC} as {}: ", NAMES[0]);
         assert!(failed.to_string().starts_with(&expected), "{failed}");
@@ -207,7 +207,7 @@ mod tests {
         }
 
         let mut newer = updater();
-        newer.config.version = Version::new(9, 9, 10);
+        newer.version = Version::new(9, 9, 10);
         assert_eq!(failed(&newer, TAG).to_string(), "this Conduit is 9.9.10");
 
         let mut manifest = latest();

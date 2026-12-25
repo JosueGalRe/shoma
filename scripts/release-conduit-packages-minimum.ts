@@ -1,13 +1,11 @@
 /**
  * Whether the installer refuses an old Windows before it changes anything, and brings no WebView2, by what `makensis` said
- * as it compiled it (`-V4`, which is `tauri bundle -vv`): the template is Tauri's, and only the compiler knows what ended
- * up in it. It doesn't run the installer. What `minimum-windows.nsh` does on each Windows is in this script's test.
- *
- * `bun scripts/release-conduit-packages-minimum.ts <log>`
+ * as it compiled it (`/V4`): only the compiler knows what ended up in it. It doesn't run the installer. What
+ * `minimum-windows.nsh` does on each Windows is in this script's test.
  */
-import { readFileSync } from 'node:fs'
+import config from '../conduit/src-tauri/app.json'
 
-import config from '../conduit/src-tauri/tauri.conf.json'
+import { check } from './release-conduit-packages-utils.ts'
 
 /** All that's said between the start and the end of what refuses it. Labels aren't, but it doesn't compile without them. */
 const refusal = [
@@ -15,7 +13,7 @@ const refusal = [
   'GetWinVer: $WindowsBuild=Build',
   'IntCmpU $WindowsBuild:17763 equal=supported, < , > supported',
   'IntCmp $PassiveMode:1 equal=refuse, < , >',
-  `MessageBox: 16: "${config.productName} needs Windows 10 version 1809 or later. Nothing has changed on this computer."`,
+  `MessageBox: 16: "${config.name} needs Windows 10 version 1809 or later. Nothing has changed on this computer."`,
   'SetErrorLevel: 1150',
   'Quit',
   '!insertmacro: end of RefuseOlderThan',
@@ -56,41 +54,25 @@ export function checkMinimumWindows(log: string): string {
   return compiler
 }
 
-/**
- * The template always has a section for WebView2, which without an install mode only reads in the registry whether it's
- * there. Nothing may download it, unpack it or run it, or its updater.
- */
+/** Nothing names WebView2 or its updater, nor may anything download it, unpack it or run it with another name */
 export function checkNoWebview(log: string): void {
-  const lines = log.split('\n').map((line) => {
-    return line.trim()
-  })
-  const [start, ...others] = lines.filter((line) => {
-    return /^Section: ".*webview.*"/i.test(line)
-  })
-
-  check(others.length === 0, `there is more than one section for WebView2: ${others.join(', ')}`)
-
-  if (start !== undefined) {
-    const change = readBlock(lines, start, 'SectionEnd').find((line) => {
-      return /^(?:Abort|CopyFiles|Create|Delete|Exec|File|MessageBox|RMDir|Reg|Rename|SetOutPath|Write)/i.test(line)
-    })
-
-    check(change === undefined, `the section for WebView2 does more than look for it: ${change ?? ''}`)
-  }
-
   // `makensis` starts with a list of every plugin there is, as `+ NSISdl::download`. A call is said without its plugin.
   const catalog = /^Processing default plugins: ".+"\n(?:\+ \w+::\w+\n)*/m
-  const brought = lines
+  const brought = log
+    .split('\n')
+    .map((line) => {
+      return line.trim()
+    })
     .join('\n')
     .replace(catalog, '')
     .split('\n')
     .find((line) => {
-      return /go\.microsoft\.com|MicrosoftEdge\w*\.exe|NSISdl::|^Plugin command: download|^File: .*(?:NSISdl|WebView2)|^Exec\w*: .*(?:webview2|EdgeUpdate)/i.test(
+      return /webview|EdgeUpdate|MicrosoftEdge\w*\.exe|go\.microsoft\.com|NSISdl::|^File: .*NSISdl|^Plugin command: download/i.test(
         line,
       )
     })
 
-  check(brought === undefined, `the installer brings WebView2: ${brought ?? ''}`)
+  check(brought === undefined, `the installer has something of WebView2: ${brought ?? ''}`)
 }
 
 function readBlock(lines: string[], start: string, end: string): string[] {
@@ -111,25 +93,4 @@ function readBlock(lines: string[], start: string, end: string): string[] {
 
 function checkRefusal(found: string[], what: string): void {
   check(Bun.deepEquals(found, refusal), `${what} doesn't refuse it: ${JSON.stringify(found)}`)
-}
-
-function check(condition: boolean, error: string): asserts condition {
-  if (!condition) {
-    throw new Error(error)
-  }
-}
-
-if (import.meta.main) {
-  const [path, ...rest] = Bun.argv.slice(2)
-
-  if (path === undefined || rest.length > 0) {
-    console.error('usage: release-conduit-packages-minimum.ts <log>')
-    process.exit(2)
-  }
-
-  const log = readFileSync(path, 'utf8')
-
-  console.log(`${checkMinimumWindows(log)}: the installer refuses a Windows older than 10 1809 first`)
-  checkNoWebview(log)
-  console.log('It neither downloads, brings nor runs WebView2')
 }

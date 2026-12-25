@@ -1,4 +1,4 @@
-//! Signs one package for the updaters: this Conduit's, and Tauri's up to 0.3.0. The `.sig` is what Tauri's CLI makes.
+//! Signs one package for the updaters: this Conduit's, and Tauri's up to 0.3.0. The `.sig` is as Tauri's CLI made it.
 //!
 //! `release_sign <version> <package>` writes `<package>.sig` next to it, and never over another one. The key and its
 //! password come in Tauri's variables, and neither can be asked for or left out. Build it before they are there, and

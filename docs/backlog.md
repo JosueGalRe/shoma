@@ -41,8 +41,6 @@ Split by describe-block if they keep growing.
 
 ## 5. Environment
 
-- `cargo-tauri` CLI is not installed on this machine — required for local conduit builds
-  (`cargo install tauri-cli`), only to bundle: `cargo build` compiles Conduit without it.
 - 2 stashes remain from before the session: `prototype sheets exploration (social design variants A/B/C)`
   and `WIP: disable no-duplicate-imports` — the latter is likely obsolete (mixed value/type imports
   are now standard and pass lint). Review and drop.

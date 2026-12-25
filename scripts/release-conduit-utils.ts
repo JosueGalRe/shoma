@@ -206,21 +206,13 @@ export function insertChangelogEntry(changelog: string, entry: string): string {
 export function planVersionFileUpdates(nextVersion: string): FileUpdate[] {
   return [
     {
-      path: 'conduit/package.json',
-      update: replaceFirstVersionJson(nextVersion),
-    },
-    {
       path: 'conduit/src-tauri/Cargo.toml',
       update: replaceCargoPackageVersion(nextVersion),
-    },
-    {
-      path: 'conduit/src-tauri/tauri.conf.json',
-      update: replaceFirstVersionJson(nextVersion),
     },
   ]
 }
 
-/** The names GitHub gives the assets: a dot where Tauri's have a space, and no version in the macOS package's */
+/** The names GitHub gives the assets: a dot where ours have a space, and no version in the macOS package's */
 export function publishedNames(version: string): UpdaterPackages & { readonly dmg: string } {
   return {
     dmg: `Shoma.Conduit_${version}_aarch64.dmg`,
@@ -459,18 +451,6 @@ function formatChangelogSection(heading: string, commits: CommitInfo[]): string 
   })
 
   return [`### ${heading}`, ...bullets].join('\n')
-}
-
-function replaceFirstVersionJson(nextVersion: string): (content: string) => string {
-  return (content: string): string => {
-    const updated = content.replace(/"version":\s*"[^"]+"/, `"version": "${nextVersion}"`)
-
-    if (updated === content) {
-      throw new Error('Could not find JSON version field')
-    }
-
-    return updated
-  }
 }
 
 function replaceCargoPackageVersion(nextVersion: string): (content: string) => string {

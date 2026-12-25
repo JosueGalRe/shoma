@@ -69,7 +69,9 @@ jobs:
         run: cargo test --manifest-path conduit/src-tauri/Cargo.toml
 
       - name: Test release scripts
-        run: bun test scripts/release-conduit.test.ts scripts/release-conduit-publish.test.ts
+        run: |
+          bun test scripts/release-conduit.test.ts scripts/release-conduit-publish.test.ts \
+            scripts/release-conduit-packages-local.test.ts
 
   # The app, which only exists on macOS and Windows: `ci` has the rest. It publishes nothing: that's only `publish`, on a tag.
   native:
@@ -216,13 +218,10 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       # All that's needed from here on, before the key is in any step. Without a cache, which other runs can write.
-      - name: Build the release preflight
-        run: cargo build --manifest-path conduit/src-tauri/Cargo.toml --locked --example release_preflight
-
-      - name: Install the signer
+      - name: Build the signer and the release preflight
         run: |
-          npm install --prefix "$RUNNER_TEMP/tauri" --ignore-scripts --no-audit --no-fund @tauri-apps/cli@2.13.0
-          "$RUNNER_TEMP/tauri/node_modules/.bin/tauri" --version | grep -F ' 2.13.0'
+          cargo build --manifest-path conduit/src-tauri/Cargo.toml --locked --example release_sign \
+            --example release_preflight
 
       # Each by its name and in its directory: merged, one could hide another with the same file name
       - name: Receive the macOS packages
@@ -243,14 +242,15 @@ jobs:
           WINDOWS: ${{ needs.packages.outputs.windows }}
         run: bun scripts/release-conduit-packages.ts received "$GITHUB_REF_NAME" "$RUNNER_TEMP/received" "$RUNNER_TEMP/signing"
 
-      # The only step with the key, which the signer takes from its environment. The updater needs the signed version.
+      # The only step with the key, which the signer takes from its environment. It's already built: with `cargo run` every
+      # build script would have the key too. The updater needs the signed version.
       - name: Sign
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           for package in "$RUNNER_TEMP"/signing/*.app.tar.gz "$RUNNER_TEMP"/signing/*-setup.exe; do
-            "$RUNNER_TEMP/tauri/node_modules/.bin/tauri" signer sign --app-version "${GITHUB_REF_NAME#conduit-v}" "$package"
+            conduit/src-tauri/target/debug/examples/release_sign "${GITHUB_REF_NAME#conduit-v}" "$package"
           done
 
       # It makes `latest.json` and checks everything before there's anything in GitHub

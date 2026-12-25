@@ -1,12 +1,11 @@
 {
   "name": "@shoma/conduit",
-  "version": "0.3.0",
   "private": true,
   "scripts": {
     "dev": "cd src-tauri && cargo run --",
-    "build": "cd src-tauri && cargo build --release --locked && cargo tauri bundle",
-    "build:windows-x64": "cd src-tauri && cargo build --release --locked --target x86_64-pc-windows-msvc && cargo tauri bundle --target x86_64-pc-windows-msvc",
-    "build:mac-arm64": "cd src-tauri && cargo build --release --locked --target aarch64-apple-darwin && cargo tauri bundle --target aarch64-apple-darwin",
+    "build": "bun ../scripts/release-conduit-packages-local.ts",
+    "build:windows-x64": "bun ../scripts/release-conduit-packages-local.ts windows",
+    "build:mac-arm64": "bun ../scripts/release-conduit-packages-local.ts macos",
     "typecheck": "cd src-tauri && cargo check --locked --all-targets",
     "fmt": "vp fmt --check",
     "test": "cd src-tauri && cargo test --locked"

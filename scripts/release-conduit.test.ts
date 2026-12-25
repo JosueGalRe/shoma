@@ -219,14 +219,6 @@ const createFakeCliDeps = (overrides?: {
           return overrides?.build ?? realBuild
         }
 
-        if (path === 'conduit/src-tauri/tauri.conf.json') {
-          return '{\n  "version": "0.1.16",\n  "bundle": {\n    "createUpdaterArtifacts": true\n  }\n}\n'
-        }
-
-        if (path === 'conduit/package.json') {
-          return '{\n  "name": "@shoma/conduit",\n  "version": "0.1.16"\n}\n'
-        }
-
         if (path === 'conduit/src-tauri/Cargo.toml') {
           return '[package]\nname = "shoma"\nversion = "0.1.16"\n'
         }
@@ -467,15 +459,15 @@ describe('changelog generation', () => {
 })
 
 describe('version update planning', () => {
-  test('plans all three version file updates together', () => {
+  test("only changes Cargo's, which is everybody's", () => {
     expect(
       planVersionFileUpdates('0.1.17').map((update) => {
         return update.path
       }),
-    ).toEqual(['conduit/package.json', 'conduit/src-tauri/Cargo.toml', 'conduit/src-tauri/tauri.conf.json'])
+    ).toEqual(['conduit/src-tauri/Cargo.toml'])
   })
 
-  test('normalizes mismatched version files to next version', () => {
+  test('goes to the next version from any other', () => {
     const updates = planVersionFileUpdates('0.1.17')
     const byPath = new Map(
       updates.map((update) => {
@@ -483,14 +475,8 @@ describe('version update planning', () => {
       }),
     )
 
-    expect(byPath.get('conduit/package.json')?.('{\n  "version": "0.1.15"\n}\n')).toBe('{\n  "version": "0.1.17"\n}\n')
-
     expect(byPath.get('conduit/src-tauri/Cargo.toml')?.('[package]\nversion = "0.1.14"\n')).toBe(
       '[package]\nversion = "0.1.17"\n',
-    )
-
-    expect(byPath.get('conduit/src-tauri/tauri.conf.json')?.('{\n  "version": "0.1.16"\n}\n')).toBe(
-      '{\n  "version": "0.1.17"\n}\n',
     )
   })
 })
@@ -953,15 +939,13 @@ describe('release CLI real mode', () => {
 
       expect(mutationEvents).toEqual([
         'run:git tag --list conduit-v*',
-        'write:conduit/package.json',
         'write:conduit/src-tauri/Cargo.toml',
-        'write:conduit/src-tauri/tauri.conf.json',
         'write:conduit/CHANGELOG.md',
-        'run:pnpm exec vp fmt conduit/src-tauri/tauri.conf.json conduit/CHANGELOG.md',
+        'run:pnpm exec vp fmt conduit/CHANGELOG.md',
         'run:cargo update -w cwd=conduit/src-tauri',
         'run:cargo check cwd=conduit/src-tauri',
         'run:cargo test cwd=conduit/src-tauri',
-        'run:git add conduit/package.json conduit/src-tauri/Cargo.toml conduit/src-tauri/tauri.conf.json conduit/CHANGELOG.md conduit/src-tauri/Cargo.lock',
+        'run:git add conduit/src-tauri/Cargo.toml conduit/CHANGELOG.md conduit/src-tauri/Cargo.lock',
         'run:git commit -m chore(conduit): release v0.1.17',
         'run:git tag -a conduit-v0.1.17 -m Conduit v0.1.17',
         'run:git push origin main',
@@ -970,9 +954,7 @@ describe('release CLI real mode', () => {
           return `run:${command}`
         }),
       ])
-      expect(fake.writes.get('conduit/package.json')).toContain('"version": "0.1.17"')
       expect(fake.writes.get('conduit/src-tauri/Cargo.toml')).toContain('version = "0.1.17"')
-      expect(fake.writes.get('conduit/src-tauri/tauri.conf.json')).toContain('"version": "0.1.17"')
       expect(fake.writes.get('conduit/CHANGELOG.md')).toContain('## [0.1.17] — 2026-05-30')
     } finally {
       consoleCapture.restore()
@@ -1026,7 +1008,7 @@ describe('release CLI real mode', () => {
       expect(consoleCapture.errors.join('\n')).toContain('Target tag conduit-v0.1.17 already exists locally')
       expect(fake.writes.size).toBe(0)
       expect(commands).not.toContain('git log conduit-v0.1.16..HEAD --format=%x1e%H%x1f%s%x1f%b --name-only')
-      expect(commands).not.toContain('pnpm exec vp fmt conduit/src-tauri/tauri.conf.json')
+      expect(commands).not.toContain('pnpm exec vp fmt conduit/CHANGELOG.md')
       expect(commands).not.toContain('cargo update -w')
       expect(commands).not.toContain('git commit -m chore(conduit): release v0.1.17')
       expect(commands).not.toContain('git tag -a conduit-v0.1.17 -m Conduit v0.1.17')
@@ -1399,9 +1381,8 @@ describe('release workflow', () => {
     ['no Windows', { include: [macos] }],
     ['nothing in it', { include: [] }],
     ['macOS twice', { include: [macos, macos] }],
-    ['a third one', { include: [macos, windows, { bundles: 'deb', target: 'x86_64-unknown-linux-gnu' }] }],
+    ['a third one', { include: [macos, windows, { ...macos, target: 'x86_64-unknown-linux-gnu' }] }],
     ['another target', { include: [macos, { ...windows, target: 'x86_64-pc-windows-gnu' }] }],
-    ['another bundle', { include: [macos, { ...windows, bundles: 'msi' }] }],
     ['another runner', { include: [macos, { ...windows, platform: 'windows-2019' }] }],
     ['the runner of the other one', { include: [{ ...macos, platform: 'windows-latest' }, windows] }],
     ['another system', { include: [macos, { ...windows, system: 'macos' }] }],
@@ -1409,13 +1390,15 @@ describe('release workflow', () => {
     ['no system', { include: [macos, { ...windows, system: undefined }] }],
     ['another key', { include: [{ ...macos, arch: 'arm64' }, windows] }],
     ['the keys the other way round', { include: [Object.fromEntries(Object.entries({ ...macos }).toReversed()), windows] }],
-    ...['platform', 'system', 'target', 'bundles', 'executable'].map((key) => {
+    ...['platform', 'system', 'target', 'executable'].map((key) => {
       return [`a list as ${key}`, { include: [{ ...macos, [key]: [macos?.[key]] }, windows] }] as const
     }),
-    ['its bundles in a list', { include: [{ ...macos, bundles: ['app', 'dmg'] }, windows] }],
     // Joined, it's the text of the two
-    ['both in one', { include: [{ ...macos, bundles: `app,dmg\n${String(windows?.target)} nsis` }] }],
-    ['both in one, and nothing else', { include: [{ ...macos, bundles: `app,dmg\n${String(windows?.target)} nsis` }, {}] }],
+    ['both in one', { include: [{ ...macos, target: `${String(macos?.target)}\n${String(windows?.target)}` }] }],
+    [
+      'both in one, and nothing else',
+      { include: [{ ...macos, target: `${String(macos?.target)}\n${String(windows?.target)}` }, {}] },
+    ],
     ['an empty one more', { include: [macos, windows, {}] }],
     ['one of them twice', { include: [macos, windows, windows] }],
     ['no list', { include: { macos, windows } }],
@@ -1423,14 +1406,14 @@ describe('release workflow', () => {
     ['no matrix', undefined],
   ])('refuses the packages with %s', (_, matrix) => {
     expect(preflight({ build: { ...build, jobs: { packages: { ...making, strategy: { matrix } } } } })).toContain(
-      'Conduit release matrix must be exactly macOS arm64 plus Windows x64 NSIS',
+      'Conduit release matrix must be exactly macOS arm64 plus Windows x64',
     )
   })
 
   test('needs each package to be made in its own system', () => {
     const wrong = { ...build, jobs: { packages: { ...making, 'runs-on': 'macos-latest' } } }
 
-    expect(preflight({ build: wrong })).toContain('must be exactly macOS arm64 plus Windows x64 NSIS')
+    expect(preflight({ build: wrong })).toContain('must be exactly macOS arm64 plus Windows x64')
   })
 
   test('only publishes with actions that nobody can change', () => {
@@ -1442,6 +1425,40 @@ describe('release workflow', () => {
 
     for (const action of uses) {
       expect(action).toMatch(/^[\w-]+\/[\w-]+@[0-9a-f]{40}$/)
+    }
+  })
+
+  test('tests the local build once, whenever it or its commands change', () => {
+    const suite = 'scripts/release-conduit-packages-local.test.ts'
+    const running = [...Object.entries(jobs), ...Object.entries(record(build.jobs))].flatMap(([name, job]) => {
+      return steps(job)
+        .flatMap(commandsOf)
+        .filter((command) => {
+          return command.includes('packages-local')
+        })
+        .map((command) => {
+          return [name, command]
+        })
+    })
+
+    expect(running).toEqual([
+      ['ci', `bun test scripts/release-conduit.test.ts scripts/release-conduit-publish.test.ts ${suite}`],
+    ])
+
+    // Half of it doesn't run on Windows
+    expect(record(jobs.ci)['runs-on']).toBe('ubuntu-latest')
+
+    for (const event of ['push', 'pull_request']) {
+      const { paths } = record(record(workflow.on)[event])
+
+      for (const file of ['scripts/release-conduit-packages-local.ts', suite, 'conduit/package.json', workflowPath]) {
+        expect(
+          Array.isArray(paths) &&
+            paths.some((path) => {
+              return new Bun.Glob(String(path)).match(file)
+            }),
+        ).toBe(true)
+      }
     }
   })
 
@@ -1483,6 +1500,63 @@ describe('release workflow', () => {
     }
   })
 
+  test('signs with what was built before the key is there, and builds nothing with it', () => {
+    const commands = Object.fromEntries(
+      steps(publish).map((step) => {
+        return [step.name, commandsOf(step)]
+      }),
+    )
+
+    expect(commands['Build the signer and the release preflight']).toEqual([
+      'cargo build --manifest-path conduit/src-tauri/Cargo.toml --locked --example release_sign --example release_preflight',
+    ])
+
+    expect(commands.Sign?.map((line: string) => {
+        return line.trim()
+      }),
+    ).toEqual([
+      'for package in "$RUNNER_TEMP"/signing/*.app.tar.gz "$RUNNER_TEMP"/signing/*-setup.exe; do',
+      'conduit/src-tauri/target/debug/examples/release_sign "${GITHUB_REF_NAME#conduit-v}" "$package"',
+      'done',
+    ])
+
+    expect(realWorkflow).not.toMatch(/tauri-apps|cargo tauri|signer sign|npm |npx/)
+  })
+
+  test('signs the two packages with this version, and stops at the first that fails', () => {
+    const sign = steps(publish).find(({ name }) => {
+      return name === 'Sign'
+    })
+    const dir = mkdtempSync(join(tmpdir(), 'conduit-sign-'))
+    const signer = join(dir, 'conduit/src-tauri/target/debug/examples/release_sign')
+    const names = [macosPackage, windowsPackage, dmg]
+
+    try {
+      mkdirSync(join(signer, '..'), { recursive: true })
+      mkdirSync(join(dir, 'signing'))
+      writeFileSync(signer, '#!/bin/sh\necho "$1 ${2##*/}"\ntest "${2##*/}" != "$FAILS"\n', { mode: 0o755 })
+
+      for (const name of names) {
+        writeFileSync(join(dir, 'signing', name), '')
+      }
+
+      const run = (FAILS: string) => {
+        const { exitCode, stdout } = Bun.spawnSync({
+          cmd: ['/bin/bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', String(sign?.run)],
+          cwd: dir,
+          env: { FAILS, GITHUB_REF_NAME: 'conduit-v0.1.17', PATH: '/usr/bin:/bin', RUNNER_TEMP: dir },
+        })
+
+        return [exitCode, stdout.toString()]
+      }
+
+      expect(run('')).toEqual([0, `0.1.17 ${macosPackage}\n0.1.17 ${windowsPackage}\n`])
+      expect(run(macosPackage)).toEqual([1, `0.1.17 ${macosPackage}\n`])
+    } finally {
+      rmSync(dir, { recursive: true })
+    }
+  })
+
   test('goes in order, with nothing that runs after a failure', () => {
     expect(
       steps(publish).map(({ name }) => {
@@ -1492,8 +1566,7 @@ describe('release workflow', () => {
       'Checkout code',
       'Install Rust stable',
       'Install Bun',
-      'Build the release preflight',
-      'Install the signer',
+      'Build the signer and the release preflight',
       'Receive the macOS packages',
       'Receive the Windows package',
       'Check what was received',
@@ -1539,61 +1612,17 @@ describe('release workflow', () => {
     })
   }
 
-  describe('the packages made without Tauri', () => {
-    const macosTrials = ['Test what makes the macOS packages without Tauri', "Compare them with the ones of Tauri's CLI"]
-    const windowsTrials = [
-      'Test what makes the Windows installer without Tauri',
-      'Get NSIS',
-      "Make the Windows installer without Tauri's CLI, and check it",
-    ]
-    const trials = [...macosTrials, ...windowsTrials]
+  describe('the packages', () => {
+    const before = ['Checkout code', 'Install Rust stable', 'Fix cargo PATH', 'Install Bun']
+    const made = [...before, 'Test what makes and checks the packages', 'Compile Conduit']
+    const stepsOf = {
+      macos: [...made, 'Make the macOS packages', 'Check the packages'],
+      windows: [...made, 'Get NSIS', 'Make the Windows installer', 'Check the packages'],
+    }
 
-    test('are only tried in a push to `main`, each in its system', () => {
-      expect(on('macos', 'push', 'refs/heads/main').slice(-3)).toEqual(['Check the packages', ...macosTrials])
-      expect(on('windows', 'push', 'refs/heads/main').slice(-4)).toEqual(['Check the packages', ...windowsTrials])
-
-      for (const [system, event, ref] of [
-        ['macos', 'push', 'refs/heads/other'],
-        ['windows', 'push', 'refs/heads/other'],
-        ['windows', 'pull_request', 'refs/pull/1/merge'],
-        ['macos', 'pull_request', 'refs/pull/1/merge'],
-        ['macos', 'push', 'refs/tags/conduit-v9.9.9'],
-        ['macos', 'push', 'refs/tags/main'],
-        ['windows', 'push', 'refs/tags/conduit-v9.9.9'],
-      ] as const) {
-        const names = on(system, event, ref)
-
-        expect(names).toContain('Check the packages')
-
-        expect(
-          names.filter((name) => {
-            return trials.includes(name)
-          }),
-        ).toEqual([])
-      }
-    })
-
-    test('leave a tag as it was', () => {
-      const made = [
-        'Checkout code',
-        'Install Rust stable',
-        'Fix cargo PATH',
-        'Install pnpm',
-        'Install Node.js',
-        'Install Bun',
-        'Test the check of the packages',
-        'Compile Conduit',
-        'Bundle it',
-      ]
-
-      expect(on('macos', 'push', 'refs/tags/conduit-v9.9.9')).toEqual([...made, 'Check the packages', 'Hand them over'])
-
-      expect(on('windows', 'push', 'refs/tags/conduit-v9.9.9')).toEqual([
-        ...made,
-        'Check what the installer does first, and that it brings no WebView2',
-        'Check the packages',
-        'Hand them over',
-      ])
+    test.each(['macos', 'windows'] as const)('are made on %s for a tag as on `main`, and only handed over for a tag', (system) => {
+      expect(on(system, 'push', 'refs/heads/main')).toEqual(stepsOf[system])
+      expect(on(system, 'push', 'refs/tags/conduit-v9.9.9')).toEqual([...stepsOf[system], 'Hand them over'])
 
       expect(making.outputs).toEqual({
         macos: '${{ steps.check.outputs.macos }}',
@@ -1601,42 +1630,35 @@ describe('release workflow', () => {
       })
     })
 
-    test('come last, in a directory of their own, from the same executable, and give nothing to anyone', () => {
-      const found = steps(making).slice(-trials.length)
-
-      expect(
-        found.map((step) => {
-          return [step.name, Object.keys(step)]
-        }),
-      ).toEqual(
-        trials.map((name) => {
-          return [name, ['name', 'if', 'run']]
+    test('come from the executable that was compiled, with no tool but the official NSIS', () => {
+      const commands = Object.fromEntries(
+        steps(making).map((step) => {
+          return [step.name, commandsOf(step)]
         }),
       )
 
-      expect(found[0]?.run).toBe('bun test ../scripts/release-conduit-packages-macos.test.ts')
-
-      expect(commandsOf(found[1])).toEqual([
-        'bun ../scripts/release-conduit-packages-macos.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial"',
-        'bun ../scripts/release-conduit-packages-trial.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "src-tauri/target/$TARGET/release/bundle" "$RUNNER_TEMP/trial"',
+      expect(commands['Test what makes and checks the packages']).toEqual([
+        'bun test ../scripts/release-conduit-packages.test.ts ../scripts/release-conduit-packages-minimum.test.ts "../scripts/release-conduit-packages-$SYSTEM.test.ts"',
       ])
 
-      expect(found[2]?.run).toBe('bun test ../scripts/release-conduit-packages-windows.test.ts')
-
-      // Nothing is unpacked before its hash is checked
-      expect(commandsOf(found[3])).toEqual([
-        'mkdir "$RUNNER_TEMP/nsis"',
-        'cd "$RUNNER_TEMP/nsis"',
-        "curl -fsSL --proto '=https' --retry 3 -o nsis.zip https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13.zip/download",
-        'echo "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8  nsis.zip" | sha256sum --check --strict -',
-        '7z x nsis.zip',
+      expect(commands['Make the macOS packages']).toEqual([
+        'bun ../scripts/release-conduit-packages-macos.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/bundle"',
       ])
 
-      // Without a directory to hand over, which would say outputs
-      expect(commandsOf(found[4])).toEqual([
-        'bun ../scripts/release-conduit-packages-windows.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial" "$RUNNER_TEMP/nsis/nsis-3.13/Bin/makensis.exe"',
-        'bun ../scripts/release-conduit-packages.ts windows "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial"',
+      // The script that takes it unpacks nothing before it checks its hash
+      expect(commands['Get NSIS']).toEqual([
+        `curl -fsSL --proto '=https' --retry 3 -o "$RUNNER_TEMP/nsis-3.13.zip" https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13.zip/download`,
       ])
+
+      expect(commands['Make the Windows installer']).toEqual([
+        'bun ../scripts/release-conduit-packages-windows.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/bundle" "$RUNNER_TEMP/nsis-3.13.zip"',
+      ])
+
+      expect(commands['Check the packages']).toEqual([
+        'bun ../scripts/release-conduit-packages.ts "$SYSTEM" "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/bundle" "$RUNNER_TEMP/handover"',
+      ])
+
+      expect(realBuild).not.toMatch(/tauri-apps|cargo tauri|pnpm|npm |npx/)
     })
   })
 })

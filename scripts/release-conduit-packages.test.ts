@@ -17,8 +17,9 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import config from '../conduit/src-tauri/tauri.conf.json'
+import config from '../conduit/src-tauri/app.json'
 
+import { readVersion, version } from './release-conduit-packages-utils.ts'
 import {
   checkApp,
   checkArchive,
@@ -35,7 +36,6 @@ import {
 } from './release-conduit-packages.ts'
 import { findUpdaterPackages } from './release-conduit-utils.ts'
 
-const { version } = config
 const executable = Buffer.from('compiled and the rest')
 const directories: string[] = []
 /** 0100000c, in decimal: the formatter and the linter want other letters */
@@ -104,16 +104,25 @@ test('Conduit has no webview, and is compiled for the macOS it says', () => {
 
   expect(readConduit('Cargo.lock')).toContain('name = "tao"')
 
-  expect(readConduit('.cargo/config.toml')).toContain(
-    `MACOSX_DEPLOYMENT_TARGET = "${config.bundle.macOS.minimumSystemVersion}"`,
-  )
+  expect(readConduit('.cargo/config.toml')).toContain(`MACOSX_DEPLOYMENT_TARGET = "${config.minimumMacos}"`)
+  expect(config.minimumMacos).toBe('14.0')
+})
 
-  expect(config.bundle.macOS.minimumSystemVersion).toBe('14.0')
+test('the packages have the version that Cargo compiles, of three numbers', () => {
+  expect(readVersion('[package]\nversion = "12.34.56"\n[dependencies]\nversion = "9"')).toBe('12.34.56')
 
-  expect(config.bundle.windows).toEqual({
-    nsis: { installerHooks: 'nsis/minimum-windows.nsh' },
-    webviewInstallMode: { type: 'skip' },
-  })
+  for (const wrong of [
+    '',
+    '[package]',
+    '[package]\n[dependencies]\nversion = "1.2.3"',
+    '[package]\nversion = "1.2"',
+    '[package]\nversion = "1.2.3-beta.1"',
+    '[package]\nversion.workspace = true',
+  ]) {
+    expect(() => {
+      readVersion(wrong)
+    }).toThrow('Cargo.toml has no version of three numbers')
+  }
 })
 
 /** One more library in a program of `machO` */
@@ -689,12 +698,20 @@ describe('the packages, from the jobs that make them to the one that signs them'
 // `plutil` and the modes are only there
 describe.if(process.platform === 'darwin')('the app', () => {
   const info = {
+    CFBundleDevelopmentRegion: 'English',
+    CFBundleDisplayName: 'Shoma Conduit',
     CFBundleExecutable: 'conduit',
     CFBundleIconFile: 'icon.icns',
     CFBundleIdentifier: 'com.shoma.conduit',
+    CFBundleInfoDictionaryVersion: '6.0',
+    CFBundleName: 'Shoma Conduit',
+    CFBundlePackageType: 'APPL',
     CFBundleShortVersionString: version,
     CFBundleVersion: version,
+    CSResourcesFileMapped: true,
     LSMinimumSystemVersion: '14.0',
+    LSRequiresCarbon: true,
+    NSHighResolutionCapable: true,
   }
 
   function makeApp(): string {
@@ -783,6 +800,31 @@ describe.if(process.platform === 'darwin')('the app', () => {
       const app = makeApp()
 
       change(app)
+
+      expect(() => {
+        checkApp(app, executable)
+      }).toThrow(error)
+    }
+  })
+
+  test('says the same 14 things in Info.plist, of the same types', () => {
+    expect(Object.keys(info)).toHaveLength(14)
+
+    for (const [error, values] of [
+      ...Object.keys(info).map((key) => {
+        return [`Info.plist: ${key} is undefined`, { ...info, [key]: undefined }] as const
+      }),
+      ...['CSResourcesFileMapped', 'LSRequiresCarbon', 'NSHighResolutionCapable'].flatMap((key) => {
+        return ['true', 1, false].map((value) => {
+          return [`Info.plist: ${key} is ${String(value)}`, { ...info, [key]: value }] as const
+        })
+      }),
+      ['Info.plist: LSMinimumSystemVersion is 14', { ...info, LSMinimumSystemVersion: 14 }],
+      ['what Info.plist has', { ...info, NSAppleEventsUsageDescription: '' }],
+    ] as const) {
+      const app = makeApp()
+
+      writeFileSync(join(app, 'Contents/Info.plist'), JSON.stringify(values))
 
       expect(() => {
         checkApp(app, executable)

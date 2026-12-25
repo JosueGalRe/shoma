@@ -137,16 +137,14 @@ const publishConcurrency = { 'cancel-in-progress': false, group: 'conduit-publis
 
 /** The matrix of `conduit-packages.yml`, as JSON, with its keys in this order */
 const releaseBuilds = [
-  '{"platform":"macos-latest","system":"macos","target":"aarch64-apple-darwin","bundles":"app,dmg","executable":"conduit"}',
-  '{"platform":"windows-latest","system":"windows","target":"x86_64-pc-windows-msvc","bundles":"nsis","executable":"conduit.exe"}',
+  '{"platform":"macos-latest","system":"macos","target":"aarch64-apple-darwin","executable":"conduit"}',
+  '{"platform":"windows-latest","system":"windows","target":"x86_64-pc-windows-msvc","executable":"conduit.exe"}',
 ]
 
 const releaseSteps = (version: string): string[] => [
-  `Update conduit/package.json to ${version}`,
   `Update conduit/src-tauri/Cargo.toml to ${version}`,
-  `Update conduit/src-tauri/tauri.conf.json to ${version}`,
   `Insert generated changelog entry in conduit/CHANGELOG.md`,
-  'Run pnpm exec vp fmt conduit/src-tauri/tauri.conf.json conduit/CHANGELOG.md',
+  'Run pnpm exec vp fmt conduit/CHANGELOG.md',
   'Run cargo update -w in conduit/src-tauri',
   ...localChecks.map((check) => `Run ${check}`),
   `Commit chore(conduit): release v${version}`,
@@ -282,7 +280,6 @@ const createReleasePlan = (bump: VersionBump, deps: ReleaseCliDeps): ReleasePlan
 
   ensureTargetTagAbsent(deps, nextTag)
   ensureWorkflow(deps)
-  ensureUpdaterArtifacts(deps)
 
   const commits = readCommitsSince(deps, latestTag)
   const groups = groupChangelogCommits(filterConduitCommits(commits, latestTag))
@@ -302,7 +299,7 @@ const executeRelease = (plan: ReleasePlan, deps: ReleaseCliDeps): void => {
   applyVersionFileUpdates(plan.nextVersion, deps)
   deps.writeText('conduit/CHANGELOG.md', insertChangelogEntry(deps.readText('conduit/CHANGELOG.md'), plan.changelogEntry))
 
-  runReleaseCommand(deps, 'pnpm', ['exec', 'vp', 'fmt', 'conduit/src-tauri/tauri.conf.json', 'conduit/CHANGELOG.md'], 'pnpm exec vp fmt conduit/src-tauri/tauri.conf.json conduit/CHANGELOG.md')
+  runReleaseCommand(deps, 'pnpm', ['exec', 'vp', 'fmt', 'conduit/CHANGELOG.md'], 'pnpm exec vp fmt conduit/CHANGELOG.md')
   runReleaseCommand(deps, 'cargo', ['update', '-w'], 'cargo update -w', { cwd: 'conduit/src-tauri' })
 
   for (const check of releaseCheckCommands) {
@@ -315,9 +312,7 @@ const executeRelease = (plan: ReleasePlan, deps: ReleaseCliDeps): void => {
     'git',
     [
       'add',
-      'conduit/package.json',
       'conduit/src-tauri/Cargo.toml',
-      'conduit/src-tauri/tauri.conf.json',
       'conduit/CHANGELOG.md',
       'conduit/src-tauri/Cargo.lock',
     ],
@@ -821,7 +816,7 @@ const ensureWorkflow = (deps: ReleaseCliDeps): void => {
       new Set(releaseBuilds),
     )
   ) {
-    throw new CliError('Conduit release matrix must be exactly macOS arm64 plus Windows x64 NSIS')
+    throw new CliError('Conduit release matrix must be exactly macOS arm64 plus Windows x64')
   }
 }
 
@@ -829,15 +824,6 @@ const readPath = (value: unknown, keys: string[]): unknown => {
   return keys.reduce((current, key) => {
     return isRecord(current) ? current[key] : undefined
   }, value)
-}
-
-const ensureUpdaterArtifacts = (deps: ReleaseCliDeps): void => {
-  const path = 'conduit/src-tauri/tauri.conf.json'
-  const tauriConfig: unknown = JSON.parse(deps.readText(path))
-
-  if (!isRecord(tauriConfig) || !isRecord(tauriConfig.bundle) || tauriConfig.bundle.createUpdaterArtifacts !== true) {
-    throw new CliError(`${path} must set bundle.createUpdaterArtifacts to true`)
-  }
 }
 
 const readCommitsSince = (deps: ReleaseCliDeps, latestTag: string): CommitInfo[] => {

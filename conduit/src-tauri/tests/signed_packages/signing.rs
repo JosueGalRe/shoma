@@ -55,12 +55,12 @@ fn signed(keys: &Keys, version: &str, package: &Path) -> String {
 fn updater(public: &str) -> Updater {
     let mut updater = Updater::new().unwrap();
     updater.config = serde_json::from_value(json!({
-        "productName": "Shoma Conduit",
-        "version": "9.9.9",
+        "name": "Shoma Conduit",
         "identifier": "com.shoma.conduit",
-        "plugins": { "updater": { "pubkey": public, "endpoints": ["https://example.com"] } },
+        "updater": { "key": public, "url": "https://example.com" },
     }))
     .unwrap();
+    updater.version = "9.9.9".parse().unwrap();
 
     updater
 }
@@ -112,7 +112,8 @@ fn the_preflight_takes_only_what_was_signed_for_this_release() {
     refused(public, &mac, &windows, "verification failed");
 }
 
-/// Byte by byte but for the signatures, the moment and the key: what `cargo tauri signer sign --app-version` writes
+/// Byte by byte but for the signatures, the moment and the key: what `tauri signer sign --app-version` wrote, which is what
+/// 0.3.0 reads
 #[test]
 fn it_writes_what_tauri_does() {
     let dir = tempdir().unwrap();

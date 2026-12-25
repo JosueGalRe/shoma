@@ -10,7 +10,9 @@ on:
       - '.github/workflows/conduit-packages.yml'
       - 'scripts/release-conduit-packages*'
       - 'conduit/src-tauri/build.rs'
-      - 'conduit/src-tauri/tauri.conf.json'
+      - 'conduit/src-tauri/app.json'
+      # With the version of the packages
+      - 'conduit/src-tauri/Cargo.toml'
       - 'conduit/src-tauri/windows-app-manifest.xml'
       - 'conduit/src-tauri/.cargo/**'
       - 'conduit/src-tauri/nsis/**'
@@ -26,7 +28,6 @@ permissions:
   contents: read
 
 env:
-  # Also what keeps the bundler from asking Finder to arrange the disk image
   CI: true
   LEYLINE_HUB_HTTP_URL: https://api.shoma.lol
   LEYLINE_HUB_WS_URL: wss://api.shoma.lol
@@ -43,12 +44,10 @@ jobs:
           - platform: macos-latest
             system: macos
             target: aarch64-apple-darwin
-            bundles: app,dmg
             executable: conduit
           - platform: windows-latest
             system: windows
             target: x86_64-pc-windows-msvc
-            bundles: nsis
             executable: conduit.exe
     # Each job of the matrix sets only its own
     outputs:
@@ -59,7 +58,6 @@ jobs:
       AWS_LC_SYS_PREBUILT_NASM: 1
       SYSTEM: ${{ matrix.system }}
       TARGET: ${{ matrix.target }}
-      BUNDLES: ${{ matrix.bundles }}
       EXECUTABLE: ${{ matrix.executable }}
     defaults:
       run:
@@ -81,19 +79,13 @@ jobs:
           CARGO_BIN="$(dirname "$(rustup which cargo)")"
           echo "$CARGO_BIN" >> "$GITHUB_PATH"
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Install Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Test the check of the packages
-        run: bun test ../scripts/release-conduit-packages.test.ts ../scripts/release-conduit-packages-minimum.test.ts
+      - name: Test what makes and checks the packages
+        run: |
+          bun test ../scripts/release-conduit-packages.test.ts ../scripts/release-conduit-packages-minimum.test.ts \
+            "../scripts/release-conduit-packages-$SYSTEM.test.ts"
 
       # Without a cache or anything already compiled. With the signal, `build.rs` refuses the fixtures. In `src-tauri`, where
       # Cargo reads the macOS it's for.
@@ -107,21 +99,28 @@ jobs:
           mkdir "$RUNNER_TEMP/compiled"
           cp "target/$TARGET/release/$EXECUTABLE" "$RUNNER_TEMP/compiled/$EXECUTABLE"
 
-      # Tauri's CLI is only a tool: nothing of it is in Conduit. `-vv` is for `makensis`.
-      - name: Bundle it
-        run: |
-          pnpm dlx @tauri-apps/cli@2.13.0 bundle -vv --no-sign --target "$TARGET" --bundles "$BUNDLES" |
-            tee "$RUNNER_TEMP/bundle.log"
+      - name: Make the macOS packages
+        if: matrix.system == 'macos'
+        run: bun ../scripts/release-conduit-packages-macos.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/bundle"
 
-      - name: Check what the installer does first, and that it brings no WebView2
+      # What makes the installer checks its hash before it unpacks or runs anything of it
+      - name: Get NSIS
         if: matrix.system == 'windows'
-        run: bun ../scripts/release-conduit-packages-minimum.ts "$RUNNER_TEMP/bundle.log"
+        run: |
+          curl -fsSL --proto '=https' --retry 3 -o "$RUNNER_TEMP/nsis-3.13.zip" \
+            https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13.zip/download
+
+      - name: Make the Windows installer
+        if: matrix.system == 'windows'
+        run: |
+          bun ../scripts/release-conduit-packages-windows.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/bundle" \
+            "$RUNNER_TEMP/nsis-3.13.zip"
 
       - name: Check the packages
         id: check
         run: |
-          bun ../scripts/release-conduit-packages.ts "$SYSTEM" "$RUNNER_TEMP/compiled/$EXECUTABLE" \
-            "src-tauri/target/$TARGET/release/bundle" "$RUNNER_TEMP/handover"
+          bun ../scripts/release-conduit-packages.ts "$SYSTEM" "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/bundle" \
+            "$RUNNER_TEMP/handover"
 
       - name: Hand them over
         if: github.ref_type == 'tag'
@@ -132,38 +131,3 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-
-      # Only in `main`, and after all the rest: the packages made without Tauri's CLI, from the same executable. Nothing
-      # takes them from here.
-      - name: Test what makes the macOS packages without Tauri
-        if: matrix.system == 'macos' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: bun test ../scripts/release-conduit-packages-macos.test.ts
-
-      - name: Compare them with the ones of Tauri's CLI
-        if: matrix.system == 'macos' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          bun ../scripts/release-conduit-packages-macos.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial"
-          bun ../scripts/release-conduit-packages-trial.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" \
-            "src-tauri/target/$TARGET/release/bundle" "$RUNNER_TEMP/trial"
-
-      - name: Test what makes the Windows installer without Tauri
-        if: matrix.system == 'windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: bun test ../scripts/release-conduit-packages-windows.test.ts
-
-      # The official one, in a directory of its own. Nothing of it is run or unpacked before its hash is checked.
-      - name: Get NSIS
-        if: matrix.system == 'windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          mkdir "$RUNNER_TEMP/nsis"
-          cd "$RUNNER_TEMP/nsis"
-          curl -fsSL --proto '=https' --retry 3 -o nsis.zip \
-            https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13.zip/download
-          echo "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8  nsis.zip" | sha256sum --check --strict -
-          7z x nsis.zip
-
-      - name: Make the Windows installer without Tauri's CLI, and check it
-        if: matrix.system == 'windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          bun ../scripts/release-conduit-packages-windows.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial" \
-            "$RUNNER_TEMP/nsis/nsis-3.13/Bin/makensis.exe"
-          bun ../scripts/release-conduit-packages.ts windows "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial"

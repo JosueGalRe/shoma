@@ -1,7 +1,7 @@
 /**
  * Whether the packages have the very Conduit that was compiled, and it's the one a release needs. It only reads: nothing
- * is installed or opened, and the disk image is mounted read-only. Signatures are for `release_preflight`, and what's
- * compiled in it for `build.rs`, with `CONDUIT_NATIVE_PACKAGE`.
+ * is installed or opened, and a copy of the disk image is mounted read-only. Signatures are for `release_preflight`, and
+ * what's compiled in it for `build.rs`, with `CONDUIT_NATIVE_PACKAGE`.
  *
  * `bun scripts/release-conduit-packages.ts <macos | windows> <executable> <bundle directory>`, with a copy of the
  * executable from before it was bundled, which the bundler must leave as it was.
@@ -11,16 +11,25 @@
  * <directory>` is for who signs them: with both outputs in `MACOS` and `WINDOWS`, and what each job left in `macos` and
  * `windows` of the downloads, it puts the three together in a new directory if they're those, from this same commit.
  */
-import { createHash } from 'node:crypto'
-import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import {
+  appendFileSync,
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import config from '../conduit/src-tauri/tauri.conf.json'
+import config from '../conduit/src-tauri/app.json'
 
+import { readValue, withImage, withVolume } from './release-conduit-packages-image.ts'
+import { check, checkSame, checkValues, run, sha256, version, withDirectory } from './release-conduit-packages-utils.ts'
 import { parseConduitTag, publishedNames } from './release-conduit-utils.ts'
 
-const { identifier, productName, version } = config
+const { identifier, minimumMacos, name: productName } = config
 
 export const appName = `${productName}.app`
 
@@ -48,7 +57,7 @@ interface Handover {
   readonly target: string | undefined
 }
 
-const minimumMacos = config.bundle.macOS.minimumSystemVersion
+const icon = join(import.meta.dir, '../conduit/src-tauri/icons/icon.icns')
 
 /** `desktop::ICON`: without it neither the window nor the tray open */
 const windowsIcon = 32_512
@@ -96,22 +105,28 @@ export function checkApp(app: string, executable: Buffer): void {
     'what the app has',
   )
 
-  checkValues(
-    run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')]).toString(),
-    {
-      CFBundleExecutable: 'conduit',
-      CFBundleIconFile: 'icon.icns',
-      CFBundleIdentifier: identifier,
-      CFBundleShortVersionString: version,
-      CFBundleVersion: version,
-      LSMinimumSystemVersion: minimumMacos,
-    },
-    'Info.plist',
-  )
+  const info = run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')]).toString()
+  const values = {
+    CFBundleDevelopmentRegion: 'English',
+    CFBundleDisplayName: productName,
+    CFBundleExecutable: 'conduit',
+    CFBundleIconFile: 'icon.icns',
+    CFBundleIdentifier: identifier,
+    CFBundleInfoDictionaryVersion: '6.0',
+    CFBundleName: productName,
+    CFBundlePackageType: 'APPL',
+    CFBundleShortVersionString: version,
+    CFBundleVersion: version,
+    CSResourcesFileMapped: true,
+    LSMinimumSystemVersion: minimumMacos,
+    LSRequiresCarbon: true,
+    NSHighResolutionCapable: true,
+  }
 
-  const icon = readFileSync(join(import.meta.dir, '../conduit/src-tauri/icons/icon.icns'))
+  checkValues(info, values, 'Info.plist')
+  checkSame(Object.keys(JSON.parse(info)), Object.keys(values), 'what Info.plist has')
 
-  check(readFileSync(join(app, 'Contents/Resources/icon.icns')).equals(icon), "the app's icon is another one")
+  check(readFileSync(join(app, 'Contents/Resources/icon.icns')).equals(readFileSync(icon)), "the app's icon is another one")
   checkExecutable(readFileSync(join(app, 'Contents/MacOS/conduit')), executable)
 }
 
@@ -380,30 +395,106 @@ export function checkDigests(system: System, handover: string, files: [string, B
   check(found === expected, `${names.join(' and ')}: ${found}, but the ${system} job made ${expected}`)
 }
 
+/** The `tar` of macOS takes `._*` files for attributes and doesn't list them, but the updaters extract them as any other */
+export function checkNoAttributes(archive: string): void {
+  const list = run('tar', ['--options', 'tar:!mac-ext', '-tzf', archive]).toString().trim().split('\n')
+  const attributes = list.filter((path) => {
+    return /(?:^|\/)\._/.test(path)
+  })
+
+  checkSame(attributes, [], 'the attributes in the package')
+}
+
+/**
+ * With its empty `no_log`, macOS writes nothing else there: neither what changed nor an identifier of the volume. Only the
+ * metadata is looked at, as anything else there may say something of who made it: it isn't read, nor said.
+ */
+export function checkEvents(volume: string): void {
+  const directory = join(volume, '.fseventsd')
+  const events = lstatSync(directory, { throwIfNoEntry: false })
+  const isOwn = events?.isDirectory() === true && (events.mode & 0o7777) === 0o700
+  const mark = isOwn && Bun.deepEquals(readdirSync(directory), ['no_log']) ? lstatSync(join(directory, 'no_log')) : undefined
+
+  check(
+    mark?.isFile() === true && (mark.mode & 0o7777) === 0o600 && mark.size === 0,
+    "the disk image's .fseventsd has to be a directory (700) with only an empty no_log (600)",
+  )
+}
+
+/** One of the files or links of the disk image, without going through it */
+function describeEntry(volume: string, name: string): string {
+  const file = join(volume, name)
+  const entry = lstatSync(file)
+
+  if (entry.isSymbolicLink()) {
+    return `${name} link ${readlinkSync(file)}`
+  }
+
+  check(entry.isFile(), `${name} is something else`)
+
+  return `${name} file ${(entry.mode & 0o7777).toString(8)} ${sha256(readFileSync(file))}`
+}
+
+/** What the disk image shows in Finder, and nothing that the computer that made it left there */
+function checkVolume(volume: string, executable: Buffer): void {
+  checkEvents(volume)
+
+  const own = ['.VolumeIcon.icns', 'Applications']
+  const isOnlyOurs = Bun.deepEquals(readdirSync(volume).toSorted(), [...own, '.fseventsd', appName].toSorted())
+
+  // Whatever else there is, it isn't read either
+  check(isOnlyOurs, 'what the disk image has with the app: something is missing, or there is something else')
+
+  const info = run('diskutil', ['info', '-plist', volume])
+  const mode = (lstatSync(volume).mode & 0o7777).toString(8)
+
+  checkApp(join(volume, appName), executable)
+
+  checkSame(
+    [
+      `. directory ${mode}`,
+      ...own.map((name) => {
+        return describeEntry(volume, name)
+      }),
+      `has its icon: ${run('GetFileInfo', ['-ac', volume]).toString().trim()}`,
+      // The last one also says whether it has a journal
+      ...['VolumeName', 'FilesystemType', 'FilesystemName'].map((key) => {
+        return `${key}: ${readValue(info, key) ?? 'unknown'}`
+      }),
+    ],
+    [
+      '. directory 755',
+      `.VolumeIcon.icns file 644 ${sha256(readFileSync(icon))}`,
+      'Applications link /Applications',
+      'FilesystemName: HFS+',
+      'FilesystemType: hfs',
+      `VolumeName: ${productName}`,
+      'has its icon: 1',
+    ],
+    'what the disk image has with the app',
+  )
+}
+
 function checkMacos(bundle: string, executable: Buffer): void {
+  const [image, archive] = packageNames.macos
+
   checkMachO(executable)
-  checkArchive(join(bundle, 'macos', `${appName}.tar.gz`), executable)
+  checkArchive(join(bundle, archive), executable)
+  checkNoAttributes(join(bundle, archive))
 
-  withDirectory((directory) => {
-    const volume = join(directory, 'volume')
+  const format = run('hdiutil', ['imageinfo', '-format', join(bundle, image)])
+    .toString()
+    .trim()
 
-    mkdirSync(volume)
+  check(format === 'UDZO', `${image} is ${format}, not UDZO`)
 
-    run('hdiutil', [
-      'attach',
-      '-readonly',
-      '-nobrowse',
-      '-noautoopen',
-      '-mountpoint',
-      volume,
-      join(bundle, 'dmg', `${productName}_${version}_aarch64.dmg`),
-    ])
+  // A copy, as somebody may have the package itself attached
+  withImage((copy) => {
+    copyFileSync(join(bundle, image), copy)
 
-    try {
-      checkApp(join(volume, appName), executable)
-    } finally {
-      run('hdiutil', ['detach', '-force', volume])
-    }
+    withVolume(copy, '-readonly', (volume) => {
+      checkVolume(volume, executable)
+    })
   })
 }
 
@@ -426,50 +517,6 @@ function checkWindows(bundle: string, path: string, executable: Buffer): void {
   checkVersions(readVersions(path), 'the executable')
   checkNeeds(executable)
   checkExecutable(run('7z', ['e', '-so', installer, 'conduit.exe']), executable)
-}
-
-export function check(condition: boolean, error: string): asserts condition {
-  if (!condition) {
-    throw new Error(error)
-  }
-}
-
-export function checkSame(found: string[], expected: string[], what: string): void {
-  const [left, right] = [found.toSorted(), expected.toSorted()]
-
-  check(Bun.deepEquals(left, right), `${what}: ${JSON.stringify(left)}. Expected: ${JSON.stringify(right)}`)
-}
-
-export function checkValues(json: string, expected: Record<string, boolean | string>, what: string): void {
-  const values: unknown = JSON.parse(json)
-
-  for (const [key, value] of Object.entries(expected)) {
-    const found: unknown = typeof values === 'object' && values !== null ? Reflect.get(values, key) : undefined
-
-    check(found === value, `${what}: ${key} is ${String(found)}, not ${String(value)}`)
-  }
-}
-
-function sha256(bytes: Buffer): string {
-  return createHash('sha256').update(bytes).digest('hex')
-}
-
-export function run(command: string, args: string[], env: Record<string, string> = {}): Buffer {
-  const { exitCode, stderr, stdout } = Bun.spawnSync([command, ...args], { env: { ...process.env, ...env } })
-
-  check(exitCode === 0, `${command} ended with ${exitCode}: ${stderr.toString()}`)
-
-  return stdout
-}
-
-export function withDirectory(work: (directory: string) => void): void {
-  const directory = mkdtempSync(join(tmpdir(), 'conduit-package-'))
-
-  try {
-    work(directory)
-  } finally {
-    rmSync(directory, { recursive: true })
-  }
 }
 
 export function headCommit(): string {
