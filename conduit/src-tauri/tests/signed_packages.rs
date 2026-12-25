@@ -11,6 +11,12 @@ mod updater;
 #[path = "../examples/release_preflight/check.rs"]
 mod release_preflight;
 
+#[allow(dead_code, reason = "the tests have a `main` of their own")]
+#[path = "../examples/release_sign.rs"]
+mod release_sign;
+#[path = "signed_packages/signing.rs"]
+mod signing;
+
 /// Windows's installer has its own place
 #[test]
 fn on_macos_a_build_isnt_replaced() {

@@ -38,7 +38,8 @@ conduit/
 │   │       ├── hub.rs        # Rift hub WebSocket client
 │   │       └── mod.rs        # Rift module exports
 │   ├── examples/
-│   │   └── release_preflight/ # Checks the finished packages and `latest.json` before publishing them
+│   │   ├── release_preflight/ # Checks the finished packages and `latest.json` before publishing them
+│   │   └── release_sign.rs  # Signs a package as Tauri's CLI does. No workflow uses it yet
 │   ├── tests/
 │   │   ├── close_menu.rs     # Menu bar on macOS (AppKit, only in a macOS guest)
 │   │   ├── desktop.rs        # The app's window, requests and end, with a window that isn't there
@@ -128,6 +129,7 @@ cargo run -- --leyline-http-url http://localhost:51001 --leyline-ws-url ws://loc
   - Windows: `ShellExecuteW` opens the installer with `/P /UPDATE /R /ARGS` and Conduit's own arguments, and only then does the process end (`System::restart`). If it doesn't open, Conduit goes on as it was and the dialog says it failed.
   - The tests' packages are text, built in `updater/testing.rs`, so there's no binary in the repo. The key that signed them was thrown away. To change one, write `app()` and `SETUP` to a temporary directory from a throwaway test, make a new key there with `cargo tauri signer generate`, sign both (`--app-version 9.9.9`, and `SETUP` also without it), copy the public key and the three signatures decoded from base64, and delete the directory.
   - Before publishing: `cargo run --locked --example release_preflight -- <tag> <directory>`, with the two packages and `latest.json` under their published names. It fails unless the updater itself would take both: same `Manifest`, same `verify`, and the key and the version of `tauri.conf.json`, built in. It's an example so that the app doesn't have it, and it has no way around the key: don't give it one. The names, addresses and `.sig` files are for `scripts/release-conduit-utils.ts`. Its tests run in `signed_packages`, on macOS.
+  - `release_sign <version> <package>` writes the same `.sig` as `cargo tauri signer sign --app-version`, never over another one. The release still signs with Tauri's CLI. It takes the key and its password only from `TAURI_SIGNING_PRIVATE_KEY` (its text, not a path) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, which has to be set even if it's empty. Build it without them and run the executable: `cargo run` would give them to every build script. `minisign` is only a development dependency: the app must not be able to sign. Its tests (`tests/signed_packages/signing.rs`) make new keys each time, and none is stored.
   - The updater uses no proxy in the tests, so they only talk to their own server.
   - On Windows run the updater's tests alone: `cargo test --test signed_packages`. Keep that name: as `updater` it ended with error 740 (it needs elevation) in the Windows x64 guest, and as `signed_packages` it runs there as a standard user. They have no NSH in them, need no network and install nothing.
 - Keys that aren't Return, Space or Tab: `on_key_with` with `for_focus`, bound while the element has the focus. NSH's `on_key_down` compiles, but its headless driver sends it only as Linux.

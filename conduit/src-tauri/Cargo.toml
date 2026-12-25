@@ -75,9 +75,12 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
+# Only for `release_sign` and its tests: the app verifies, and never signs
+minisign = "=0.10.0"
 # pkcs1v15 only for the test that checks OAEP decryption rejects PKCS#1 v1.5 ciphertext
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 rqrr = { version = "0.9", default-features = false }
+semver = "1"
 tempfile = "3"
 tokio-test = "0.4"
 

@@ -145,3 +145,25 @@ jobs:
           bun ../scripts/release-conduit-packages-macos.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial"
           bun ../scripts/release-conduit-packages-trial.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" \
             "src-tauri/target/$TARGET/release/bundle" "$RUNNER_TEMP/trial"
+
+      - name: Test what makes the Windows installer without Tauri
+        if: matrix.system == 'windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: bun test ../scripts/release-conduit-packages-windows.test.ts
+
+      # The official one, in a directory of its own. Nothing of it is run or unpacked before its hash is checked.
+      - name: Get NSIS
+        if: matrix.system == 'windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir "$RUNNER_TEMP/nsis"
+          cd "$RUNNER_TEMP/nsis"
+          curl -fsSL --proto '=https' --retry 3 -o nsis.zip \
+            https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13.zip/download
+          echo "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8  nsis.zip" | sha256sum --check --strict -
+          7z x nsis.zip
+
+      - name: Make the Windows installer without Tauri's CLI, and check it
+        if: matrix.system == 'windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          bun ../scripts/release-conduit-packages-windows.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial" \
+            "$RUNNER_TEMP/nsis/nsis-3.13/Bin/makensis.exe"
+          bun ../scripts/release-conduit-packages.ts windows "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial"

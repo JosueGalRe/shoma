@@ -5,10 +5,10 @@
  * `bun scripts/release-conduit-packages-trial.ts <executable> <bundle directory of the CLI> <the other one>`
  */
 import { createHash } from 'node:crypto'
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
+import { copyFileSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { checkNoAttributes, withVolume } from './release-conduit-packages-macos.ts'
+import { checkNoAttributes, readValue, withImage, withVolume } from './release-conduit-packages-macos.ts'
 import {
   appName,
   check,
@@ -72,14 +72,21 @@ function list(root: string, directory = ''): string[] {
   })
 }
 
-/** What Finder shows of it */
+/** What Finder shows of it, and what it's made of. What the system doesn't say is an error, not a value to compare. */
 function describeVolume(volume: string): string[] {
-  const said = run('diskutil', ['info', volume]).toString()
+  const info = run('diskutil', ['info', '-plist', volume])
+  const mode = (lstatSync(volume).mode & 0o7777).toString(8)
 
   return [
+    `. directory ${mode}`,
     `has its icon: ${run('GetFileInfo', ['-ac', volume]).toString().trim()}`,
-    ...['Volume Name', 'File System Personality'].map((name) => {
-      return `${name}: ${new RegExp(String.raw`^\s*${name}:\s*(.+?)\s*$`, 'm').exec(said)?.[1] ?? 'unknown'}`
+    // The last one also says whether it has a journal
+    ...['VolumeName', 'FilesystemType', 'FilesystemName'].map((key) => {
+      const value = readValue(info, key)
+
+      check(value !== undefined && value !== '', `diskutil doesn't say the ${key} of ${volume}`)
+
+      return `${key}: ${value}`
     }),
   ]
 }
@@ -101,19 +108,31 @@ function look(bundle: string, executable: Buffer): Contents {
     unpacked.push(...list(directory))
   })
 
-  withVolume(join(bundle, image), '-readonly', (mounted) => {
-    checkApp(join(mounted, appName), executable)
-    volume.push(...list(mounted), ...describeVolume(mounted))
+  const format = run('hdiutil', ['imageinfo', '-format', join(bundle, image)])
+    .toString()
+    .trim()
+
+  check(format === 'UDZO', `${image} is ${format}, not UDZO`)
+
+  // A copy, as somebody may have the package itself attached
+  withImage((copy) => {
+    copyFileSync(join(bundle, image), copy)
+
+    withVolume(copy, '-readonly', (mounted) => {
+      checkApp(join(mounted, appName), executable)
+      volume.push(...list(mounted), ...describeVolume(mounted))
+    })
   })
 
   checkSame(
     volume.filter((line) => {
-      return !line.startsWith(appName) && !line.startsWith('File System')
+      return !/^(?:\. directory|FilesystemName:)/.test(line) && !line.startsWith(appName)
     }),
     [
       `.VolumeIcon.icns file 644 ${sha256(icon)}`,
       'Applications link /Applications',
-      'Volume Name: Shoma Conduit',
+      'FilesystemType: hfs',
+      'VolumeName: Shoma Conduit',
       'has its icon: 1',
     ],
     'what the disk image has with the app',
@@ -132,13 +151,6 @@ export function checkTrial(path: string, reference: string, trial: string): void
 
   for (const what of ['app', 'archive', 'volume'] as const) {
     checkSame(found[what], expected[what], `the ${what} made without Tauri's CLI`)
-  }
-
-  // Neither the ones just mounted, nor the one that's written to make an image
-  const mounted = run('hdiutil', ['info']).toString()
-
-  for (const image of ['/writable.dmg', packageNames.macos[0]]) {
-    check(!mounted.includes(image), `${image} is still attached`)
   }
 
   console.log(`${sha256(executable)}: both ways make the same three packages of it`)

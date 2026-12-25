@@ -1338,6 +1338,14 @@ const preflight = ({ build, workflow }: { build?: unknown; workflow?: unknown })
   return exitCode === 0 ? 'ok' : output
 }
 
+/** What a step runs, with each command in a line */
+function commandsOf(step?: Record<string, unknown>): string[] {
+  return String(step?.run)
+    .replaceAll(/\\\n */g, '')
+    .trim()
+    .split('\n')
+}
+
 describe('release workflow', () => {
   const workflow = record(Bun.YAML.parse(realWorkflow))
   const build = record(Bun.YAML.parse(realBuild))
@@ -1532,14 +1540,22 @@ describe('release workflow', () => {
   }
 
   describe('the packages made without Tauri', () => {
-    const trials = ['Test what makes the macOS packages without Tauri', "Compare them with the ones of Tauri's CLI"]
+    const macosTrials = ['Test what makes the macOS packages without Tauri', "Compare them with the ones of Tauri's CLI"]
+    const windowsTrials = [
+      'Test what makes the Windows installer without Tauri',
+      'Get NSIS',
+      "Make the Windows installer without Tauri's CLI, and check it",
+    ]
+    const trials = [...macosTrials, ...windowsTrials]
 
-    test('are only tried on macOS, in a push to `main`', () => {
-      expect(on('macos', 'push', 'refs/heads/main').slice(-3)).toEqual(['Check the packages', ...trials])
+    test('are only tried in a push to `main`, each in its system', () => {
+      expect(on('macos', 'push', 'refs/heads/main').slice(-3)).toEqual(['Check the packages', ...macosTrials])
+      expect(on('windows', 'push', 'refs/heads/main').slice(-4)).toEqual(['Check the packages', ...windowsTrials])
 
       for (const [system, event, ref] of [
-        ['windows', 'push', 'refs/heads/main'],
         ['macos', 'push', 'refs/heads/other'],
+        ['windows', 'push', 'refs/heads/other'],
+        ['windows', 'pull_request', 'refs/pull/1/merge'],
         ['macos', 'pull_request', 'refs/pull/1/merge'],
         ['macos', 'push', 'refs/tags/conduit-v9.9.9'],
         ['macos', 'push', 'refs/tags/main'],
@@ -1548,8 +1564,12 @@ describe('release workflow', () => {
         const names = on(system, event, ref)
 
         expect(names).toContain('Check the packages')
-        expect(names).not.toContain(trials[0])
-        expect(names).not.toContain(trials[1])
+
+        expect(
+          names.filter((name) => {
+            return trials.includes(name)
+          }),
+        ).toEqual([])
       }
     })
 
@@ -1582,7 +1602,7 @@ describe('release workflow', () => {
     })
 
     test('come last, in a directory of their own, from the same executable, and give nothing to anyone', () => {
-      const found = steps(making).slice(-2)
+      const found = steps(making).slice(-trials.length)
 
       expect(
         found.map((step) => {
@@ -1596,14 +1616,26 @@ describe('release workflow', () => {
 
       expect(found[0]?.run).toBe('bun test ../scripts/release-conduit-packages-macos.test.ts')
 
-      expect(
-        String(found[1]?.run)
-          .replaceAll(/\\\n */g, '')
-          .trim()
-          .split('\n'),
-      ).toEqual([
+      expect(commandsOf(found[1])).toEqual([
         'bun ../scripts/release-conduit-packages-macos.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial"',
         'bun ../scripts/release-conduit-packages-trial.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "src-tauri/target/$TARGET/release/bundle" "$RUNNER_TEMP/trial"',
+      ])
+
+      expect(found[2]?.run).toBe('bun test ../scripts/release-conduit-packages-windows.test.ts')
+
+      // Nothing is unpacked before its hash is checked
+      expect(commandsOf(found[3])).toEqual([
+        'mkdir "$RUNNER_TEMP/nsis"',
+        'cd "$RUNNER_TEMP/nsis"',
+        "curl -fsSL --proto '=https' --retry 3 -o nsis.zip https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13.zip/download",
+        'echo "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8  nsis.zip" | sha256sum --check --strict -',
+        '7z x nsis.zip',
+      ])
+
+      // Without a directory to hand over, which would say outputs
+      expect(commandsOf(found[4])).toEqual([
+        'bun ../scripts/release-conduit-packages-windows.ts "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial" "$RUNNER_TEMP/nsis/nsis-3.13/Bin/makensis.exe"',
+        'bun ../scripts/release-conduit-packages.ts windows "$RUNNER_TEMP/compiled/$EXECUTABLE" "$RUNNER_TEMP/trial"',
       ])
     })
   })
