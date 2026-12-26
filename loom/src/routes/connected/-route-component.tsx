@@ -18,6 +18,7 @@ import { KickedModal } from '@/features/lobby/components/kicked-modal'
 import { ReadyCheckOverlay } from '@/features/ready-check/components/ready-check-overlay'
 import { SocialScreen } from '@/features/social/components/social-screen'
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
+import { useSocialHistory } from '@/features/social/hooks/use-social-history'
 
 import { useDdragonPrefetch } from './-hooks/use-dd-prefetch'
 
@@ -37,6 +38,8 @@ export function ConnectedRouteComponent() {
   useDdragonPrefetch()
 
   const { phase, isTransitioning, transitionTarget } = useGameflowNavigation()
+
+  useSocialHistory()
 
   useQueuePopFeedback(phase)
 

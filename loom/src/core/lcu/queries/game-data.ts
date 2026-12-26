@@ -151,11 +151,20 @@ export function recommendedPagesDescriptor(championId: number, position: string,
   const path = LcuPaths.perks.recommendedPages(championId, position, mapId)
 
   return {
-    notFoundValue: [],
-    parse: parseRecommendedPages,
+    parse: (content: unknown) => {
+      const pages = parseRecommendedPages(content)
+
+      // Only an empty list says there are none
+      if (!Array.isArray(content) || (content.length > 0 && pages.length === 0)) {
+        throw new TypeError('The client has no answer for the recommended pages')
+      }
+
+      return pages
+    },
     path,
     queryKey: lcuQueryKey(path),
     staleTime: 5 * 60_000,
+    strict: true,
   } satisfies LcuQueryDescriptor<RecommendedPage[]>
 }
 

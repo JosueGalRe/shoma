@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
 import type { SummonerSpell } from '@/core/lcu/queries/summoner'
+import type { QuickPlaySlots } from '@/features/lobby/hooks/use-quick-play-slots'
 import type { RoleSlot } from '@/features/lobby/utils/compute-role-preferences'
 
 export interface QuickPlayScreenProps {
@@ -16,6 +17,7 @@ export interface QuickPlayScreenProps {
 // Which of the two options a picker edits, 0 or 1
 export interface QuickPlayPickerProps {
   option: number
+  quickPlay: QuickPlaySlots
 }
 
 export interface QuickPlaySkinGridProps {

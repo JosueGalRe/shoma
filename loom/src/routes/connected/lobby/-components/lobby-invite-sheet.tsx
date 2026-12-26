@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next'
 import { useLatestDdragonVersion } from '@/core/http/ddragon'
 import { useFriendStatusLine } from '@/features/social/hooks/use-social-labels'
 import { useSocialLCU } from '@/features/social/hooks/use-social-lcu'
-import { isFriendInvitable, profileIconUrl, translateGroupName } from '@/features/social/lib/friend-utils'
+import { profileIconUrl, readLobbyInvite, translateGroupName } from '@/features/social/lib/friend-utils'
 import { groupFriends } from '@/features/social/lib/group-friends'
 import { getRiotId } from '@/features/social/lib/riot-id'
 
@@ -29,7 +29,15 @@ interface InviteDraft {
 const EMPTY_DRAFT: InviteDraft = { gameName: '', selectedIds: new Set(), tagLine: '' }
 
 // Figma "Invite" (159:21004): a Riot ID to invite by name, and the friends who can join, by group
-export function LobbyInviteSheet({ memberIds, onInviteFriends, onInviteRiotId, onOpenChange, open }: LobbyInviteSheetProps) {
+export function LobbyInviteSheet({
+  canInvite,
+  members,
+  onInviteFriends,
+  onInviteRiotId,
+  onOpenChange,
+  open,
+  sentInvites,
+}: LobbyInviteSheetProps) {
   const { t } = useTranslation()
   const { friends, groups } = useSocialLCU()
   const ddragonVersion = useLatestDdragonVersion().data
@@ -48,27 +56,33 @@ export function LobbyInviteSheet({ memberIds, onInviteFriends, onInviteRiotId, o
 
   const riotId = getRiotId(draft.gameName, draft.tagLine)
   const invitableFriends = friends.filter((friend) => {
-    return isFriendInvitable(friend) && !memberIds.has(friend.summonerId)
+    return readLobbyInvite(friend, members, sentInvites) === 'invitable'
   })
+  // Who came in, was invited or left meanwhile is no longer picked
+  const selectedIds = new Set(
+    invitableFriends.flatMap(({ summonerId }) => {
+      return draft.selectedIds.has(summonerId) ? [summonerId] : []
+    }),
+  )
   const friendGroups = groupFriends(invitableFriends, groups).filter((group) => {
     return group.friends.length > 0
   })
 
   function toggleFriend(summonerId: SummonerId) {
-    const selectedIds = new Set(draft.selectedIds)
+    const nextIds = new Set(selectedIds)
 
-    if (!selectedIds.delete(summonerId)) {
-      selectedIds.add(summonerId)
+    if (!nextIds.delete(summonerId)) {
+      nextIds.add(summonerId)
     }
 
-    setDraft({ ...draft, selectedIds })
+    setDraft({ ...draft, selectedIds: nextIds })
   }
 
   async function handleSend() {
     onOpenChange(false)
 
-    if (draft.selectedIds.size > 0) {
-      await onInviteFriends([...draft.selectedIds])
+    if (selectedIds.size > 0) {
+      await onInviteFriends([...selectedIds])
     }
 
     if (riotId) {
@@ -83,7 +97,7 @@ export function LobbyInviteSheet({ memberIds, onInviteFriends, onInviteRiotId, o
       closeLabel={t('common.close')}
       footer={
         <Button
-          disabled={draft.selectedIds.size === 0 && riotId === null}
+          disabled={!canInvite || (selectedIds.size === 0 && riotId === null)}
           style={styles.send}
           onClick={() => {
             void handleSend()
@@ -134,7 +148,7 @@ export function LobbyInviteSheet({ memberIds, onInviteFriends, onInviteRiotId, o
                 }
               })}
               name={translateGroupName(group.id, t)}
-              selectedIds={draft.selectedIds}
+              selectedIds={selectedIds}
               onToggle={toggleFriend}
             />
           )

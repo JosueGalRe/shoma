@@ -1,18 +1,27 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseGameflowQueue } from '@/core/lcu/parsers/gameflow'
+import { parseGameflowSession } from '@/core/lcu/parsers/gameflow'
 
-describe('parseGameflowQueue', () => {
-  it('reads the game queue from the gameflow session', () => {
+describe('parseGameflowSession', () => {
+  it("reads the game's queue and map", () => {
     expect(
-      parseGameflowQueue({
-        gameData: { gameId: 1, queue: { gameMode: 'SWIFTPLAY', id: 480, mapId: 11, type: 'SWIFTPLAY' } },
-        phase: 'InProgress',
+      parseGameflowSession({
+        gameData: { gameId: 1, queue: { gameMode: 'KIWI', id: 2400, mapId: 12, type: 'KIWI' } },
+        map: { gameMode: 'KIWI', id: 12, properties: { suppressRunesMasteriesPerks: true } },
+        phase: 'ChampSelect',
       }),
-    ).toEqual({ gameMode: 'SWIFTPLAY', id: 480, mapId: 11 })
+    ).toEqual({ gameId: 1, map: { id: 12, suppressesRunes: true }, queue: { gameMode: 'KIWI', id: 2400, mapId: 12 } })
   })
 
-  it('returns null without a queue', () => {
-    expect(parseGameflowQueue({ phase: 'None' })).toBeNull()
+  it.each([undefined, {}, { suppressRunesMasteriesPerks: false }, { suppressRunesMasteriesPerks: 'true' }])(
+    'only takes the runes away when the map says so: %o',
+    (properties) => {
+      expect(parseGameflowSession({ map: { id: 12, properties } })?.map).toEqual({ id: 12, suppressesRunes: false })
+    },
+  )
+
+  it('has neither when the session does not', () => {
+    expect(parseGameflowSession({ phase: 'None' })).toEqual({ gameId: null, map: null, queue: null })
+    expect(parseGameflowSession(null)).toBeNull()
   })
 })

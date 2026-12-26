@@ -48,9 +48,11 @@ export function SocialScreen({ panel }: SocialScreenProps) {
   const [query, setQuery] = useState('')
   const [sheet, setSheet] = useState<'add-folder' | 'add-friend' | 'options' | null>(null)
   const teams = useClashTeams()
+  // Only once the notice closes: a short loss leaves the list and its sheets as they were, under it
+  const isLossDismissed = useUiStore(uiStoreSelectors.isLossDismissed)
 
-  // Closed from outside (champ select opens), its sheet doesn't come back with it
-  if (sheet !== null && panel === null && !open) {
+  // Closed from outside (champ select opens) or disconnected, its sheet doesn't come back with it
+  if (sheet !== null && (isLossDismissed || (panel === null && !open))) {
     setSheet(null)
   }
 
@@ -75,11 +77,15 @@ export function SocialScreen({ panel }: SocialScreenProps) {
     </SocialEmpty>
   )
 
-  if (friends.length === 0 && isLoading) {
+  if (isLossDismissed) {
+    list = (
+      <SocialEmpty poro="sad" style={styles.empty}>
+        {t('social.disconnected')}
+      </SocialEmpty>
+    )
+  } else if (friends.length === 0 && isLoading) {
     list = <Loader aria-label={t('social.loading')} style={styles.loader} />
-  }
-
-  if (friends.length > 0) {
+  } else if (friends.length > 0) {
     list = (
       <>
         {/* The client lists its Clash teams above the friends, and hides them while searching */}
@@ -141,7 +147,7 @@ export function SocialScreen({ panel }: SocialScreenProps) {
           {/* The client keeps folders off while it groups games and servers itself */}
           <IconButton
             aria-label={settings.chatGBG ? t('social.addFolder.disabled') : t('social.addFolder.title')}
-            disabled={settings.chatGBG}
+            disabled={settings.chatGBG || isLossDismissed}
             onClick={() => {
               setSheet('add-folder')
             }}
@@ -151,6 +157,7 @@ export function SocialScreen({ panel }: SocialScreenProps) {
 
           <IconButton
             aria-label={t('social.addFriend.title')}
+            disabled={isLossDismissed}
             onClick={() => {
               setSheet('add-friend')
             }}
@@ -178,6 +185,7 @@ export function SocialScreen({ panel }: SocialScreenProps) {
           aria-label={t('social.search')}
           autoComplete="off"
           clearLabel={t('common.clear')}
+          disabled={isLossDismissed}
           enterKeyHint="search"
           placeholder={t('social.search')}
           style={styles.searchField}
@@ -187,6 +195,7 @@ export function SocialScreen({ panel }: SocialScreenProps) {
 
         <IconButton
           aria-label={t('social.options.title')}
+          disabled={isLossDismissed}
           onClick={() => {
             setSheet('options')
           }}

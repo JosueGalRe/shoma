@@ -137,8 +137,8 @@ secondPositionPreference: 'TOP',
     })
 
     test('returns empty members for missing or malformed content', () => {
-      expect(parseLobbyMembers(null, {}, null)).toEqual({ localSummonerId: null, members: [] })
-      expect(parseLobbyMembers({ members: 'not-array' }, {}, null)).toEqual({ localSummonerId: null, members: [] })
+      expect(parseLobbyMembers(null, {}, null)).toEqual({ localSummonerId: null, members: [], partyId: null })
+      expect(parseLobbyMembers({ members: 'not-array' }, {}, null)).toEqual({ localSummonerId: null, members: [], partyId: null })
     })
 
     test('honors explicit local member flag when localMember is missing', () => {

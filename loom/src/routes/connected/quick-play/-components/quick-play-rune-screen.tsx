@@ -17,7 +17,6 @@ import { createLcuQueryOptions, perksPagesDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { RunePageEditor } from '@/features/champ-select/components/rune-page-editor'
 import { RuneRecommender } from '@/features/champ-select/components/rune-recommender'
-import { useQuickPlaySlots } from '@/features/lobby/hooks/use-quick-play-slots'
 import { findSlotPerkPage } from '@/features/lobby/utils/quick-play-slots'
 import { getChampionName, getPerkName } from '@/lib/asset-resolver'
 
@@ -33,11 +32,10 @@ type RuneSheet = 'editor' | 'recommender'
 // Figma "Select Runes": the option takes one of the player's rune pages. Runes that match none of them (the client's
 // Pick for the champion and position) stay first, named as the client names them. Beside the picked page, the
 // Client's rune recommender and, for a page the player owns, its editor
-export function QuickPlayRuneScreen({ option }: QuickPlayPickerProps) {
+export function QuickPlayRuneScreen({ option, quickPlay }: QuickPlayPickerProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const transport = useSharedLCUTransport()
-  const quickPlay = useQuickPlaySlots()
   const pagesQuery = useQuery(createLcuQueryOptions(perksPagesDescriptor, transport))
   const champions = useChampions().data ?? []
   const runes = useRunes().data ?? []
@@ -49,16 +47,25 @@ export function QuickPlayRuneScreen({ option }: QuickPlayPickerProps) {
   // Kept after closing, so the sheet that slides away keeps its content
   const [sheet, setSheet] = useState<RuneSheet>('recommender')
   const [isSheetOpen, setIsSheetOpen] = useState(false)
+  const [draft, setDraft] = useState(quickPlay.draft)
   const value = picked ?? (currentPage ? String(currentPage.id) : CURRENT)
   const pickedPage = pages.find((page) => {
     return String(page.id) === value
   })
+
+  // Not by its key, so the sheet slides away
+  if (draft !== quickPlay.draft) {
+    setDraft(quickPlay.draft)
+    setPicked(undefined)
+    setIsSheetOpen(false)
+  }
 
   function goToLobby() {
     void navigate({ to: '/connected/lobby' })
   }
 
   function openSheet(next: RuneSheet) {
+    quickPlay.clearError()
     setSheet(next)
     setIsSheetOpen(true)
   }
@@ -145,6 +152,10 @@ export function QuickPlayRuneScreen({ option }: QuickPlayPickerProps) {
 
       <RuneRecommender
         championId={slot?.championId ?? 0}
+        error={quickPlay.error ? t('lobby.quickPlay.saveFailed') : undefined}
+        isApplying={quickPlay.isPending}
+        // Summoner's Rift, whatever the queue, as the client asks here
+        mapId={11}
         open={isSheetOpen && sheet === 'recommender'}
         position={slot?.positionPreference ?? ''}
         onApply={(page) => {

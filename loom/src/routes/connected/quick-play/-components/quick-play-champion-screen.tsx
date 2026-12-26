@@ -10,7 +10,6 @@ import { useSaveChampSelectSettings } from '@/core/lcu/lcu-mutations'
 import { champSelectSettingsDescriptor, createLcuQueryOptions, queueChampionsDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { ChampionGrid } from '@/features/champ-select/components/champion-grid'
-import { useQuickPlaySlots } from '@/features/lobby/hooks/use-quick-play-slots'
 
 import { QuickPlayScreen } from './quick-play-screen'
 import { toOptionNumeral } from './quick-play-screen-utils'
@@ -22,11 +21,10 @@ type ChampionTab = 'champion' | 'cosmetics'
 
 // Figma "Champion Selection" and "Cosmetic Selection": the option's champion, then its skin once there is one. A
 // Picked skin is remembered for the champion in the client's settings, as the client does
-export function QuickPlayChampionScreen({ option }: QuickPlayPickerProps) {
+export function QuickPlayChampionScreen({ option, quickPlay }: QuickPlayPickerProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const transport = useSharedLCUTransport()
-  const quickPlay = useQuickPlaySlots()
   const settings = useQuery(createLcuQueryOptions(champSelectSettingsDescriptor, transport)).data
   const saveSettings = useSaveChampSelectSettings()
   const championsQuery = useQuery({

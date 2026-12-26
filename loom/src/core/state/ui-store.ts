@@ -9,12 +9,15 @@ export interface OpenChat {
 
 export interface UiStoreState {
   isLobbyInviteOverlayOpen: boolean
+  // The connection lost notice was closed: the app waits, disconnected, until the session is back
+  isLossDismissed: boolean
   isSocialOpen: boolean
   openChat: OpenChat
 }
 
 export interface UiStoreActions {
   setLobbyInviteOverlayOpen: (open: boolean) => void
+  setLossDismissed: (dismissed: boolean) => void
   setOpenChat: (chat: OpenChat) => void
   setSocialOpen: (open: boolean) => void
 }
@@ -25,12 +28,17 @@ type UiStoreSelector<T> = (state: UiStore) => T
 
 export const initialUiStoreState: UiStoreState = {
   isLobbyInviteOverlayOpen: false,
+  isLossDismissed: false,
   isSocialOpen: false,
   openChat: { id: null, kind: 'friend', open: false },
 }
 
 export function selectIsLobbyInviteOverlayOpen(state: UiStore): boolean {
   return state.isLobbyInviteOverlayOpen
+}
+
+export function selectIsLossDismissed(state: UiStore): boolean {
+  return state.isLossDismissed
 }
 
 export function selectIsSocialOpen(state: UiStore): boolean {
@@ -53,6 +61,10 @@ export function selectSetLobbyInviteOverlayOpen(state: UiStore): UiStoreActions[
   return state.setLobbyInviteOverlayOpen
 }
 
+export function selectSetLossDismissed(state: UiStore): UiStoreActions['setLossDismissed'] {
+  return state.setLossDismissed
+}
+
 export function selectSetSocialOpen(state: UiStore): UiStoreActions['setSocialOpen'] {
   return state.setSocialOpen
 }
@@ -60,9 +72,11 @@ export function selectSetSocialOpen(state: UiStore): UiStoreActions['setSocialOp
 export const uiStoreSelectors = {
   isChatOpen: selectIsChatOpen,
   isLobbyInviteOverlayOpen: selectIsLobbyInviteOverlayOpen,
+  isLossDismissed: selectIsLossDismissed,
   isSocialOpen: selectIsSocialOpen,
   openChat: selectOpenChat,
   setLobbyInviteOverlayOpen: selectSetLobbyInviteOverlayOpen,
+  setLossDismissed: selectSetLossDismissed,
   setOpenChat: selectSetOpenChat,
   setSocialOpen: selectSetSocialOpen,
 } satisfies Record<string, UiStoreSelector<unknown>>
@@ -72,6 +86,9 @@ export const useUiStore = create<UiStore>()((set) => {
     ...initialUiStoreState,
     setLobbyInviteOverlayOpen(open) {
       set({ isLobbyInviteOverlayOpen: open })
+    },
+    setLossDismissed(dismissed) {
+      set({ isLossDismissed: dismissed })
     },
     setOpenChat(chat) {
       set({ openChat: chat })

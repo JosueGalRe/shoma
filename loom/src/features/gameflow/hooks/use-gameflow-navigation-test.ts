@@ -83,4 +83,24 @@ describe('resolveGameflowNavigation', () => {
       }),
     ).toEqual({ shouldNavigate: false, targetRoute: null })
   })
+
+  test.each(['/connected/create-lobby', '/connected/quick-play', '/connected/select-position'])(
+    'leaves %s for champ select when Back gets to it later, unless the client skips it',
+    (pathname) => {
+      const back = { nextPhase: 'ChampSelect', pathname, previousPhase: 'ChampSelect' }
+
+      expect(resolveGameflowNavigation(back)).toEqual({ shouldNavigate: true, targetRoute: '/connected/champ-select' })
+
+      expect(resolveGameflowNavigation({ ...back, skipsChampSelect: true })).toEqual({
+        shouldNavigate: false,
+        targetRoute: null,
+      })
+
+      // The lobby itself stays, for who left champ select with Back
+      expect(resolveGameflowNavigation({ ...back, pathname: '/connected/lobby' })).toEqual({
+        shouldNavigate: false,
+        targetRoute: null,
+      })
+    },
+  )
 })

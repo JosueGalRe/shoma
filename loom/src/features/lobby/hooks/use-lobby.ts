@@ -8,48 +8,73 @@ import {
   useCancelQueue,
   useChangeRole,
   useDeleteLobby,
-  useInvitePlayer,
   useJoinQueue,
   useKickPlayer,
   usePromotePlayer,
   useSetInvitePrivilege,
   useSetPartyType,
+  useSetQuickplayReady,
 } from '@/core/lcu/lcu-mutations'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
-import { parseLobbyInvites, parseLobbySentInvites } from '@/core/lcu/parsers/lobby'
-import { readDodgePenalty } from '@/core/lcu/parsers/queue'
+import { isSearchState, parseLobbyInvites, parseLobbySentInvites } from '@/core/lcu/parsers/lobby'
+import { type QueueSearchState, readDodgePenalty } from '@/core/lcu/parsers/queue'
 import {
   createLcuQueryOptions,
   currentSummonerDescriptor,
   gameflowPhaseDescriptor,
+  gameQueuesDescriptor,
   invitesDescriptor,
+  type LiveLcu,
+  type LobbySession,
   lobbySessionDescriptor,
   queueDescriptor,
   queueSearchDescriptor,
   sentInvitesDescriptor,
+  watchLcu,
 } from '@/core/lcu/queries'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { useSharedRelayClient } from '@/core/relay/use-relay-client'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import { emptyLobbyQueueStatus, type LobbyRolePreferences, useStickyLobbyStore } from '../lobby-store'
+import { readSelectorFlags } from '../utils/lobby-selectors'
+import { writeToLobby } from '../utils/lobby-write'
+import { getQuickPlayAction } from '../utils/quick-play-slots'
 import { createLobbyViewModel, type CurrentSummonerPayload, type LobbyViewModelInputs } from '../view-model/lobby-view-model'
 
+import { useInviteToLobby } from './use-invite-to-lobby'
 import {
   LobbyActionError,
+  type LobbyGoal,
   parseCurrentSummonerPayload,
   readSummonerId,
+  useLobbyActionErrors,
   useLobbyGracePeriod,
   type UseLobbyResult,
 } from './use-lobby-support'
 
+import type { GameQueue } from '@/core/lcu/parsers/game-queues'
 import type { SummonerId as SummonerIdType } from '@/core/types/branded'
 
 export type { LobbyActions, UseLobbyResult } from './use-lobby-support'
 
+// What the view model takes from the lobby, and from its queue where the lobby doesn't say
+function readLobbyInputs(lobby: LobbySession | null, queues: GameQueue[]) {
+  return {
+    canStartActivity: lobby?.canStartActivity ?? true,
+    custom: lobby?.custom ?? null,
+    liveLobbyMode: lobby?.mode ?? null,
+    liveLobbyQueueId: lobby?.queueId ?? null,
+    lobbyMembers: lobby?.members ?? null,
+    partyType: lobby?.partyType ?? null,
+    restrictions: lobby?.restrictions ?? [],
+    ...readSelectorFlags(lobby, queues),
+  }
+}
+
 export function useLobby(): UseLobbyResult {
-  const [actionError, setActionError] = useState<string | null>(null)
-  const [isActionPending, setIsActionPending] = useState(false)
+  // Actions can overlap: one that ends leaves the others on their way
+  const [pendingActions, setPendingActions] = useState(0)
   const { state: clientState } = useSharedRelayClient()
   const transport = useSharedLCUTransport()
   const isConnected = clientState === RelayClientState.CONNECTED
@@ -64,6 +89,8 @@ export function useLobby(): UseLobbyResult {
   const lobbyQuery = useQuery(createLcuQueryOptions(lobbySessionDescriptor, transport))
   const gameflowQuery = useQuery(createLcuQueryOptions(gameflowPhaseDescriptor, transport))
   const queueQuery = useQuery(createLcuQueryOptions(queueDescriptor, transport))
+  const gameQueuesOptions = createLcuQueryOptions(gameQueuesDescriptor, transport)
+  const gameQueuesQuery = useQuery(gameQueuesOptions)
   const queueSearchQuery = useQuery(createLcuQueryOptions(queueSearchDescriptor, transport))
   const invitesQuery = useQuery(createLcuQueryOptions(parsedInvitesDescriptor, transport))
   const sentInvitesQuery = useQuery(createLcuQueryOptions(parsedSentInvitesDescriptor, transport))
@@ -78,7 +105,8 @@ export function useLobby(): UseLobbyResult {
 
   const joinQueueMutation = useJoinQueue()
   const leaveQueueMutation = useCancelQueue()
-  const invitePlayerMutation = useInvitePlayer()
+  const inviteMutation = useInviteToLobby()
+  const readyMutation = useSetQuickplayReady()
   const promotePlayerMutation = usePromotePlayer()
   const kickPlayerMutation = useKickPlayer()
   const setInvitePrivilegeMutation = useSetInvitePrivilege()
@@ -103,7 +131,6 @@ export function useLobby(): UseLobbyResult {
       void queryClient.invalidateQueries({ queryKey: ['lcu', 'lobby'] })
     },
   })
-  const isInvitingRef = useRef(false)
   const isPromotingRef = useRef(false)
   const isKickingRef = useRef(false)
   const isChangingRoleRef = useRef(false)
@@ -111,9 +138,17 @@ export function useLobby(): UseLobbyResult {
   const ddragonVersion = useLatestDdragonVersion()
   const gameflowPhase = gameflowQuery.data ?? null
   const queueStatus = queueQuery.data ?? emptyLobbyQueueStatus
+  const partyId = lobbyQuery.data?.partyId ?? null
+  const isReady =
+    lobbyQuery.data?.members.some((member) => {
+      return member.isLocalMember && member.isQuickPlayReady
+    }) ?? false
+  const actionErrors = useLobbyActionErrors(`${partyId}:${lobbyQuery.data?.queueId}`, {
+    isReady,
+    isSearching: queueStatus.isSearching,
+  })
   const isLobbyGracePeriodActive = useLobbyGracePeriod(queueStatus.isSearching)
   const lobbyMembers = lobbyQuery.data?.members ?? null
-  const partyType = lobbyQuery.data?.partyType ?? null
   const stickyMembers = useStickyLobbyStore((state) => {
     return state.stickyMembers
   })
@@ -235,9 +270,13 @@ export function useLobby(): UseLobbyResult {
     syncStickyLobby,
   ])
 
+  const lobbyInputs = useMemo(() => {
+    return readLobbyInputs(lobbyQuery.data ?? null, gameQueuesQuery.data ?? [])
+  }, [gameQueuesQuery.data, lobbyQuery.data])
+
   const viewModelInputs = useMemo<LobbyViewModelInputs>(() => {
     return {
-      canStartActivity: lobbyQuery.data?.canStartActivity ?? true,
+      ...lobbyInputs,
       currentSummoner: parseCurrentSummonerPayload(currentSummonerQuery.data),
       dodgePenalty: readDodgePenalty(queueSearchQuery.data ?? null),
       gameflowPhase,
@@ -245,13 +284,8 @@ export function useLobby(): UseLobbyResult {
       invites: invitesQuery.data ?? null,
       isConnected,
       isLobbyGracePeriodActive,
-      liveLobbyMode: lobbyQuery.data?.mode ?? null,
-      liveLobbyQueueId: lobbyQuery.data?.queueId ?? null,
       lobbyCreationTime,
-      lobbyMembers,
-      partyType,
       queueStatus,
-      restrictions: lobbyQuery.data?.restrictions ?? [],
       sentInvites: sentInvitesQuery.data ?? null,
       stickyMembers,
       stickyMode,
@@ -265,12 +299,7 @@ export function useLobby(): UseLobbyResult {
     isConnected,
     isLobbyGracePeriodActive,
     lobbyCreationTime,
-    lobbyMembers,
-    lobbyQuery.data?.canStartActivity,
-    lobbyQuery.data?.mode,
-    lobbyQuery.data?.queueId,
-    lobbyQuery.data?.restrictions,
-    partyType,
+    lobbyInputs,
     queueSearchQuery.data,
     queueStatus,
     sentInvitesQuery.data,
@@ -282,43 +311,97 @@ export function useLobby(): UseLobbyResult {
     return createLobbyViewModel(viewModelInputs)
   }, [viewModelInputs])
 
-  const sendAction = useCallback(
-    async (errorKey: string, action: () => Promise<unknown>) => {
-      if (!transport || !isConnected) {
-        setActionError('lobby.errors.clientNotConnected')
+  async function sendAction(errorKey: string, action: () => Promise<unknown>, goal: LobbyGoal = {}): Promise<boolean> {
+    if (!transport || !isConnected) {
+      actionErrors.report('lobby.errors.clientNotConnected')
 
-        return
-      }
+      return false
+    }
 
-      setActionError(null)
-      setIsActionPending(true)
+    const id = actionErrors.ask(goal)
 
+    setPendingActions((count) => {
+      return count + 1
+    })
+
+    try {
+      await action()
+      actionErrors.done(id)
+
+      return true
+    } catch (error) {
+      actionErrors.fail(id, error instanceof LobbyActionError ? error.errorKey : errorKey)
+
+      return false
+    } finally {
+      setPendingActions((count) => {
+        return count - 1
+      })
+    }
+  }
+
+  const asked = lobbyQuery.data ?? null
+
+  function writeToSameLobby(write: (lobbies: LobbySession[]) => Promise<unknown>): Promise<void> {
+    return writeToLobby({ asked, queryClient, transport }, write)
+  }
+
+  function assertSameQueue(lobbies: LobbySession[]): void {
+    if (
+      lobbies.some(({ queueId }) => {
+        return queueId !== asked?.queueId
+      })
+    ) {
+      throw new Error('The lobby is for another queue')
+    }
+  }
+
+  // The leader's ready takes a while: whether they may still find the match, by all the client has said
+  function assertCanSearch(lobbies: LobbySession[], search: LiveLcu<QueueSearchState>): void {
+    assertSameQueue(lobbies)
+
+    // One that started meanwhile, even if it's over: someone called it off
+    const hasSearched = search.said.some((state) => {
+      return isSearchState(state?.searchState)
+    })
+    const dodgePenalty = Math.max(...search.said.map(readDodgePenalty))
+    const canSearch = lobbies.every((lobby) => {
+      const current = createLobbyViewModel({
+        ...viewModelInputs,
+        ...readLobbyInputs(lobby, queryClient.getQueryData(gameQueuesOptions.queryKey) ?? []),
+        dodgePenalty,
+        stickyMembers: [],
+      })
+
+      return current.isQuickPlay && current.canJoinQueue && !getQuickPlayAction(current.members).disabled
+    })
+
+    if (hasSearched || !canSearch) {
+      throw new Error('The party can no longer search')
+    }
+  }
+
+  async function readyAndSearch(): Promise<void> {
+    const search = watchLcu(queueSearchDescriptor, transport)
+
+    try {
       try {
-        await action()
-      } catch (error) {
-        setActionError(error instanceof LobbyActionError ? error.errorKey : errorKey)
-      } finally {
-        setIsActionPending(false)
-      }
-    },
-    [isConnected, transport],
-  )
-  const handleInvite = useCallback(
-    async (summonerId: SummonerIdType) => {
-      if (isInvitingRef.current) {
-        return Promise.resolve()
+        await readyMutation.mutateAsync(true)
+      } catch {
+        throw new LobbyActionError('lobby.errors.readyFailed')
       }
 
-      isInvitingRef.current = true
+      await search.refresh()
 
-      try {
-        return await invitePlayerMutation.mutateAsync(summonerId)
-      } finally {
-        isInvitingRef.current = false
-      }
-    },
-    [invitePlayerMutation],
-  )
+      await writeToSameLobby(async (lobbies) => {
+        assertCanSearch(lobbies, search)
+        await joinQueueMutation.mutateAsync()
+      })
+    } finally {
+      search.stop()
+    }
+  }
+
   const handlePromote = useCallback(
     async (summonerId: SummonerIdType) => {
       if (isPromotingRef.current) {
@@ -385,8 +468,20 @@ export function useLobby(): UseLobbyResult {
   )
 
   return {
-    actionError,
+    actionError: actionErrors.errorKey,
     actions: {
+      cancelReady: () => {
+        return sendAction(
+          'lobby.errors.cancelReadyFailed',
+          () => {
+            return writeToSameLobby(async (lobbies) => {
+              assertSameQueue(lobbies)
+              await readyMutation.mutateAsync(false)
+            })
+          },
+          { isReady: false },
+        )
+      },
       changeRole: async (slot, role) => {
         await sendAction('lobby.errors.changeRoleFailed', () => {
           return handleChangeRole({
@@ -397,20 +492,22 @@ export function useLobby(): UseLobbyResult {
       },
       deleteLobby: () => {
         return sendAction('lobby.errors.deleteLobbyFailed', () => {
-          return deleteLobbyMutation.mutateAsync()
+          return writeToSameLobby(() => {
+            return deleteLobbyMutation.mutateAsync()
+          })
         })
       },
       invitePlayer: async (summonerName) => {
         const normalizedName = summonerName.trim()
 
         if (!normalizedName) {
-          setActionError('lobby.errors.enterSummonerName')
+          actionErrors.report('lobby.errors.enterSummonerName')
 
           return
         }
 
         if (!viewModel.canInvite) {
-          setActionError('lobby.errors.noInvitePermission')
+          actionErrors.report('lobby.errors.noInvitePermission')
 
           return
         }
@@ -427,40 +524,61 @@ export function useLobby(): UseLobbyResult {
             throw new LobbyActionError('lobby.errors.summonerNotFound')
           }
 
-          await handleInvite(summonerId)
+          await inviteMutation.mutateAsync({ lobby: asked, summonerId })
         })
       },
       invitePlayersById: async (inviteeIds) => {
         await sendAction('lobby.errors.invitePlayerFailed', async () => {
           for (const inviteeId of inviteeIds) {
-            // Sequential on purpose: handleInvite is guarded against concurrent calls.
-            await handleInvite(inviteeId)
+            // One at a time: each checks who the client has by then
+            await inviteMutation.mutateAsync({ lobby: asked, summonerId: inviteeId })
           }
         })
       },
       joinQueue: () => {
-        return sendAction('lobby.errors.joinQueueFailed', () => {
-          return joinQueueMutation.mutateAsync()
-        })
+        return sendAction(
+          'lobby.errors.joinQueueFailed',
+          () => {
+            return joinQueueMutation.mutateAsync()
+          },
+          { isSearching: true },
+        )
       },
       kickPlayer: (member) => {
         return !viewModel.isOwner
-          ? (setActionError('lobby.errors.onlyOwnerCanKick'), Promise.resolve())
+          ? (actionErrors.report('lobby.errors.onlyOwnerCanKick'), Promise.resolve(false))
           : sendAction('lobby.errors.kickPlayerFailed', () => {
               return handleKick(member.summonerId)
             })
       },
       leaveQueue: () => {
-        return sendAction('lobby.errors.leaveQueueFailed', () => {
-          return leaveQueueMutation.mutateAsync()
-        })
+        return sendAction(
+          'lobby.errors.leaveQueueFailed',
+          () => {
+            return leaveQueueMutation.mutateAsync()
+          },
+          { isSearching: false },
+        )
       },
       promotePlayer: (member) => {
         return !viewModel.isOwner
-          ? (setActionError('lobby.errors.onlyOwnerCanPromote'), Promise.resolve())
+          ? (actionErrors.report('lobby.errors.onlyOwnerCanPromote'), Promise.resolve(false))
           : sendAction('lobby.errors.promotePlayerFailed', () => {
               return handlePromote(member.summonerId)
             })
+      },
+      ready: () => {
+        if (!viewModel.isOwner) {
+          return sendAction(
+            'lobby.errors.readyFailed',
+            () => {
+              return readyMutation.mutateAsync(true)
+            },
+            { isReady: true },
+          )
+        }
+
+        return sendAction('lobby.errors.joinQueueFailed', readyAndSearch, { isSearching: true })
       },
       setInvitePrivilege: async (member, allowed) => {
         // As in the client, only the owner's tap does anything
@@ -483,7 +601,7 @@ export function useLobby(): UseLobbyResult {
         })
       },
     },
-    isActionPending,
+    isActionPending: pendingActions > 0,
     isConnected,
     isLoading:
       lobbyQuery.isLoading ||

@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next'
 
 import { readRole } from '@/core/lcu/parsers/lobby'
 import { PositionOption } from '@/features/lobby/components/position-option'
-import { useQuickPlaySlots } from '@/features/lobby/hooks/use-quick-play-slots'
 import { setSlotPosition } from '@/features/lobby/utils/quick-play-slots'
 
 import { QuickPlayScreen } from './quick-play-screen'
@@ -18,10 +17,9 @@ const POSITIONS: LobbyRole[] = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
 
 // Figma Swift Play "Select Position": the option's position, in mana for option I and shimmer for II. Taking the other
 // Option's position swaps the two, as in the client; PRIORITY marks the ones matchmaking is short of
-export function QuickPlayPositionScreen({ option }: QuickPlayPickerProps) {
+export function QuickPlayPositionScreen({ option, quickPlay }: QuickPlayPickerProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const quickPlay = useQuickPlaySlots()
   const current = quickPlay.slots[option]?.positionPreference ?? 'UNSELECTED'
   const [position, setPosition] = useState(current)
   const preview = setSlotPosition(quickPlay.slots, { option, position }, [])

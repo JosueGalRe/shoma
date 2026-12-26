@@ -12,7 +12,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
 import { useSavePerkPage, useSetCurrentPerkPage } from '@/core/lcu/lcu-mutations'
-import { createLcuQueryOptions, perksCurrentPageDescriptor, perksPagesDescriptor } from '@/core/lcu/queries'
+import { createLcuQueryOptions, perksCurrentPageDescriptor, perksPagesDescriptor, readLcuNow } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { RuneId, SpellId } from '@/core/types/branded'
 import { RunePageEditor } from '@/features/champ-select/components/rune-page-editor'
@@ -22,6 +22,7 @@ import { ChampSelectAction } from './champ-select-action'
 
 import type { ChampSelectPanelProps } from './champ-select-screen-types'
 import type { RecommendedPage } from '@/core/lcu/parsers/perks'
+import type { LiveRuneTarget } from '@/features/champ-select/rune-target'
 
 type RuneSheet = 'editor' | 'recommender'
 
@@ -39,15 +40,13 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
   // Kept after closing, so the sheet that slides away keeps its content
   const [sheet, setSheet] = useState<RuneSheet>('recommender')
   const [isSheetOpen, setIsSheetOpen] = useState(false)
+  const [isApplying, setIsApplying] = useState(false)
   const currentId = typeof currentPage?.id === 'number' ? String(currentPage.id) : ''
   const value = picked ?? currentId
   const pickedPage = pages.find((page) => {
     return String(page.id) === value
   })
-  const local = champSelect.team.find((member) => {
-    return member.cellId === champSelect.localPlayerCellId
-  })
-  const championId = local?.championId || local?.championPickIntent || champSelect.selectedChampion || 0
+  const { runeTarget } = champSelect
 
   function showError() {
     toast.add({ title: t('errors.generic'), type: 'error' })
@@ -60,35 +59,68 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
   function openSheet(next: RuneSheet) {
     setSheet(next)
     setIsSheetOpen(true)
+    // The sheet is for this page, even if the PC makes another the current one meanwhile
+    setPicked(value)
   }
 
-  function applyRecommended(recommended: RecommendedPage) {
-    if (!pickedPage) {
-      return
+  async function writeRecommended(recommended: RecommendedPage, live: LiveRuneTarget) {
+    // The player chose it for this champion in this game: anything else by now and the client keeps what it has
+    async function assertSameTarget() {
+      await live.refreshSession()
+
+      if (!live.isStill(runeTarget)) {
+        throw new Error('Champ select moved on from what the page is for')
+      }
     }
 
-    const [spell1, spell2] = recommended.spellIds
-    const page = {
-      ...pickedPage,
+    const [currentPages] = await Promise.all([readLcuNow(perksPagesDescriptor, transport), live.refreshMap()])
+    const page = currentPages?.find(({ id, isEditable }) => {
+      return String(id) === value && isEditable
+    })
+
+    if (!page) {
+      throw new Error('The page can no longer be written')
+    }
+
+    await assertSameTarget()
+
+    await savePage.mutateAsync({
+      ...page,
       primaryStyleId: RuneId(recommended.primaryStyleId),
       selectedPerkIds: recommended.perkIds.map(RuneId),
       subStyleId: RuneId(recommended.subStyleId),
-    }
-
-    savePage.mutate(page, {
-      onError: showError,
-      onSuccess: () => {
-        makeCurrent(page.id, () => {
-          setIsSheetOpen(false)
-          setPicked(undefined)
-        })
-
-        // The client's recommender sets the spells it suggests along with the page
-        if (spell1 && spell2) {
-          void champSelect.changeSelection({ spell1Id: SpellId(spell1), spell2Id: SpellId(spell2) })
-        }
-      },
     })
+
+    await assertSameTarget()
+    await setCurrentPage.mutateAsync(page.id)
+    setIsSheetOpen(false)
+    setPicked(undefined)
+
+    const [spell1, spell2] = recommended.spellIds
+
+    // The client's recommender sets the spells it suggests along with the page
+    if (spell1 && spell2) {
+      await assertSameTarget()
+
+      if (!(await champSelect.changeSelection({ spell1Id: SpellId(spell1), spell2Id: SpellId(spell2) }))) {
+        throw new Error('The client did not take the spells')
+      }
+    }
+  }
+
+  async function applyRecommended(recommended: RecommendedPage) {
+    const live = champSelect.watchRuneTarget()
+
+    setIsApplying(true)
+
+    try {
+      await writeRecommended(recommended, live)
+    } catch {
+      showError()
+    } finally {
+      live.stop()
+      setIsApplying(false)
+    }
   }
 
   return (
@@ -109,15 +141,18 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
                   inert={!isPicked || !page.isEditable}
                   {...props(styles.actions, (!isPicked || !page.isEditable) && styles.hidden)}
                 >
-                  <IconButton
-                    aria-label={t('lobby.quickPlay.recommender')}
-                    variant="filled"
-                    onClick={() => {
-                      openSheet('recommender')
-                    }}
-                  >
-                    <Icon name="rune" />
-                  </IconButton>
+                  {runeTarget.suppressesRunes ? null : (
+                    <IconButton
+                      aria-label={t('lobby.quickPlay.recommender')}
+                      disabled={runeTarget.championId === 0}
+                      variant="filled"
+                      onClick={() => {
+                        openSheet('recommender')
+                      }}
+                    >
+                      <Icon name="rune" />
+                    </IconButton>
+                  )}
 
                   <IconButton
                     aria-label={t('lobby.quickPlay.editPage', { name: page.name })}
@@ -150,10 +185,14 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
       ) : null}
 
       <RuneRecommender
-        championId={championId}
-        open={isSheetOpen && sheet === 'recommender'}
-        position={local?.assignedPosition?.toUpperCase() ?? ''}
-        onApply={applyRecommended}
+        championId={runeTarget.championId}
+        isApplying={isApplying}
+        mapId={runeTarget.mapId}
+        open={isSheetOpen && sheet === 'recommender' && !runeTarget.suppressesRunes}
+        position={runeTarget.position}
+        onApply={(page) => {
+          void applyRecommended(page)
+        }}
         onOpenChange={setIsSheetOpen}
       />
 

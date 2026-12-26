@@ -20,17 +20,22 @@ const CustomGameConfigSchema = object({
   customTeam200: OptionalArraySchema,
   gameMode: OptionalStringSchema,
   isCustom: OptionalBooleanSchema,
+  isLobbyFull: OptionalBooleanSchema,
   mapId: OptionalNumberSchema,
+  maxLobbySize: OptionalNumberSchema,
   maxTeamSize: OptionalNumberSchema,
 })
 
 const CustomLobbyPayloadSchema = object({
   gameConfig: fallback(optional(CustomGameConfigSchema), undefined),
+  members: OptionalArraySchema,
 })
 
 const ParticipantSchema = object({
   botChampionId: OptionalNumberSchema,
+  botId: OptionalStringSchema,
   botPosition: OptionalStringSchema,
+  botUuid: OptionalStringSchema,
   firstPositionPreference: OptionalStringSchema,
   isBot: OptionalBooleanSchema,
   summonerId: OptionalNumberSchema,
@@ -44,6 +49,8 @@ const AvailableBotSchema = object({
 export interface CustomLobbySeat {
   // Set for a bot: its champion
   botChampionId: number | null
+  // What the client takes a bot out by; null when it doesn't say
+  botKey: { id: string; uuid: string } | null
   name: string
   // A bot's lane, a player's first preference
   position: LobbyRole
@@ -53,6 +60,8 @@ export interface CustomLobbySeat {
 
 export interface CustomLobby {
   gameMode: string
+  // No one else fits
+  isFull: boolean
   mapId: number | null
   // The pick strategy, e.g. GAME_CFG_PICK_BLIND
   mutatorName: string | null
@@ -74,6 +83,7 @@ function parseTeam(entries: unknown[] = []): CustomLobbySeat[] {
       return [
         {
           botChampionId: participant.botChampionId,
+          botKey: participant.botId && participant.botUuid ? { id: participant.botId, uuid: participant.botUuid } : null,
           name: readDisplayName(entry),
           position: readRole(participant.botPosition),
           summonerId: null,
@@ -88,6 +98,7 @@ function parseTeam(entries: unknown[] = []): CustomLobbySeat[] {
     return [
       {
         botChampionId: null,
+        botKey: null,
         name: readDisplayName(entry),
         position: readRole(participant.firstPositionPreference),
         summonerId: SummonerId(participant.summonerId),
@@ -98,20 +109,31 @@ function parseTeam(entries: unknown[] = []): CustomLobbySeat[] {
 
 // A custom game's lobby (gameConfig.isCustom): its two teams, bots included, as the client draws them; null otherwise
 export function parseCustomLobby(content: unknown): CustomLobby | null {
-  const config = parseObjectOrNull(CustomLobbyPayloadSchema, content)?.gameConfig
+  const payload = parseObjectOrNull(CustomLobbyPayloadSchema, content)
+  const config = payload?.gameConfig
 
   if (config?.isCustom !== true) {
     return null
   }
 
+  const teamSize = config.maxTeamSize ?? 5
+
   return {
     gameMode: config.gameMode ?? '',
+    isFull: config.isLobbyFull === true || (payload?.members?.length ?? 0) >= (config.maxLobbySize ?? teamSize * 2),
     mapId: config.mapId ?? null,
     mutatorName: config.customMutatorName || null,
     name: config.customLobbyName ?? '',
-    teamSize: config.maxTeamSize ?? 5,
+    teamSize,
     teams: [parseTeam(config.customTeam100), parseTeam(config.customTeam200)],
   }
+}
+
+const CustomStartSchema = object({ content: object({ success: boolean() }) })
+
+// The client may answer the start with 200 and say in it that it didn't
+export function isCustomStartRejected(result: unknown): boolean {
+  return parseOrNull(CustomStartSchema, result)?.content.success === false
 }
 
 // /lol-lobby/v2/lobby/custom/available-bots: the champions a bot can play, with their difficulties

@@ -30,3 +30,7 @@ export interface ConnectionState {
   error: string | null
   status: RelayStatus
 }
+
+export interface BlockBehindProps {
+  active: boolean
+}

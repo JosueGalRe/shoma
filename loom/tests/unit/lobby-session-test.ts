@@ -40,10 +40,13 @@ describe('lobby session descriptor', () => {
       localSummonerId: null,
       members: [],
       mode: 'normal-draft',
+      partyId: null,
       partyType: null,
       queueId: null,
       restrictions: [],
       scarcePositions: [],
+      showsPositions: null,
+      showsSlots: null,
     })
   })
 

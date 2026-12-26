@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 
-import { useCancelQueue } from '@/core/lcu/lcu-mutations'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { createLcuQueryOptions, gameflowPhaseDescriptor, queueSearchDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
@@ -26,11 +25,8 @@ export function useQueue(): UseQueueResult {
 
   useLcuObserverSync(gameflowPhaseDescriptor, transport)
 
-  const cancelQueueMutation = useCancelQueue()
-
   const previousTransport = useRef<typeof transport>(null)
   const previousQueueInQueue = useRef(false)
-  const isCancellingQueueRef = useRef(false)
 
   const queueState = queueQuery.data ?? null
   const isInQueue = Boolean(queueState?.isCurrentlyInQueue)
@@ -89,26 +85,7 @@ export function useQueue(): UseQueueResult {
     previousQueueInQueue.current = isInQueue
   }, [isInQueue, transport])
 
-  const cancelQueue = useCallback(async () => {
-    if (isCancellingQueueRef.current) {
-      return false
-    }
-
-    isCancellingQueueRef.current = true
-
-    try {
-      await cancelQueueMutation.mutateAsync()
-
-      return true
-    } catch {
-      return false
-    } finally {
-      isCancellingQueueRef.current = false
-    }
-  }, [cancelQueueMutation])
-
   return {
-    cancelQueue,
     dodgePenalty,
     estimatedTime: queueState?.estimatedQueueTime ?? null,
     gameflowPhase: nextPhase,

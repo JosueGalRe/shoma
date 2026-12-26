@@ -1,4 +1,4 @@
-import { fallback, type InferInput, type InferOutput, object, optional, string } from 'valibot'
+import { boolean, fallback, type InferInput, type InferOutput, object, optional, string } from 'valibot'
 
 import { finiteNumber, parseObjectOrNull } from './base'
 
@@ -12,23 +12,51 @@ const GameflowQueueSchema = object({
 })
 
 const GameflowGameDataSchema = object({
-  queue: GameflowQueueSchema,
+  gameId: fallback(optional(finiteNumber), undefined),
+  queue: fallback(optional(GameflowQueueSchema), undefined),
+})
+
+const GameflowMapSchema = object({
+  id: finiteNumber,
+  properties: fallback(optional(object({ suppressRunesMasteriesPerks: fallback(optional(boolean()), undefined) })), undefined),
 })
 
 const GameflowSessionSchema = object({
-  gameData: GameflowGameDataSchema,
+  gameData: fallback(optional(GameflowGameDataSchema), undefined),
+  map: fallback(optional(GameflowMapSchema), undefined),
 })
 
-export type GameflowQueue = InferOutput<typeof GameflowQueueSchema>
+export interface GameflowSession {
+  // 0 before the game has one; entering champ select, still the last game's for a moment
+  gameId: number | null
+  // `suppressesRunes`: the client hides its rune tools there, as in Mayhem
+  map: { id: number; suppressesRunes: boolean } | null
+  // The game's; the lobby that had it is gone once the game starts
+  queue: InferOutput<typeof GameflowQueueSchema> | null
+}
 
-// The game's queue; the lobby that had it is gone once the game starts
-export function parseGameflowQueue(content: unknown): GameflowQueue | null {
-  return parseObjectOrNull(GameflowSessionSchema, content)?.gameData.queue ?? null
+export function parseGameflowSession(content: unknown): GameflowSession | null {
+  const session = parseObjectOrNull(GameflowSessionSchema, content)
+
+  if (!session) {
+    return null
+  }
+
+  const { gameData, map } = session
+
+  return {
+    gameId: gameData?.gameId ?? null,
+    map: map ? { id: map.id, suppressesRunes: map.properties?.suppressRunesMasteriesPerks === true } : null,
+    queue: gameData?.queue ?? null,
+  }
 }
 
 // Contracts with the generated LCU schema; see ./schema-contract
 export type GameflowQueueSchemaContract = AssertSchemaContract<
   SchemaContractViolations<InferInput<typeof GameflowQueueSchema>, LCUTypes.LolGameflowQueue>
+>
+export type GameflowMapSchemaContract = AssertSchemaContract<
+  SchemaContractViolations<InferInput<typeof GameflowMapSchema>, LCUTypes.LolGameflowGameflowGameMap>
 >
 export type GameflowGameDataSchemaContract = AssertSchemaContract<
   SchemaContractViolations<InferInput<typeof GameflowGameDataSchema>, LCUTypes.LolGameflowGameflowGameData>

@@ -2,62 +2,7 @@ import { LcuHttpMethod, LcuPaths, MobileOpcode } from '@shoma/protocol-contract'
 import { describe, expect, test } from 'vitest'
 
 import { LcuTransport, LcuTransportTimeoutError, pathToObservePattern } from '../../src/core/relay/lcu-transport'
-
-type Listener = () => void
-type DataListener = (payload: string) => void
-
-class MockRelayClient {
-  readonly sentPayloads: string[] = []
-  readonly #dataListeners = new Set<DataListener>()
-  readonly #openListeners = new Set<Listener>()
-  readonly #closeListeners = new Set<Listener>()
-
-  connected = true
-
-  get isConnected(): boolean {
-    return this.connected
-  }
-
-  onData(listener: DataListener): () => void {
-    this.#dataListeners.add(listener)
-
-    return () => {return this.#dataListeners.delete(listener)}
-  }
-
-  onOpen(listener: Listener): () => void {
-    this.#openListeners.add(listener)
-
-    return () => {return this.#openListeners.delete(listener)}
-  }
-
-  onClose(listener: Listener): () => void {
-    this.#closeListeners.add(listener)
-
-    return () => {return this.#closeListeners.delete(listener)}
-  }
-
-  send(payload: string): Promise<void> {
-    this.sentPayloads.push(payload)
-
-    return Promise.resolve()
-  }
-
-  emitData(frame: unknown[]): void {
-    const payload = JSON.stringify(frame)
-
-    this.#dataListeners.forEach((listener) => {return listener(payload)})
-  }
-
-  emitOpen(): void {
-    this.connected = true
-    this.#openListeners.forEach((listener) => {return listener()})
-  }
-
-  emitClose(): void {
-    this.connected = false
-    this.#closeListeners.forEach((listener) => {return listener()})
-  }
-}
+import { MockRelayClient } from '../helpers/mock-relay-client'
 
 function createTransport(options?: { requestTimeoutMs?: number }): { client: MockRelayClient; transport: LcuTransport } {
   const client = new MockRelayClient()
@@ -182,6 +127,109 @@ describe('LcuTransport', () => {
 
     expect(parsePayload(client.sentPayloads[2] ?? '')).toEqual([MobileOpcode.UNSUBSCRIBE, '^/lol-lobby/v2/lobby$'])
     transport.close()
+  })
+
+  describe('the first read of what it observes', () => {
+    const PATH = LcuPaths.lobby.lobby
+
+    async function observeTwice(options?: { isUpdatesOnly: boolean }) {
+      const { client, transport } = createTransport()
+      const first: unknown[] = []
+      const second: unknown[] = []
+      const push = (list: unknown[]) => {
+        return ({ content }: { content: unknown }) => {
+          list.push(content)
+        }
+      }
+      const unsubscribe = await transport.observe(PATH, push(first))
+      const unsubscribeSecond = await transport.observe(PATH, push(second), options)
+      const readRequests = () => {
+        return client.sentPayloads.map(parsePayload).filter(([opcode]) => {
+          return opcode === MobileOpcode.REQUEST
+        })
+      }
+
+      async function answer(content: unknown, index = 0): Promise<void> {
+        client.emitData([MobileOpcode.RESPONSE, readRequests()[index]?.[1], 200, content])
+        await waitForMicrotasks()
+      }
+
+      function update(content: unknown): void {
+        client.emitData([MobileOpcode.UPDATE, PATH, 200, content])
+      }
+
+      return { answer, first, push, readRequests, second, transport, unsubscribe, unsubscribeSecond, update }
+    }
+
+    test('goes to everyone who wants what there is now, asked for once', async () => {
+      const { answer, first, readRequests, second, update } = await observeTwice()
+
+      await answer('snapshot')
+      update('update')
+      expect(first).toEqual(['snapshot', 'update'])
+      expect(second).toEqual(['snapshot', 'update'])
+      expect(readRequests()).toHaveLength(1)
+    })
+
+    test('is no update', async () => {
+      const { answer, first, second, update } = await observeTwice({ isUpdatesOnly: true })
+
+      await answer('snapshot')
+      update('update')
+      expect(first).toEqual(['snapshot', 'update'])
+      expect(second).toEqual(['update'])
+    })
+
+    test("doesn't replace an update that came first", async () => {
+      const { answer, first, second, update } = await observeTwice()
+
+      update('update')
+      await answer('snapshot')
+      expect(first).toEqual(['update'])
+      expect(second).toEqual(['update'])
+    })
+
+    test('goes to the next screen when it takes over before the answer', async () => {
+      const { answer, first, second, unsubscribe } = await observeTwice()
+
+      unsubscribe()
+      await answer('snapshot')
+      expect(first).toEqual([])
+      expect(second).toEqual(['snapshot'])
+    })
+
+    test("of who came later isn't replaced by an older one", async () => {
+      const { answer, first, push, second, transport, unsubscribe } = await observeTwice({ isUpdatesOnly: true })
+      const third: unknown[] = []
+
+      unsubscribe()
+      await transport.observe(PATH, push(third))
+      await answer('newer', 1)
+      await answer('older')
+      expect([first, second, third]).toEqual([[], [], ['newer']])
+    })
+
+    test.each([true, false])('is asked for again by who comes after everyone left (only updates still followed: %s)', async (isFollowed) => {
+      const { answer, first, push, readRequests, second, transport, unsubscribe, unsubscribeSecond, update } = await observeTwice({
+        isUpdatesOnly: true,
+      })
+      const third: unknown[] = []
+
+      unsubscribe()
+
+      if (!isFollowed) {
+        unsubscribeSecond()
+      }
+
+      await transport.observe(PATH, push(third))
+      expect(readRequests()).toHaveLength(2)
+      update('update')
+      await answer('old')
+      await answer('older than the update', 1)
+      expect(first).toEqual([])
+      expect(second).toEqual(isFollowed ? ['update'] : [])
+      expect(third).toEqual(['update'])
+    })
   })
 
   test('rejects pending requests on disconnect and resubscribes on reconnect', async () => {

@@ -3,6 +3,7 @@ import { act } from 'react'
 import { LcuHttpMethod, LcuPaths, type LcuHttpMethodValue, type LcuResult } from '@shoma/protocol-contract'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  createBrowserHistory,
   createMemoryHistory,
   createRootRoute,
   createRoute,
@@ -22,6 +23,7 @@ import { initialUiStoreState, useUiStore } from '@/core/state/ui-store'
 import { i18n } from '@/i18n/config'
 import { useChampSelect } from '@/features/champ-select'
 import { ConnectedRouteComponent } from '@/routes/connected/-route-component'
+import { CreateLobbyRouteComponent } from '@/routes/connected/create-lobby/-route-component'
 import { createMockLcuTransport, type MockLcuTransport } from '@/testing/lcu-mock'
 
 const SCREENS = ['lobby', 'champ-select', 'create-lobby', 'quick-play', 'select-position'] as const
@@ -41,6 +43,8 @@ let history: RouterHistory
 let transport: MockLcuTransport
 // How long the client takes to answer a path
 let delays = new Map<string, number>()
+// What's written to the lobby
+let writes: string[] = []
 // Answers of the messages on their way, oldest first
 let sends: { body: unknown; path: string; settle: (status: number) => void }[] = []
 
@@ -79,9 +83,33 @@ function ChampSelectScreen() {
   return <main>champ-select</main>
 }
 
-async function openAt(url: string, { phase = 'ReadyCheck', wide = false } = {}): Promise<void> {
+let isWide = false
+const widthListeners = new Set<() => void>()
+
+async function resize(wide: boolean): Promise<void> {
+  await act(async () => {
+    isWide = wide
+    widthListeners.forEach((listener) => {
+      listener()
+    })
+  })
+  await settle(400)
+}
+
+async function openAt(url: string, { browser = false, creates = false, phase = 'ReadyCheck', wide = false } = {}): Promise<void> {
+  isWide = wide
+  widthListeners.clear()
   vi.stubGlobal('matchMedia', (query: string) => {
-    return { addEventListener() {}, matches: wide && query.includes('min-width'), media: query, removeEventListener() {} }
+    return {
+      addEventListener(_type: string, listener: () => void) {
+        widthListeners.add(listener)
+      },
+      matches: isWide && query.includes('min-width'),
+      media: query,
+      removeEventListener(_type: string, listener: () => void) {
+        widthListeners.delete(listener)
+      },
+    }
   })
   transport.mockGameflowPhase(phase)
 
@@ -99,9 +127,13 @@ async function openAt(url: string, { phase = 'ReadyCheck', wide = false } = {}):
     },
     path: '/connected',
   })
+  const components: Record<string, () => React.ReactNode> = {
+    'champ-select': ChampSelectScreen,
+    ...(creates ? { 'create-lobby': CreateLobbyRouteComponent } : {}),
+  }
   const screens = SCREENS.map((path) => {
     return createRoute({
-      component: path === 'champ-select' ? ChampSelectScreen : createScreen(path),
+      component: components[path] ?? createScreen(path),
       getParentRoute: () => {
         return connectedRoute
       },
@@ -109,9 +141,27 @@ async function openAt(url: string, { phase = 'ReadyCheck', wide = false } = {}):
     })
   })
 
-  history = createMemoryHistory({ initialEntries: ['/connected/lobby', url], initialIndex: 1 })
+  if (browser) {
+    // As on the phone, where going back takes a moment
+    history = createBrowserHistory()
+    history.push('/connected/lobby')
+    history.flush()
+    history.push(url)
+    history.flush()
+  } else {
+    history = createMemoryHistory({ initialEntries: ['/connected/lobby', url], initialIndex: 1 })
+  }
 
-  const router = createRouter({ history, routeTree: rootRoute.addChildren([connectedRoute.addChildren(screens)]) })
+  const router = createRouter({
+    // As the app's (main.tsx)
+    defaultViewTransition: {
+      types: ({ fromLocation, pathChanged }) => {
+        return fromLocation && pathChanged ? [] : false
+      },
+    },
+    history,
+    routeTree: rootRoute.addChildren([connectedRoute.addChildren(screens)]),
+  })
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const container = document.createElement('div')
 
@@ -201,6 +251,13 @@ async function goBack(): Promise<void> {
   await settle(400)
 }
 
+async function goForward(): Promise<void> {
+  await act(async () => {
+    history.forward()
+  })
+  await settle(400)
+}
+
 async function submit(): Promise<void> {
   await act(async () => {
     readField().form?.requestSubmit()
@@ -222,6 +279,7 @@ beforeEach(async () => {
   })
   await i18n.changeLanguage('en')
   sends = []
+  writes = []
   delays = new Map()
   transport = createMockLcuTransport({
     [LcuPaths.social.conversations]: [
@@ -252,6 +310,14 @@ beforeEach(async () => {
       })
     }
 
+    if (method !== undefined && method !== LcuHttpMethod.GET) {
+      if (path === LcuPaths.lobby.lobby) {
+        writes.push(`${method} ${path}`)
+
+        return Promise.resolve({ content: null, status: 200 })
+      }
+    }
+
     const answer = request(path, method, body)
 
     return new Promise((resolve, reject) => {
@@ -277,6 +343,7 @@ afterEach(() => {
     useRelayStore.getState().disconnect()
     root?.unmount()
   })
+  history.destroy()
   root = null
   document.body.replaceChildren()
   vi.unstubAllGlobals()
@@ -720,6 +787,562 @@ describe('chat drafts', () => {
     await submit()
 
     expect(sends[0]?.path).toBe(LcuPaths.social.conversationMessages(AHRI.id))
+  })
+})
+
+describe.each([
+  ['memory', false],
+  ['browser', true],
+])('Back closes one level of Social at a time (%s history)', (_name, browser) => {
+  async function openSocial(): Promise<void> {
+    await act(async () => {
+      useUiStore.getState().setSocialOpen(true)
+    })
+    await settle()
+  }
+
+  function readLevels() {
+    const { isSocialOpen, openChat: chat } = useUiStore.getState()
+
+    return { chat: chat.open, social: isSocialOpen }
+  }
+
+  test('the chat, then Social, then the screen', async () => {
+    await openAt('/connected/create-lobby', { browser, phase: 'Lobby' })
+    await openSocial()
+    await openChat(AHRI.id)
+    await write('one sec')
+
+    await goBack()
+    expect(readLevels()).toEqual({ chat: false, social: true })
+    await goBack()
+    expect(readLevels()).toEqual({ chat: false, social: false })
+    expect(readScreen()).toBe('create-lobby')
+    await goBack()
+    expect(readScreen()).toBe('lobby')
+
+    await openChat(AHRI.id)
+    expect(readField().value).toBe('one sec')
+  })
+
+  test('its own arrows leave nothing behind for Back', async () => {
+    await openAt('/connected/create-lobby', { browser, phase: 'Lobby' })
+    await openSocial()
+    await openChat(AHRI.id)
+
+    for (const levels of [{ chat: false, social: true }, { chat: false, social: false }]) {
+      const back = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button[aria-label="Back"]')].at(-1)
+
+      await act(async () => {
+        back?.click()
+      })
+      await settle(400)
+      expect(readLevels()).toEqual(levels)
+    }
+
+    expect(history.location.href).toBe('/connected/create-lobby')
+    await goBack()
+    expect(readScreen()).toBe('lobby')
+  })
+
+  test('beside the screens, the chat and then the screen', async () => {
+    await openAt('/connected/create-lobby', { browser, phase: 'Lobby', wide: true })
+    await act(async () => {
+      useUiStore.getState().setOpenChat({ id: AHRI.id, kind: 'friend', open: true })
+    })
+    await settle()
+    await goBack()
+    expect(readLevels().chat).toBe(false)
+    expect(readScreen()).toBe('create-lobby')
+    await goBack()
+    expect(readScreen()).toBe('lobby')
+  })
+
+  test('after a match closed them, Back leaves champ select at once', async () => {
+    await openAt('/connected/lobby', { browser })
+    await openSocial()
+    await openChat(AHRI.id)
+    await emit(LcuPaths.champSelect.session, SESSION)
+    await emit(LcuPaths.gameflow.phase, 'ChampSelect')
+    expect(readScreen()).toBe('champ-select')
+
+    await goBack()
+    expect(readScreen()).toBe('lobby')
+    expect(readLevels()).toEqual({ chat: false, social: false })
+  })
+
+  test.each([
+    ['over the screens', false],
+    ['beside the screens', true],
+  ])('a match takes the place of the screen under them (%s)', async (_layout, wide) => {
+    await openAt('/connected/create-lobby', { browser, phase: 'Lobby', wide })
+    await openSocial()
+    await openChat(AHRI.id)
+    await emit(LcuPaths.champSelect.session, SESSION)
+    await emit(LcuPaths.gameflow.phase, 'ChampSelect')
+    await settle(100)
+    expect(readScreen()).toBe('champ-select')
+    // Beside the screens the chat stays, and has its own Back
+    expect(readLevels().chat).toBe(wide)
+
+    if (wide) {
+      await goBack()
+      expect(readLevels().chat).toBe(false)
+      expect(readScreen()).toBe('champ-select')
+    }
+
+    await goBack()
+    expect(readScreen()).toBe('lobby')
+    await act(async () => {
+      history.forward()
+    })
+    await settle(400)
+    expect(readScreen()).toBe('champ-select')
+    expect(readLevels().chat).toBe(false)
+  })
+
+  test('a chat keeps its place and its Back through the two layouts', async () => {
+    await openAt('/connected/create-lobby', { browser, phase: 'Lobby', wide: true })
+    await act(async () => {
+      useUiStore.getState().setOpenChat({ id: AHRI.id, kind: 'friend', open: true })
+    })
+    await settle()
+    await resize(false)
+    expect(readLevels()).toEqual({ chat: true, social: true })
+    await goBack()
+    expect(readLevels()).toEqual({ chat: false, social: true })
+
+    await openChat(AHRI.id)
+    await resize(true)
+    expect(readLevels().chat).toBe(true)
+    await goBack()
+    expect(readLevels().chat).toBe(false)
+    expect(readScreen()).toBe('create-lobby')
+    await goBack()
+    expect(readScreen()).toBe('lobby')
+  })
+
+  test('closed and opened again before the browser went back, it stays open with its level', async () => {
+    await openAt('/connected/create-lobby', { browser, phase: 'Lobby' })
+    await openSocial()
+    await act(async () => {
+      useUiStore.getState().setSocialOpen(false)
+    })
+    await act(async () => {
+      useUiStore.getState().setSocialOpen(true)
+    })
+    await settle(100)
+    expect(readLevels().social).toBe(true)
+
+    await goBack()
+    expect(readLevels().social).toBe(false)
+    expect(readScreen()).toBe('create-lobby')
+  })
+
+  test.each([
+    ['', false],
+    [', with a match starting in it', true],
+  ])('a chat beside the screens goes along to the next one, and Back closes it first%s', async (_name, hasMatch) => {
+    await openAt('/connected/lobby', { browser, phase: 'Lobby', wide: true })
+    await act(async () => {
+      useUiStore.getState().setOpenChat({ id: AHRI.id, kind: 'friend', open: true })
+    })
+    await settle()
+    await act(async () => {
+      history.push('/connected/create-lobby')
+    })
+    await settle(60)
+    expect(readLevels().chat).toBe(true)
+
+    await goBack()
+    expect(readLevels().chat).toBe(false)
+    expect(readScreen()).toBe('create-lobby')
+
+    if (hasMatch) {
+      await emit(LcuPaths.champSelect.session, SESSION)
+      await emit(LcuPaths.gameflow.phase, 'ChampSelect')
+      expect(readScreen()).toBe('champ-select')
+    }
+
+    await goBack()
+    expect(readScreen()).toBe('lobby')
+    expect(readLevels().chat).toBe(false)
+
+    // Forward gets there again, past the chat that was open in between
+    await goForward()
+    expect(readScreen()).toBe(hasMatch ? 'champ-select' : 'create-lobby')
+    expect(readLevels().chat).toBe(false)
+    expect(history.location.state.socialLevel ?? 0).toBe(0)
+    const { href } = history.location
+
+    await settle(100)
+    expect(history.location.href).toBe(href)
+
+    // Its own closed chat is ahead, with nothing after it
+    await goForward()
+    expect(history.location.href).toBe(href)
+    expect(history.location.state.socialLevel ?? 0).toBe(0)
+
+    await goBack()
+    expect(readScreen()).toBe('lobby')
+  })
+})
+
+describe.each([
+  ['memory', false],
+  ['browser', true],
+])('the screen a lobby was created from, left behind champ select (%s history)', (_name, browser) => {
+  const CREATE = `POST ${LcuPaths.lobby.lobby}`
+  const LAYOUTS: [string, boolean, number][] = [
+    ['over the screens', false, 1],
+    ['beside the screens', true, 2],
+  ]
+  // Transitions between screens cut short by another one, which the browser reports as an AbortError
+  let aborted = 0
+
+  beforeEach(() => {
+    let current: object | null = null
+
+    aborted = 0
+    vi.stubGlobal('CSS', {
+      supports: () => {
+        return true
+      },
+    })
+    Reflect.set(document, 'startViewTransition', ({ update }: { update: () => Promise<void> }) => {
+      const transition = {}
+
+      aborted += current === null ? 0 : 1
+      current = transition
+
+      const updateCallbackDone = new Promise((resolve) => {
+        setTimeout(resolve, 0)
+      }).then(update)
+
+      setTimeout(() => {
+        current = current === transition ? null : current
+      }, 200)
+
+      return { updateCallbackDone }
+    })
+    transport.setState(LcuPaths.gameQueues.queues, [
+      {
+        category: 'PvP',
+        description: 'Draft',
+        gameMode: 'CLASSIC',
+        id: 400,
+        mapId: 11,
+        queueAvailability: 'Available',
+        type: 'NORMAL',
+      },
+    ])
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(document, 'startViewTransition')
+  })
+
+  async function press(name: string): Promise<void> {
+    const button = [...document.querySelectorAll('button')].find(({ textContent }) => {
+      return textContent === name
+    })
+
+    if (!button || button.disabled) {
+      throw new Error(`No button to press: ${name}`)
+    }
+
+    await act(async () => {
+      button.click()
+    })
+    await settle(60)
+  }
+
+  // Category, mode and queue, up to its Confirm
+  async function openConfirm(wide = false): Promise<void> {
+    await openAt('/connected/create-lobby', { browser, creates: true, phase: 'Lobby', wide })
+    await press('Next')
+    await press('Next')
+  }
+
+  async function enterChampSelect(session: object = SESSION): Promise<void> {
+    await emit(LcuPaths.champSelect.session, session)
+    await emit(LcuPaths.gameflow.phase, 'ChampSelect')
+    await settle(400)
+  }
+
+  // As the player gets there: creates the lobby, opens Social and a chat, and the match starts
+  async function playFromCreate(wide: boolean): Promise<void> {
+    await openConfirm(wide)
+    await press('Confirm')
+    await settle(300)
+    expect(writes).toEqual([CREATE])
+    expect(readScreen()).toBe('lobby')
+    await openChat(AHRI.id)
+    await enterChampSelect()
+    expect(readScreen()).toBe('champ-select')
+    writes = []
+    aborted = 0
+  }
+
+  describe.each(LAYOUTS)('with Social %s', (_layout, wide, backs) => {
+    test.each(['one at a time', 'at once'])('Back gets to champ select again, not to it (%s)', async (pace) => {
+      await playFromCreate(wide)
+
+      for (let back = 0; back < backs; back += 1) {
+        await act(async () => {
+          history.back()
+        })
+        await settle(pace === 'at once' ? 0 : 400)
+      }
+
+      await settle(400)
+      expect(readScreen()).toBe('champ-select')
+      expect(history.location.href).toBe('/connected/champ-select')
+      expect(useUiStore.getState().openChat.open).toBe(false)
+      expect(aborted).toBe(0)
+      expect(writes).toEqual([])
+
+      // Nor is the player kept there
+      await goBack()
+      expect(readScreen()).toBe('lobby')
+      await settle(400)
+      expect(readScreen()).toBe('lobby')
+    })
+
+    test('once champ select is over, a lobby can be created again', async () => {
+      await playFromCreate(wide)
+
+      for (let back = 0; back < backs; back += 1) {
+        await goBack()
+      }
+
+      await emit(LcuPaths.champSelect.session, null)
+      await emit(LcuPaths.gameflow.phase, 'Lobby')
+      await settle(400)
+      expect(readScreen()).toBe('lobby')
+
+      await act(async () => {
+        history.push('/connected/create-lobby')
+      })
+      await settle(400)
+      await press('Next')
+      await press('Next')
+      await press('Confirm')
+      expect(writes).toEqual([CREATE])
+    })
+  })
+
+  // As on an iPad: the lobby's entry with the chat is gone over to the one under it, the same screen again
+  test.each([
+    ['one at a time', 400],
+    ['at once', 0],
+  ])('two Backs over a chat closed since, and Forward, cut no transition short (%s)', async (_pace, gap) => {
+    await openAt('/connected/lobby', { browser, phase: 'Lobby', wide: true })
+    await act(async () => {
+      useUiStore.getState().setOpenChat({ id: AHRI.id, kind: 'friend', open: true })
+    })
+    await settle(100)
+    await act(async () => {
+      history.push('/connected/create-lobby')
+    })
+    await settle(300)
+    await enterChampSelect()
+    expect(readScreen()).toBe('champ-select')
+    aborted = 0
+
+    for (let back = 0; back < 2; back += 1) {
+      await act(async () => {
+        history.back()
+      })
+      await settle(gap)
+    }
+
+    await settle(300)
+    expect(readScreen()).toBe('lobby')
+    expect(history.location.state.socialLevel ?? 0).toBe(0)
+    await goForward()
+    expect(readScreen()).toBe('champ-select')
+    expect(useUiStore.getState().openChat.open).toBe(false)
+    expect(aborted).toBe(0)
+  })
+
+  test('a chat opened over it leaves it no way back either', async () => {
+    await openConfirm(true)
+    await act(async () => {
+      useUiStore.getState().setOpenChat({ id: AHRI.id, kind: 'friend', open: true })
+    })
+    await settle()
+    await press('Confirm')
+    await settle(300)
+    expect(readScreen()).toBe('lobby')
+    await enterChampSelect()
+
+    await goBack()
+    expect(readScreen()).toBe('champ-select')
+    await goBack()
+    expect(readScreen()).toBe('champ-select')
+    await settle(400)
+    expect(history.location.state.socialLevel ?? 0).toBe(0)
+    await goBack()
+    expect(readScreen()).toBe('lobby')
+  })
+
+  test.each<[string, string[], string[]]>([
+    ['nothing changes', [], [CREATE]],
+    ['a search starts', ['Matchmaking'], [CREATE]],
+    ['champ select starts', ['ChampSelect'], []],
+    ['champ select starts and is over', ['ChampSelect', 'Lobby'], []],
+  ])('a Confirm held by the client while %s', async (_change, phases, sent) => {
+    await openConfirm()
+    delays.set(LcuPaths.gameflow.phase, 200)
+    await press('Confirm')
+    expect(writes).toEqual([])
+
+    for (const phase of phases) {
+      await emit(LcuPaths.gameflow.phase, phase)
+    }
+
+    await settle(300)
+    expect(writes).toEqual(sent)
+  })
+
+  // Nobody says whether the answer or the event is the newer one
+  test.each<[string, unknown, string | null, string[]]>([
+    ['champ select, and an event of the check before it', 'ChampSelect', 'ReadyCheck', []],
+    ['no phase', {}, null, []],
+    ['the lobby, and an event of the search', 'Lobby', 'Matchmaking', [CREATE]],
+  ])('a Confirm answered with %s', async (_answer, answer, event, sent) => {
+    await openConfirm()
+    transport.setState(LcuPaths.gameflow.phase, answer)
+    delays.set(LcuPaths.gameflow.phase, 200)
+    await press('Confirm')
+
+    if (event !== null) {
+      await emit(LcuPaths.gameflow.phase, event)
+    }
+
+    await settle(300)
+    expect(writes).toEqual(sent)
+  })
+
+  test('a Confirm in a champ select not heard of yet creates nothing, and goes there', async () => {
+    await openConfirm()
+    transport.setState(LcuPaths.champSelect.session, SESSION)
+    transport.mockGameflowPhase('ChampSelect')
+    await press('Confirm')
+    await settle(400)
+    expect(writes).toEqual([])
+    expect(readScreen()).toBe('champ-select')
+  })
+
+  test('nor does one while the client skips champ select, which says so', async () => {
+    await openConfirm()
+    await enterChampSelect({ ...SESSION, skipChampionSelect: true })
+    await press('Confirm')
+    await press('Confirm')
+    expect(writes).toEqual([])
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(i18n.t('createLobby.createError'))
+  })
+})
+
+describe('the lost connection notice', () => {
+  function findSearch(): HTMLInputElement | null {
+    return document.querySelector(`input[aria-label="${i18n.t('social.search')}"]`)
+  }
+
+  function findNotice(): Element | null | undefined {
+    return document.querySelector('[role="alertdialog"]')
+  }
+
+  test.each([
+    ['beside the screens', true, 'en', 'Disconnected. Your friends will be back when the connection is.'],
+    ['over the screens', false, 'es', 'Sin conexión. Tus amigos volverán cuando vuelva la conexión.'],
+  ])('blocks everything until closed, then Social is disconnected (%s)', async (_name, wide, language, disconnected) => {
+    await i18n.changeLanguage(language)
+    await openAt('/connected/create-lobby', { phase: 'Lobby', wide })
+    await act(async () => {
+      useUiStore.getState().setSocialOpen(true)
+    })
+    await settle()
+    expect(findSearch()?.closest('[inert]')).toBeNull()
+
+    loseConnection()
+    await settle()
+    expect(findNotice()?.closest('[inert]')).toBeNull()
+    expect(findNotice()?.closest('[data-overlays]')).toBeNull()
+    expect(findSearch()?.closest('[inert]')).not.toBeNull()
+    expect(document.querySelector('main')?.closest('[inert]')).not.toBeNull()
+    // Nothing says there are no friends
+    expect(document.body.textContent).not.toContain(i18n.t('social.empty'))
+
+    await closeLostModal()
+    expect(findNotice()).toBeNull()
+    expect(findSearch()?.closest('[inert]')).toBeNull()
+    expect(findSearch()?.disabled).toBe(true)
+    expect(document.body.textContent).toContain(disconnected)
+    expect(document.body.textContent).not.toContain(i18n.t('social.empty'))
+
+    await reconnect()
+    expect(findSearch()?.disabled).toBe(false)
+    expect(document.body.textContent).toContain('Ahri')
+
+    // The next one blocks again
+    loseConnection()
+    await settle()
+    expect(findNotice()).not.toBeNull()
+    expect(findSearch()?.closest('[inert]')).not.toBeNull()
+  })
+
+  test.each([
+    ['narrower', true],
+    ['wider', false],
+  ])('still blocks everything in a window made %s', async (_name, wide) => {
+    await openAt('/connected/create-lobby', { phase: 'Lobby', wide })
+    await openChat(AHRI.id)
+    loseConnection()
+    await settle()
+    await resize(!wide)
+
+    expect(findSearch()?.closest('[inert]')).not.toBeNull()
+    expect(readField().closest('[inert]')).not.toBeNull()
+    expect(document.querySelector('main')?.closest('[inert]')).not.toBeNull()
+    expect(findNotice()?.closest('[inert]')).toBeNull()
+    expect(findNotice()?.closest('[aria-hidden="true"]')).toBeNull()
+    expect(findNotice()?.contains(document.activeElement)).toBe(true)
+
+    await reconnect()
+    await settle(300)
+    expect(findNotice()).toBeNull()
+    expect(readField().closest('[inert], [aria-hidden="true"]')).toBeNull()
+  })
+
+  test('closing it closes the chat, keeps its draft, and Back still goes one level at a time', async () => {
+    await openAt('/connected/create-lobby', { phase: 'Lobby' })
+    await openChat(AHRI.id)
+    await write('one sec')
+    loseConnection()
+    await closeLostModal()
+    expect(useUiStore.getState()).toMatchObject({ isSocialOpen: true, openChat: { open: false } })
+
+    await goBack()
+    expect(useUiStore.getState().isSocialOpen).toBe(false)
+    expect(readScreen()).toBe('lobby')
+
+    await reconnect()
+    await openChat(AHRI.id)
+    expect(readField().value).toBe('one sec')
+  })
+
+  test('back on its own, it unblocks without closing the chat', async () => {
+    await openAt('/connected/lobby', { phase: 'Lobby' })
+    await openChat(AHRI.id)
+    loseConnection()
+    await settle()
+    await reconnect()
+    await settle(300)
+
+    expect(findNotice()).toBeNull()
+    expect(readField().closest('[inert]')).toBeNull()
   })
 })
 

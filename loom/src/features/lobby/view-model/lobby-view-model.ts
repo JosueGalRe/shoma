@@ -1,8 +1,11 @@
 import { type QueueRestriction, readDisplayName } from '@/core/lcu/parsers/lobby'
 import { type GameMode, getModeRules } from '@/features/modes/mode-engine'
-import { MULTITEAM_LOBBY_CONFIG } from '@/features/modes/multiteam-lobby'
+
+import { canInviteOthers, isPartyFull } from '../utils/lobby-invites'
+import { resolveLobbySelectors } from '../utils/lobby-selectors'
 
 import type { LobbyInvite, LobbyMember, LobbyQueueStatus, LobbyRolePreferences, LobbySentInvite } from '../lobby-store'
+import type { CustomLobby } from '@/core/lcu/parsers/custom-lobby'
 import type { SummonerId } from '@/core/types/branded'
 
 export interface CurrentSummonerPayload {
@@ -16,6 +19,8 @@ export interface CurrentSummonerPayload {
 
 export interface LobbyViewModelInputs {
   canStartActivity: boolean
+  // A custom game's teams, null in any other lobby
+  custom: CustomLobby | null
   gameflowPhase: string | null
   lobbyCreationTime: number | null
   lobbyMembers: LobbyMember[] | null
@@ -25,6 +30,9 @@ export interface LobbyViewModelInputs {
   stickyMode: GameMode
   queueStatus: LobbyQueueStatus
   restrictions: QueueRestriction[]
+  // Whether the lobby asks for positions and for Swift Play's options, null when the client doesn't say
+  showsPositions: boolean | null
+  showsSlots: boolean | null
   isLobbyGracePeriodActive: boolean
   currentSummoner: CurrentSummonerPayload | null
   summonersById: Record<SummonerId, CurrentSummonerPayload>
@@ -42,6 +50,8 @@ export interface LobbyViewModel {
   queueId: number | null
   partyType: string | null
   queueStatus: LobbyQueueStatus
+  isQuickPlay: boolean
+  requiresRoles: boolean
   rolePreferences: LobbyRolePreferences
   isOwner: boolean
   canInvite: boolean
@@ -134,23 +144,20 @@ export function createLobbyViewModel(inputs: LobbyViewModelInputs): LobbyViewMod
 
   const memberCount = members.length
   const modeRules = getModeRules(mode)
-  // Arena's lobby holds every team of the game, so its size is the client's table's, not the mode's
-  const multiteam = inputs.liveLobbyQueueId === null ? undefined : MULTITEAM_LOBBY_CONFIG[inputs.liveLobbyQueueId]
-  const maxPartySize = multiteam ? multiteam.playerSlotCount * multiteam.subteamCount : modeRules.maxPartySize
-  const isLobbyFull = memberCount >= maxPartySize
+  const party = { custom: inputs.custom, members, mode, queueId: inputs.liveLobbyQueueId }
   const isOwner = Boolean(
     members.find((member) => {
       return member.isLocalMember
     })?.isLeader,
   )
   const rolePreferences = getLocalRolePreferences(members)
-  const localMember =
-    members.find((member) => {
-      return member.isLocalMember
-    }) ?? null
-  const canInvite = (isOwner || Boolean(localMember?.allowedInviteOthers)) && memberCount < maxPartySize
+  const { isQuickPlay, requiresRoles } = resolveLobbySelectors({
+    mode,
+    showsPositions: inputs.showsPositions,
+    showsSlots: inputs.showsSlots,
+  })
   const hasValidRoleSelection =
-    !modeRules.requiresRoleSelection ||
+    !requiresRoles ||
     (rolePreferences.first !== 'UNSELECTED' && (rolePreferences.first === 'FILL' || rolePreferences.second !== 'UNSELECTED'))
   const canJoinQueue =
     isOwner &&
@@ -167,19 +174,21 @@ export function createLobbyViewModel(inputs: LobbyViewModelInputs): LobbyViewMod
   const hasLobby = !isInGame && (members.length > 0 || inputs.queueStatus.isSearching || inputs.isLobbyGracePeriodActive)
 
   return {
-    canInvite,
+    canInvite: canInviteOthers(party, inputs.queueStatus.isSearching),
     canJoinQueue,
     dodgePenalty: inputs.dodgePenalty,
     hasLobby,
     invites: inputs.invites ?? [],
-    isLobbyFull,
+    isLobbyFull: isPartyFull(party),
     isOwner,
+    isQuickPlay,
     lobbyCreationTime: hasLobby ? inputs.lobbyCreationTime : null,
     members,
     mode,
     partyType: inputs.partyType,
     queueId: inputs.liveLobbyQueueId,
     queueStatus: inputs.queueStatus,
+    requiresRoles,
     restrictions: inputs.restrictions,
     rolePreferences,
     sentInvites: inputs.sentInvites ?? [],

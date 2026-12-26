@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react'
 
+import type { LobbyFooterMessage } from './lobby-footer-messages'
 import type { CustomLobby, CustomLobbySeat } from '@/core/lcu/parsers/custom-lobby'
 import type { QuickPlaySlot } from '@/core/lcu/parsers/lobby'
 import type { SummonerId } from '@/core/types/branded'
-import type { LobbyMember, LobbyRole } from '@/features/lobby/lobby-store'
+import type { LobbyMember, LobbyRole, LobbySentInvite } from '@/features/lobby/lobby-store'
 import type { RoleSlot } from '@/features/lobby/utils/compute-role-preferences'
 import type { QuickPlayPart } from '@/features/lobby/utils/quick-play-slots'
 import type { MultiteamLobbyConfig } from '@/features/modes/multiteam-lobby'
@@ -96,21 +97,31 @@ export interface LobbyInviteGroupProps {
 }
 
 export interface LobbyInviteSheetProps {
+  // Taken away meanwhile, it sends nothing
+  canInvite: boolean
   // The party, which the friend list leaves out
-  memberIds: ReadonlySet<SummonerId>
+  members: LobbyMember[]
   onInviteFriends: (summonerIds: SummonerId[]) => Promise<void>
   onInviteRiotId: (riotId: string) => Promise<void>
   onOpenChange: (open: boolean) => void
   open: boolean
+  // Who hasn't answered one yet is left out too
+  sentInvites: LobbySentInvite[]
 }
 
 export interface CustomLobbyProps {
+  canInvite: boolean
+  // The lobby's answer to leaving, or another action, is on its way
+  isLeaving: boolean
   isOwner: boolean
   isSettingPartyType: boolean
   lobby: CustomLobby
   // The lobby's players, for their names and icons
   members: LobbyMember[]
+  messages: LobbyFooterMessage[]
   onBack: () => void
+  onInvite: () => void
+  onLeave: () => void
   onSetPartyType: (partyType: 'closed' | 'open') => void
   partyType: string | null
 }
@@ -122,6 +133,8 @@ export interface CustomLobbyTeamProps {
   number: number
   onAddBot?: () => void
   onJoin?: () => void
+  // The owner's, on a bot's row
+  onRemoveBot?: (seat: CustomLobbySeat) => void
   // The local player's lane, on their own row; without it there's no picker
   onPickPosition?: (position: string) => void
   seats: CustomLobbySeat[]
@@ -156,6 +169,9 @@ export interface LobbyQueueTimerProps {
 }
 
 export interface MatchStatusScreenProps {
+  backDisabled?: boolean
+  // Why the last Back did nothing
+  error?: string
   message: string
   onBack?: () => void
 }

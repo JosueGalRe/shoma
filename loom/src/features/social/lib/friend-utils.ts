@@ -1,3 +1,4 @@
+import { isInvited } from '@/features/lobby/utils/lobby-invites'
 import { isRecord } from '@/lib/type-guards'
 
 import { MOBILE_GROUP, OFFLINE_GROUP, PRODUCT_GROUP_PREFIX } from './group-friends'
@@ -17,11 +18,8 @@ export function isFriendInvitable(friend: Pick<Friend, 'activity' | 'isOnMobile'
   return friend.activity !== 'in-game' && friend.activity !== 'champ-select' && friend.activity !== 'in-queue'
 }
 
-// Invitations the friend hasn't answered yet
-const OPEN_INVITE_STATES = new Set(['Pending', 'Requested'])
-
 // The chat's invite button: from a lobby the local player may invite to, for a friend outside it who can join;
-// 'invited' while the invitation waits for an answer
+// 'invited' unless they declined it or were kicked
 export function readLobbyInvite(
   friend: Pick<Friend, 'activity' | 'isOnMobile' | 'product' | 'status' | 'summonerId'>,
   members: Pick<LobbyMember, 'allowedInviteOthers' | 'isLeader' | 'isLocalMember' | 'summonerId'>[],
@@ -38,11 +36,7 @@ export function readLobbyInvite(
     return null
   }
 
-  const isInvited = sentInvites.some((invite) => {
-    return invite.toSummonerId === friend.summonerId && OPEN_INVITE_STATES.has(invite.state ?? '')
-  })
-
-  if (isInvited) {
+  if (isInvited(sentInvites, friend.summonerId)) {
     return 'invited'
   }
 

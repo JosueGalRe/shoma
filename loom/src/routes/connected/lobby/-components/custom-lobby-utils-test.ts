@@ -5,7 +5,7 @@ import { getCustomGameTypeKey, pickCustomBot } from './custom-lobby-utils'
 import type { CustomLobbySeat } from '@/core/lcu/parsers/custom-lobby'
 
 const bot = (botChampionId: number, position: CustomLobbySeat['position']): CustomLobbySeat => {
-  return { botChampionId, name: '', position, summonerId: null }
+  return { botChampionId, botKey: null, name: '', position, summonerId: null }
 }
 
 const bots = [

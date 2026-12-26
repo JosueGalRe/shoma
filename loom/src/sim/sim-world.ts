@@ -1128,6 +1128,7 @@ export class SimWorld {
               customMutatorName: custom.mutatorName,
               customTeam100: this.#customTeamDto(100),
               customTeam200: this.#customTeamDto(200),
+              isLobbyFull: members.length >= custom.teamSize * 2,
               maxLobbySize: custom.teamSize * 2,
               maxTeamSize: custom.teamSize,
             }
@@ -1618,7 +1619,14 @@ export class SimWorld {
         // The lobby stays in the state, hidden, through the game
         const queue = lobby ? { ...readRecord(gameData.queue), ...this.#queue(lobby.queueId) } : readRecord(gameData.queue)
 
-        return ok({ ...session, gameData: { ...gameData, queue }, phase: this.phase })
+        const maps = this.#readCaptureContent('/lol-maps/v2/maps')
+        const map = lobby
+          ? ((Array.isArray(maps) ? maps : []).map(readRecord).find(({ gameMode, id }) => {
+              return id === queue.mapId && gameMode === queue.gameMode
+            }) ?? { gameMode: queue.gameMode, id: queue.mapId })
+          : session.map
+
+        return ok({ ...session, gameData: { ...gameData, queue }, map, phase: this.phase })
       }),
       route(GET, /^\/lol-lobby\/v2\/lobby$/, () => {
         return this.#lobbyDto()
@@ -1979,6 +1987,21 @@ export class SimWorld {
         } satisfies SimBot
 
         this.#update({ lobby: { ...lobby, custom: { ...lobby.custom, bots: [...lobby.custom.bots, added] } } })
+
+        return NO_CONTENT
+      }),
+      route(DELETE, /^\/lol-lobby\/v1\/lobby\/custom\/bots\/[^/]+\/(?<uuid>[^/]+)\/(?:100|200)$/, ({ uuid }) => {
+        const { lobby } = this.#state
+
+        if (!lobby?.custom) {
+          return NOT_FOUND
+        }
+
+        const bots = lobby.custom.bots.filter((bot) => {
+          return bot.uuid !== uuid
+        })
+
+        this.#update({ lobby: { ...lobby, custom: { ...lobby.custom, bots } } })
 
         return NO_CONTENT
       }),

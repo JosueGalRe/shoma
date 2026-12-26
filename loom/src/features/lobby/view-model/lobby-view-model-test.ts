@@ -71,6 +71,7 @@ function makeInputs(overrides: Partial<LobbyViewModelInputs> = {}): LobbyViewMod
   return {
     canStartActivity: true,
     currentSummoner: null,
+    custom: null,
     dodgePenalty: 0,
     gameflowPhase: 'Lobby',
     iconUrls: {},
@@ -85,6 +86,8 @@ function makeInputs(overrides: Partial<LobbyViewModelInputs> = {}): LobbyViewMod
     queueStatus,
     restrictions: [],
     sentInvites,
+    showsPositions: null,
+    showsSlots: null,
     stickyMembers: [remoteMember],
     stickyMode: 'normal-draft',
     summonersById: {},

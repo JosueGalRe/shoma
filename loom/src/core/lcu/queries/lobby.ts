@@ -3,13 +3,14 @@ import { type InferOutput, string } from 'valibot'
 
 import { parseOrNull, unknownArray } from '../parsers/base'
 import { parseAvailableBots, parseCustomLobby, parseRecommendedPositions } from '../parsers/custom-lobby'
-import { type GameflowQueue, parseGameflowQueue } from '../parsers/gameflow'
+import { type GameflowSession, parseGameflowSession } from '../parsers/gameflow'
 import { parseInvites } from '../parsers/invites'
 import {
   emptyLobbyQueueStatus,
   parseLobbyMembers,
   parseLobbyMode,
   parseLobbyQueueId,
+  parseLobbySelectors,
   parseLobbySentInvites,
   parsePartyType,
   parseQueueEligibility,
@@ -26,6 +27,7 @@ import type { LcuQueryDescriptor } from './descriptor-types'
 const emptyLobbyMembers: ReturnType<typeof parseLobbyMembers> = {
   localSummonerId: null,
   members: [],
+  partyId: null,
 }
 
 const emptyLobbySession = {
@@ -37,6 +39,8 @@ const emptyLobbySession = {
   queueId: null satisfies number | null,
   restrictions: [],
   scarcePositions: [],
+  showsPositions: null satisfies boolean | null,
+  showsSlots: null satisfies boolean | null,
 }
 
 export const lobbySessionDescriptor = {
@@ -49,11 +53,13 @@ export const lobbySessionDescriptor = {
     const scarcePositions = parseScarcePositions(content)
 
     return {
+      ...parseLobbySelectors(content),
       ...parseQueueEligibility(content),
       custom: parseCustomLobby(content),
       localSummonerId: parsed.localSummonerId,
       members: parsed.members,
       mode,
+      partyId: parsed.partyId,
       partyType,
       queueId,
       scarcePositions,
@@ -71,6 +77,8 @@ export const lobbySessionDescriptor = {
       scarcePositions: ReturnType<typeof parseScarcePositions>
     }
 >
+
+export type LobbySession = NonNullable<ReturnType<typeof lobbySessionDescriptor.parse>>
 
 export const customAvailableBotsDescriptor = {
   notFoundValue: [],
@@ -128,11 +136,11 @@ export const gameflowPhaseDescriptor = {
   queryKey: lcuQueryKey(LcuPaths.gameflow.phase),
 } satisfies LcuQueryDescriptor<string>
 
-export const gameflowQueueDescriptor = {
-  parse: parseGameflowQueue,
+export const gameflowSessionDescriptor = {
+  parse: parseGameflowSession,
   path: LcuPaths.gameflow.session,
   queryKey: lcuQueryKey(LcuPaths.gameflow.session),
-} satisfies LcuQueryDescriptor<GameflowQueue>
+} satisfies LcuQueryDescriptor<GameflowSession>
 
 export const recentPlayersDescriptor = {
   parse: (content: unknown) => {

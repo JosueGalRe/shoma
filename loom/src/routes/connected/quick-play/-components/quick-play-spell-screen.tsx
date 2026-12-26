@@ -8,7 +8,6 @@ import { useTranslation } from 'react-i18next'
 import { createLcuQueryOptions, currentSummonerDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { InfoSheet } from '@/features/champ-select/components/info-sheet'
-import { useQuickPlaySlots } from '@/features/lobby/hooks/use-quick-play-slots'
 import { resolveSpellIcon } from '@/lib/asset-resolver'
 
 import { QuickPlayScreen } from './quick-play-screen'
@@ -24,11 +23,10 @@ const SLOT_INDEX = { first: 0, second: 1 } as const
 // Figma "Spells Selection", laid out as Select Position: the option's two summoner spells by key. A pick lands on the key
 // Whose spell opened the screen, then moves on to the other while that one is empty; the other key's spell swaps keys with
 // It. Spells above the player's level are locked, as the client locks them
-export function QuickPlaySpellScreen({ option, slot: openedSlot }: QuickPlaySpellPickerProps) {
+export function QuickPlaySpellScreen({ option, quickPlay, slot: openedSlot }: QuickPlaySpellPickerProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const transport = useSharedLCUTransport()
-  const quickPlay = useQuickPlaySlots()
   const level = useQuery(createLcuQueryOptions(currentSummonerDescriptor, transport)).data?.summonerLevel
   const summonerLevel = typeof level === 'number' ? level : null
   // Kept after closing, so the sheet keeps its text while it slides away

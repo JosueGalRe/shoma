@@ -8,13 +8,19 @@ import { Stepper } from '@shoma/ui/stepper'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { create, keyframes, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { TopBar } from '@/components/layout/top-bar'
 import { useCreateLobby } from '@/core/lcu/lcu-mutations'
-import { createLcuQueryOptions, currentSummonerDescriptor, lobbySessionDescriptor } from '@/core/lcu/queries'
+import {
+  createLcuQueryOptions,
+  currentSummonerDescriptor,
+  gameflowPhaseDescriptor,
+  lobbySessionDescriptor,
+  watchLcu,
+} from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import {
   DEFAULT_CUSTOM_GAME_FORM,
@@ -50,7 +56,28 @@ export function CreateLobbyRouteComponent() {
   const { aramMaps, customModes, isLoading, modes } = useCreateLobbyModes()
   const summonerQuery = useQuery(createLcuQueryOptions(currentSummonerDescriptor, transport))
   const lobbyQuery = useQuery(createLcuQueryOptions(lobbySessionDescriptor, transport))
-  const createLobby = useCreateLobby()
+  const queryClient = useQueryClient()
+  const postLobby = useCreateLobby()
+  const createLobby = useMutation({
+    mutationFn: async (body: Parameters<typeof postLobby.mutateAsync>[0]) => {
+      const phase = watchLcu(gameflowPhaseDescriptor, transport)
+
+      try {
+        await phase.refresh()
+
+        // Another lobby would take the player out of it, even one that has just begun or that only one answer tells of
+        if (phase.said.includes('ChampSelect') || phase.said.includes(null)) {
+          void queryClient.invalidateQueries({ queryKey: gameflowPhaseDescriptor.queryKey })
+
+          throw new Error('The player may be in champ select')
+        }
+
+        await postLobby.mutateAsync(body)
+      } finally {
+        phase.stop()
+      }
+    },
+  })
   const [step, setStep] = useState<keyof typeof STEP_TITLES>(1)
   const [pickedCategory, setPickedCategory] = useState<CreateLobbyCategory>()
   const [pickedModeId, setPickedModeId] = useState<string>()

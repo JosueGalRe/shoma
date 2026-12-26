@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { Button } from '@shoma/ui/button'
 import { Icon } from '@shoma/ui/icon'
@@ -14,7 +14,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { TopBar } from '@/components/layout/top-bar'
-import { useDismissEndOfGameStats, useSetLobbySubteam, useSetQuickplayReady } from '@/core/lcu/lcu-mutations'
+import { useSetLobbySubteam } from '@/core/lcu/lcu-mutations'
 import { createLcuQueryOptions, lobbySessionDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { uiStoreSelectors, useUiStore } from '@/core/state/ui-store'
@@ -23,7 +23,7 @@ import { useLobby } from '@/features/lobby'
 import { LeaveLobbyModal } from '@/features/lobby/components/leave-lobby-modal'
 import { useLobbyQueueArt } from '@/features/lobby/hooks/use-lobby-queue-art'
 import { getQueueRestrictionMessage } from '@/features/lobby/utils/queue-restrictions'
-import { getQuickPlayAction } from '@/features/lobby/utils/quick-play-slots'
+import { getQuickPlayAction, lacksChampion } from '@/features/lobby/utils/quick-play-slots'
 import { getModeNameKey, getModeRules } from '@/features/modes/mode-engine'
 import { MULTITEAM_LOBBY_CONFIG } from '@/features/modes/multiteam-lobby'
 import { useQueue } from '@/features/queue'
@@ -38,6 +38,7 @@ import { LobbyParty } from './-components/lobby-party'
 import { LobbyQueueTimer } from './-components/lobby-queue-timer'
 import { LobbySubteams } from './-components/lobby-subteams'
 import { LobbyTitle } from './-components/lobby-title'
+import { MatchEndedScreen } from './-components/match-ended-screen'
 import { MatchStatusScreen } from './-components/match-status-screen'
 import { useLobbyRegalia } from './-hooks/use-lobby-regalia'
 
@@ -47,8 +48,8 @@ import type { LobbyMember } from '@/features/lobby/lobby-store'
 export function LobbyRouteComponent() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { actionError, actions, isSettingPartyType, viewModel } = useLobby()
-  const { cancelQueue, estimatedTime, gameflowPhase, isLowPriorityQueue, timer } = useQueue()
+  const { actionError, actions, isActionPending, isSettingPartyType, viewModel } = useLobby()
+  const { estimatedTime, gameflowPhase, isLowPriorityQueue, timer } = useQueue()
   const isInviteSheetOpen = useUiStore(uiStoreSelectors.isLobbyInviteOverlayOpen)
   const setLobbyInviteOverlayOpen = useUiStore(uiStoreSelectors.setLobbyInviteOverlayOpen)
   const { backgroundUrl, description, iconUrl } = useLobbyQueueArt(viewModel.queueId)
@@ -57,12 +58,25 @@ export function LobbyRouteComponent() {
   // The member the owner opened the menu on, kept while it closes; which of the menu or its kick dialog is open
   const [menuMember, setMenuMember] = useState<LobbyMember | null>(null)
   const [openMenu, setOpenMenu] = useState<'kick' | 'sheet' | null>(null)
-  const setQuickPlayReady = useSetQuickplayReady()
   const setLobbySubteam = useSetLobbySubteam()
-  const dismissEndOfGameStats = useDismissEndOfGameStats()
   const toast = useToast()
+  const lobby = useQuery(createLcuQueryOptions(lobbySessionDescriptor, useSharedLCUTransport())).data
   // A custom game's teams, which the party view doesn't hold
-  const custom = useQuery(createLcuQueryOptions(lobbySessionDescriptor, useSharedLCUTransport())).data?.custom ?? null
+  const custom = lobby?.custom ?? null
+  const partyId = lobby?.partyId ?? null
+
+  // What was being asked in one lobby isn't about the next
+  useEffect(() => {
+    if (partyId === null) {
+      return undefined
+    }
+
+    return () => {
+      setLobbyInviteOverlayOpen(false)
+      setIsLeaveModalOpen(false)
+      setOpenMenu(null)
+    }
+  }, [partyId, setLobbyInviteOverlayOpen])
 
   // Reconnect: the game runs but the client lost it, which the client also shows as a game in progress
   if (gameflowPhase === 'InProgress' || gameflowPhase === 'Reconnect') {
@@ -70,14 +84,7 @@ export function LobbyRouteComponent() {
   }
 
   if (gameflowPhase === 'WaitingForStats' || gameflowPhase === 'PreEndOfGame' || gameflowPhase === 'EndOfGame') {
-    return (
-      <MatchStatusScreen
-        message={t('lobby.matchEnded')}
-        onBack={() => {
-          dismissEndOfGameStats.mutate()
-        }}
-      />
-    )
+    return <MatchEndedScreen />
   }
 
   if (!viewModel.hasLobby) {
@@ -88,7 +95,7 @@ export function LobbyRouteComponent() {
   const isSearching = viewModel.queueStatus.isSearching && gameflowPhase !== 'ReadyCheck'
   const translatedError = actionError ? translateLcuError(actionError) : null
   const isOpenParty = viewModel.partyType === 'open'
-  const isQuickPlay = viewModel.mode === 'swiftplay'
+  const { isQuickPlay } = viewModel
   const isParty = viewModel.members.length > 1
   const localMember = viewModel.members.find((member) => {
     return member.isLocalMember
@@ -133,7 +140,8 @@ export function LobbyRouteComponent() {
   }
 
   function handleLeave() {
-    if (isParty) {
+    // A custom game is set up by hand, so it asks even its only player
+    if (isParty || custom) {
       setIsLeaveModalOpen(true)
 
       return
@@ -152,22 +160,49 @@ export function LobbyRouteComponent() {
     />
   )
 
+  function handleInvite() {
+    setLobbyInviteOverlayOpen(true)
+  }
+
+  const inviteSheet = (
+    <LobbyInviteSheet
+      canInvite={viewModel.canInvite}
+      members={viewModel.members}
+      open={isInviteSheetOpen}
+      onInviteFriends={(summonerIds) => {
+        return actions.invitePlayersById(summonerIds)
+      }}
+      onInviteRiotId={(riotId) => {
+        return actions.invitePlayer(riotId)
+      }}
+      onOpenChange={setLobbyInviteOverlayOpen}
+      sentInvites={viewModel.sentInvites}
+    />
+  )
+
   if (custom) {
     return (
       <>
         <CustomLobby
+          canInvite={viewModel.canInvite}
+          isLeaving={isActionPending}
           isOwner={viewModel.isOwner}
           isSettingPartyType={isSettingPartyType}
           lobby={custom}
           members={viewModel.members}
+          messages={footerMessages}
           partyType={viewModel.partyType}
           onBack={handleBack}
+          onInvite={handleInvite}
+          onLeave={handleLeave}
           onSetPartyType={(partyType) => {
             void actions.setPartyType(partyType)
           }}
         />
 
         {leaveModal}
+
+        {inviteSheet}
       </>
     )
   }
@@ -176,10 +211,6 @@ export function LobbyRouteComponent() {
   // Arena: the client's multiteam lobby, by the queue's entry in its table
   const multiteam = viewModel.queueId === null ? undefined : MULTITEAM_LOBBY_CONFIG[viewModel.queueId]
   const queueStatus = isSearching ? <LobbyQueueTimer estimatedTime={estimatedTime} iconUrl={iconUrl} time={timer} /> : undefined
-
-  function handleInvite() {
-    setLobbyInviteOverlayOpen(true)
-  }
 
   function handleOpenMember(member: LobbyMember) {
     setMenuMember(member)
@@ -190,38 +221,30 @@ export function LobbyRouteComponent() {
     return isTakingBackReady ? t('lobby.quickPlay.cancelReady') : t('lobby.leaveLobby')
   }
 
-  // As in the client, a Swift Play party's X first takes back the player's ready (and quits the queue while searching)
-  function handleClose() {
+  // As in the client, a Swift Play party's X first takes back the player's ready, once out of the queue while searching
+  async function handleClose() {
     if (isSearching) {
-      void cancelQueue()
-    }
+      const hasLeft = await actions.leaveQueue()
 
-    if (isTakingBackReady) {
-      setQuickPlayReady.mutate(false)
+      if (hasLeft && isTakingBackReady) {
+        await actions.cancelReady()
+      }
 
       return
     }
 
-    if (!isSearching) {
-      handleLeave()
+    if (isTakingBackReady) {
+      await actions.cancelReady()
+
+      return
     }
+
+    handleLeave()
   }
 
   // A Swift Play party readies up first; the leader's ready, once everyone else's is in, also finds the match
   function handleMainAction() {
-    if (!isQuickPlay || !isParty) {
-      void actions.joinQueue()
-
-      return
-    }
-
-    setQuickPlayReady.mutate(true, {
-      onSuccess: () => {
-        if (localMember?.isLeader) {
-          void actions.joinQueue()
-        }
-      },
-    })
+    void (isQuickPlay && isParty ? actions.ready() : actions.joinQueue())
   }
 
   function readMainActionLabel() {
@@ -317,7 +340,7 @@ export function LobbyRouteComponent() {
           members={viewModel.members}
           quickPlay={isQuickPlay}
           regalia={regalia}
-          showRoles={modeRules.requiresRoleSelection}
+          showRoles={viewModel.requiresRoles}
           size={modeRules.maxPartySize}
           onEditRoles={
             isSearching
@@ -330,8 +353,7 @@ export function LobbyRouteComponent() {
             isSearching
               ? undefined
               : (option, part, slot) => {
-                  // As in the client, spells and runes follow the champion
-                  if ((part === 'spells' || part === 'rune') && !localMember?.quickPlaySlots?.[option]?.championId) {
+                  if (lacksChampion(localMember?.quickPlaySlots, option, part)) {
                     toast.add({
                       title: t(
                         part === 'spells' ? 'lobby.quickPlay.championFirstSpells' : 'lobby.quickPlay.championFirstRunes',
@@ -365,21 +387,35 @@ export function LobbyRouteComponent() {
         <LobbyFooterMessages messages={footerMessages} />
 
         {isSearching ? (
-          <Button style={styles.mainAction} variant="secondary" onClick={handleClose}>
+          <Button
+            disabled={isActionPending}
+            style={styles.mainAction}
+            variant="secondary"
+            onClick={() => {
+              void handleClose()
+            }}
+          >
             {t('queue.quit')}
           </Button>
         ) : (
           <div {...props(styles.actions)}>
             {/* As in the client, the X beside the main button leaves the lobby */}
-            <IconButton aria-label={readCloseLabel()} size="large" onClick={handleClose}>
+            <IconButton
+              aria-label={readCloseLabel()}
+              disabled={isActionPending}
+              size="large"
+              onClick={() => {
+                void handleClose()
+              }}
+            >
               <Icon name="close" size={32} />
             </IconButton>
 
             <Button
               disabled={
-                quickPlayAction?.kind === 'ready'
-                  ? quickPlayAction.disabled || setQuickPlayReady.isPending
-                  : !viewModel.canJoinQueue || Boolean(quickPlayAction?.disabled)
+                isActionPending ||
+                Boolean(quickPlayAction?.disabled) ||
+                (quickPlayAction?.kind !== 'ready' && !viewModel.canJoinQueue)
               }
               style={styles.mainAction}
               onClick={handleMainAction}
@@ -430,23 +466,7 @@ export function LobbyRouteComponent() {
         }}
       />
 
-      <LobbyInviteSheet
-        memberIds={
-          new Set(
-            viewModel.members.map(({ summonerId }) => {
-              return summonerId
-            }),
-          )
-        }
-        open={isInviteSheetOpen}
-        onInviteFriends={(summonerIds) => {
-          return actions.invitePlayersById(summonerIds)
-        }}
-        onInviteRiotId={(riotId) => {
-          return actions.invitePlayer(riotId)
-        }}
-        onOpenChange={setLobbyInviteOverlayOpen}
-      />
+      {inviteSheet}
     </div>
   )
 }

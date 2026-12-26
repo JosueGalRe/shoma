@@ -12,6 +12,11 @@ export const QUICK_PLAY_PARTS = ['champion', 'position', 'rune', 'spells'] as co
 
 export type QuickPlayPart = (typeof QUICK_PLAY_PARTS)[number]
 
+// As in the client, an option's spells and runes follow its champion
+export function lacksChampion(slots: readonly QuickPlaySlot[] | undefined, option: number, part?: QuickPlayPart): boolean {
+  return (part === 'spells' || part === 'rune') && !slots?.[option]?.championId
+}
+
 const SPELL = { EXHAUST: 3, FLASH: 4, GHOST: 6, HEAL: 7, IGNITE: 14, SMITE: 11, TELEPORT: 12 } as const
 
 const DEFAULT_SPELL_BY_POSITION: Record<string, number> = {

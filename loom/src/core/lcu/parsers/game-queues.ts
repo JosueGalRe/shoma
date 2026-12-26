@@ -18,6 +18,8 @@ const GameQueueSchema = object({
   // How many fit in a party: a team on the two-team maps, but the whole match in TFT and Arena
   numPlayersPerTeam: fallback(optional(finiteNumber), undefined),
   queueAvailability: string(),
+  showPositionSelector: fallback(optional(boolean()), undefined),
+  showQuickPlaySlotSelection: fallback(optional(boolean()), undefined),
   type: fallback(optional(string()), undefined),
 })
 

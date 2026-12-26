@@ -1,13 +1,14 @@
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate, useRouterState } from '@tanstack/react-router'
+import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { champSelectSessionDescriptor, createLcuQueryOptions, gameflowPhaseDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useUiStore } from '@/core/state/ui-store'
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
+import { replaceUnderSocial } from '@/features/social/hooks/use-social-history'
 
 import { isGameflowPhase, resolveGameflowNavigation } from '../lib/resolve-gameflow-navigation'
 
@@ -59,6 +60,7 @@ function readPreviousPhase(phase: GameflowPhase | null, isOtherGame: boolean, is
 export function useGameflowNavigation(): GameflowNavigationState {
   const transport = useSharedLCUTransport()
   const navigate = useNavigate()
+  const { history } = useRouter()
   const docked = useSocialDocked()
   const pathname = useRouterState({
     select: (state) => {
@@ -146,7 +148,9 @@ export function useGameflowNavigation(): GameflowNavigationState {
       }
     }
 
-    void navigate({ replace: true, to })
+    replaceUnderSocial(history, () => {
+      void navigate({ replace: true, to })
+    })
   })
 
   // Here and not from the transition's window: a background tab's timers are too slow to catch those 300ms

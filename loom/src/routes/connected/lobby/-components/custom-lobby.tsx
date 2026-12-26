@@ -1,5 +1,6 @@
 import { Button } from '@shoma/ui/button'
 import { Icon } from '@shoma/ui/icon'
+import { IconButton } from '@shoma/ui/icon-button'
 import { ScreenBackground } from '@shoma/ui/screen-background'
 import { ScrollArea } from '@shoma/ui/scroll-area'
 import { Switch } from '@shoma/ui/switch'
@@ -12,7 +13,14 @@ import { useTranslation } from 'react-i18next'
 
 import { TopBar } from '@/components/layout/top-bar'
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
-import { useAddCustomBot, useJoinCustomTeam, useSetCustomPosition, useStartCustomGame } from '@/core/lcu/lcu-mutations'
+import {
+  useAddCustomBot,
+  useJoinCustomTeam,
+  useRemoveCustomBot,
+  useSetCustomPosition,
+  useStartCustomGame,
+} from '@/core/lcu/lcu-mutations'
+import { isCustomStartRejected } from '@/core/lcu/parsers/custom-lobby'
 import {
   createLcuQueryOptions,
   customAvailableBotsDescriptor,
@@ -23,6 +31,7 @@ import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import { CustomLobbyTeam } from './custom-lobby-team'
 import { getCustomGameTypeKey, pickCustomBot } from './custom-lobby-utils'
+import { LobbyFooterMessages } from './lobby-footer-messages'
 
 import type { CustomLobbyProps } from './lobby-screen-types'
 
@@ -31,11 +40,16 @@ const TEAMS = ['TEAM1', 'TEAM2'] as const
 // Figma "Personalizada" lobby (451:22600): the game's name over its map, team size and pick, the party's
 // Open/Closed switch, and the two teams to join or fill with bots before the owner starts it
 export function CustomLobby({
+  canInvite,
+  isLeaving,
   isOwner,
   isSettingPartyType,
   lobby,
   members,
+  messages,
   onBack,
+  onInvite,
+  onLeave,
   onSetPartyType,
   partyType,
 }: CustomLobbyProps) {
@@ -46,6 +60,7 @@ export function CustomLobby({
   const bots = useQuery(createLcuQueryOptions(customAvailableBotsDescriptor, transport)).data ?? []
   const positions = useQuery(createLcuQueryOptions(recommendedChampionPositionsDescriptor, transport)).data ?? {}
   const addBot = useAddCustomBot()
+  const removeBot = useRemoveCustomBot()
   const joinTeam = useJoinCustomTeam()
   const setPosition = useSetCustomPosition()
   const startGame = useStartCustomGame()
@@ -65,7 +80,9 @@ export function CustomLobby({
     return isLocalMember
   })?.summonerId
   const isOpenParty = partyType === 'open'
-  const isActing = addBot.isPending || joinTeam.isPending || startGame.isPending
+  // As in the client, the teams are closed once it starts, until champ select takes over
+  const isStarting = startGame.isPending || startGame.isSuccess
+  const isActing = addBot.isPending || removeBot.isPending || joinTeam.isPending || isStarting || isLeaving
   const seatCount = lobby.teams[0].length + lobby.teams[1].length
   // As in the client, a player's lane only counts on Summoner's Rift
   const hasLanes = lobby.gameMode === 'CLASSIC'
@@ -120,6 +137,16 @@ export function CustomLobby({
 
             {`${seatCount}/${lobby.teamSize * 2}`}
           </span>
+
+          <IconButton
+            aria-label={t('lobby.invitePlayer')}
+            disabled={!canInvite || isStarting}
+            size="small"
+            style={styles.invite}
+            onClick={onInvite}
+          >
+            <Icon name="add-friend" />
+          </IconButton>
         </div>
 
         {lobby.teams.map((seats, index) => {
@@ -162,26 +189,57 @@ export function CustomLobby({
                     }
                   : undefined
               }
+              onRemoveBot={
+                isOwner
+                  ? ({ botKey }) => {
+                      if (botKey) {
+                        removeBot.mutate({ ...botKey, team: index === 0 ? '100' : '200' }, { onError })
+                      }
+                    }
+                  : undefined
+              }
             />
           )
         })}
       </ScrollArea>
 
       <footer {...props(styles.footer)}>
-        <Button
-          disabled={!isOwner || isActing}
-          onClick={() => {
-            startGame.mutate(undefined, { onError })
-          }}
-        >
-          {t('custom.startGame')}
-        </Button>
+        <LobbyFooterMessages messages={messages} />
+
+        <div {...props(styles.actions)}>
+          {/* As in the other lobbies, the X beside the main button leaves */}
+          <IconButton aria-label={t('lobby.leaveLobby')} disabled={isLeaving} size="large" onClick={onLeave}>
+            <Icon name="close" size={32} />
+          </IconButton>
+
+          <Button
+            disabled={!isOwner || isActing}
+            style={styles.start}
+            onClick={() => {
+              startGame.mutate(undefined, {
+                onError,
+                onSuccess: (result) => {
+                  if (isCustomStartRejected(result)) {
+                    startGame.reset()
+                    onError()
+                  }
+                },
+              })
+            }}
+          >
+            {t('custom.startGame')}
+          </Button>
+        </div>
       </footer>
     </div>
   )
 }
 
 const styles = create({
+  actions: {
+    display: 'flex',
+    gap: 8,
+  },
   body: {
     display: 'flex',
     flexDirection: 'column',
@@ -224,6 +282,9 @@ const styles = create({
     objectFit: 'contain',
     width: 40,
   },
+  invite: {
+    marginInlineStart: 'auto',
+  },
   name: {
     margin: 0,
     overflowWrap: 'anywhere',
@@ -244,6 +305,9 @@ const styles = create({
     minHeight: 0,
   },
   scroll: {
+    flexGrow: 1,
+  },
+  start: {
     flexGrow: 1,
   },
   title: {

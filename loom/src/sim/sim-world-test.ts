@@ -564,4 +564,34 @@ describe('SimWorld', () => {
     expect(world.request('GET', LcuPaths.perks.recommendedPages(7, 'MIDDLE', 11)).content).toEqual([{ name: 'Annie' }])
     expect(world.request('GET', LcuPaths.perks.recommendedPages(7, 'TOP', 11)).status).toBe(404)
   })
+
+  it('takes out of a custom game only the bot asked for', () => {
+    const readBots = () => {
+      const { customTeam100, customTeam200 } = Object(readContent(world, LcuPaths.lobby.lobby).gameConfig)
+
+      return [customTeam100, customTeam200].map((team: { botUuid?: string; isBot: boolean }[]) => {
+        return team.flatMap(({ botUuid, isBot }) => {
+          return isBot ? [botUuid] : []
+        })
+      })
+    }
+
+    world.request('POST', LcuPaths.lobby.lobby, {
+      customGameLobby: { configuration: { gameMode: 'CLASSIC', mapId: 11, teamSize: 5 }, lobbyName: 'Mine' },
+      isCustom: true,
+      queueId: 3100,
+    })
+
+    for (const [botUuid, teamId] of [
+      ['a', '100'],
+      ['b', '100'],
+      ['c', '200'],
+    ]) {
+      world.request('POST', LcuPaths.lobby.customBots, { botUuid, championId: 1, teamId })
+    }
+
+    expect(readBots()).toEqual([['a', 'b'], ['c']])
+    expect(world.request('DELETE', `${LcuPaths.lobby.customBots}/Bot_1/b/100`).status).toBe(204)
+    expect(readBots()).toEqual([['a'], ['c']])
+  })
 })

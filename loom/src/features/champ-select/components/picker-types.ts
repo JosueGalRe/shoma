@@ -43,9 +43,16 @@ export interface RunePageEditorProps {
 
 export interface RuneRecommenderProps {
   championId: number
+  // Why the last CONFIRM failed, where nothing over the sheet says it
+  error?: string
+  // The last CONFIRM is on its way
+  isApplying: boolean
+  // Null until the client says, so as not to ask for another map's
+  mapId: number | null
   onApply: (page: RecommendedPage) => void
   onOpenChange: (open: boolean) => void
   open: boolean
+  // '' where the queue gives none
   position: string
 }
 

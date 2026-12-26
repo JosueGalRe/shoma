@@ -37,14 +37,14 @@ export function resolveGameflowNavigation({
   previousPhase,
   skipsChampSelect = false,
 }: ResolveGameflowNavigationInput): GameflowNavigationResult {
-  if (!isGameflowPhase(nextPhase) || previousPhase === nextPhase) {
+  // Reached again with Back, as the one the lobby was created from stays behind champ select
+  const isLeftBehind = nextPhase === 'ChampSelect' && LOBBY_SCREENS.has(pathname)
+
+  if (!isGameflowPhase(nextPhase) || (previousPhase === nextPhase && !isLeftBehind)) {
     return { shouldNavigate: false, targetRoute: null }
   }
 
-  const canNavigateFromRoute =
-    connectedRoutes.includes(pathname) ||
-    CONNECTED_GAMEFLOW_ROUTE_SET.has(pathname) ||
-    (nextPhase === 'ChampSelect' && LOBBY_SCREENS.has(pathname))
+  const canNavigateFromRoute = connectedRoutes.includes(pathname) || CONNECTED_GAMEFLOW_ROUTE_SET.has(pathname) || isLeftBehind
 
   if (!canNavigateFromRoute) {
     return { shouldNavigate: false, targetRoute: null }

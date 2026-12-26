@@ -9,12 +9,14 @@ import {
   bannableChampionIdsDescriptor,
   champSelectSessionDescriptor,
   createLcuQueryOptions,
+  gameflowSessionDescriptor,
   gameQueuesDescriptor,
   pickableChampionIdsDescriptor,
   subsetChampionListDescriptor,
   type SummonerSpell,
   summonerSpellsDescriptor,
   wardSkinsDescriptor,
+  watchLcu,
 } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import {
@@ -36,7 +38,14 @@ import {
   postChampionSwap,
   swapBenchChampion,
 } from '@/features/champ-select/champ-select-mutations'
-import { type GameMode, resolveGameMode } from '@/features/modes/mode-engine'
+import {
+  isSameRuneTarget,
+  type LiveRuneTarget,
+  readRuneTarget,
+  resolveChampSelectMap,
+  type RuneTarget,
+} from '@/features/champ-select/rune-target'
+import { type GameMode } from '@/features/modes/mode-engine'
 import { MULTITEAM_LOBBY_CONFIG } from '@/features/modes/multiteam-lobby'
 import { useCountdown } from '@/hooks/use-countdown'
 
@@ -87,6 +96,7 @@ export interface UseChampSelectResult {
   lockInChampion: () => Promise<boolean>
   mode: GameMode
   phase: ChampSelectPhase
+  runeTarget: RuneTarget
   pickableChampionIds: ChampionIdType[]
   selectChampionForTurn: (championId: ChampionIdType) => Promise<boolean>
   selectedChampion: ChampionIdType | null
@@ -101,6 +111,7 @@ export interface UseChampSelectResult {
   // The champion trades with each ally, while picks and finalization run
   trades: ChampSelectTrade[]
   wardSkins: WardSkin[]
+  watchRuneTarget: () => LiveRuneTarget
 }
 
 interface SelectionOverride {
@@ -122,7 +133,10 @@ export function useChampSelect(): UseChampSelectResult {
   const championsQuery = useChampions()
   const queuesQuery = useQuery(createLcuQueryOptions(gameQueuesDescriptor, transport))
 
+  const gameflowQuery = useQuery(createLcuQueryOptions(gameflowSessionDescriptor, transport))
+
   useLcuObserverSync(champSelectSessionDescriptor, transport)
+  useLcuObserverSync(gameflowSessionDescriptor, transport)
   useLcuObserverSync(subsetChampionListDescriptor, transport)
   // Arena de Valentía deals its champions as champ select starts, by changing this list
   useLcuObserverSync(pickableChampionIdsDescriptor, transport)
@@ -130,15 +144,16 @@ export function useChampSelect(): UseChampSelectResult {
   const session = sessionQuery.data ?? null
   const queueId = session?.queueId
   // The session carries no game mode, and Arena's variants come with new queue ids: the queue's own says CHERRY
-  const queueGameMode = queuesQuery.data?.find(({ id }) => {
+  const queue = queuesQuery.data?.find(({ id }) => {
     return id === queueId
-  })?.gameMode
-  const mode = resolveGameMode({
-    benchEnabled: session?.benchEnabled ?? (session?.benchChampions?.length ?? 0) > 0,
-    gameMode: session?.gameMode ?? queueGameMode,
-    mapId: session?.mapId,
-    queueId,
   })
+  const map = resolveChampSelectMap({
+    gameflow: gameflowQuery.data ?? null,
+    isLoading: gameflowQuery.isLoading || queuesQuery.isLoading,
+    queue,
+    session,
+  })
+  const { mode } = map
   // The client's teams of 2, or of 3 in the queues it lists, which match its multiteam lobby's table
   const subteamSize = mode === 'arena' ? (MULTITEAM_LOBBY_CONFIG[queueId ?? 0]?.playerSlotCount ?? 2) : 0
   // Memoized so React Compiler sees it frozen: reading it further down keeps the hook's memoization
@@ -406,6 +421,44 @@ export function useChampSelect(): UseChampSelectResult {
     [invalidateSession, transport],
   )
 
+  function watchRuneTarget(): LiveRuneTarget {
+    const liveSession = watchLcu(champSelectSessionDescriptor, transport)
+    const liveGameflow = watchLcu(gameflowSessionDescriptor, transport)
+
+    return {
+      isStill: (target) => {
+        // It only adds to the session: while it says nothing, what the screen has stays good
+        const gameflows = liveGameflow.said.length > 0 ? liveGameflow.said : [null]
+
+        return liveSession.said.every((said) => {
+          return (
+            said !== null &&
+            gameflows.every((gameflow) => {
+              const saidMap = resolveChampSelectMap({
+                gameflow: gameflow ?? gameflowQuery.data ?? null,
+                isLoading: false,
+                queue: queuesQuery.data?.find(({ id }) => {
+                  return id === said.queueId
+                }),
+                session: said,
+              })
+
+              return isSameRuneTarget(readRuneTarget(said, saidMap), target)
+            })
+          )
+        })
+      },
+      refreshMap: () => {
+        return liveGameflow.refresh().catch(() => {})
+      },
+      refreshSession: liveSession.refresh,
+      stop: () => {
+        liveSession.stop()
+        liveGameflow.stop()
+      },
+    }
+  }
+
   const dataError = championsQuery.error || spellsQuery.error || sessionQuery.error ? 'errors.generic' : null
 
   return {
@@ -428,7 +481,7 @@ export function useChampSelect(): UseChampSelectResult {
     dataError,
     enemyTeam: derived.enemyTeam,
     error,
-    gameMode: session?.gameMode ?? queueGameMode ?? 'CLASSIC',
+    gameMode: session?.gameMode ?? queue?.gameMode ?? 'CLASSIC',
     isAram: mode === 'aram',
     isArena: mode === 'arena',
     isLoading: sessionQuery.isLoading || championsQuery.isLoading,
@@ -438,6 +491,7 @@ export function useChampSelect(): UseChampSelectResult {
     mode,
     phase: derived.phase,
     pickableChampionIds: pickableChampionIdsQuery.data ?? [],
+    runeTarget: readRuneTarget(session, map),
     selectChampionForTurn,
     selectedChampion,
     selection,
@@ -449,5 +503,6 @@ export function useChampSelect(): UseChampSelectResult {
     timer: liveTimer,
     trades: sessionQuery.data?.trades ?? [],
     wardSkins: wardSkinsQuery.data ?? [],
+    watchRuneTarget,
   }
 }

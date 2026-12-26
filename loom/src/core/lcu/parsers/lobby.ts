@@ -106,8 +106,12 @@ const LobbyMemberRecordSchema = object({
 })
 
 const LobbyMembersPayloadSchema = object({
-  localMember: fallback(optional(object({ summonerId: OptionalNumberSchema })), undefined),
+  localMember: fallback(
+    optional(object({ allowedInviteOthers: OptionalBooleanSchema, summonerId: OptionalNumberSchema })),
+    undefined,
+  ),
   members: fallback(optional(unknownArray), []),
+  partyId: OptionalStringSchema,
 })
 
 const LobbyQueuePayloadSchema = object({
@@ -126,6 +130,8 @@ const LobbyModePayloadSchema = object({
         gameMode: OptionalStringSchema,
         mapId: OptionalNumberSchema,
         queueId: OptionalNumberSchema,
+        showPositionSelector: OptionalBooleanSchema,
+        showQuickPlaySlotSelection: OptionalBooleanSchema,
       }),
     ),
     undefined,
@@ -320,7 +326,7 @@ export function parseLobbyMembers(
   content: unknown,
   iconUrls: Record<number, string | null>,
   currentSummoner: Record<string, unknown> | null,
-): { members: LobbyMember[]; localSummonerId: InferOutput<typeof SummonerIdSchema> | null } {
+): { members: LobbyMember[]; localSummonerId: InferOutput<typeof SummonerIdSchema> | null; partyId: string | null } {
   const payload = parseObjectOrNull(LobbyMembersPayloadSchema, content)
   const localSummonerId = payload?.localMember?.summonerId === undefined ? null : SummonerId(payload.localMember.summonerId)
 
@@ -341,7 +347,9 @@ export function parseLobbyMembers(
 
       return [
         {
-          allowedInviteOthers: member.allowedInviteOthers ?? false,
+          // The client goes by the local member's own entry
+          allowedInviteOthers:
+            (isLocalMember ? payload?.localMember?.allowedInviteOthers : undefined) ?? member.allowedInviteOthers ?? false,
           displayName,
           fifthPositionPreference: member.fifthPositionPreference,
           firstPositionPreference: member.firstPositionPreference ?? 'UNSELECTED',
@@ -381,7 +389,12 @@ export function parseLobbyMembers(
       return left.displayName.localeCompare(right.displayName)
     })
 
-  return { localSummonerId, members }
+  return { localSummonerId, members, partyId: payload?.partyId ?? null }
+}
+
+// Canceled, AbandonedLowPriorityQueue, ServiceError and ServiceShutdown are terminal, not searching
+export function isSearchState(searchState: string | null | undefined): boolean {
+  return searchState === 'Searching' || searchState === 'Found'
 }
 
 export function parseQueueStatus(content: unknown, status: number | null): LobbyQueueStatus {
@@ -399,8 +412,7 @@ export function parseQueueStatus(content: unknown, status: number | null): Lobby
   const rawQueueId = candidate.queueId ?? candidate.lobby?.queueId
 
   return {
-    // Canceled, AbandonedLowPriorityQueue, ServiceError and ServiceShutdown are terminal, not searching
-    isSearching: searchState === 'Searching' || searchState === 'Found',
+    isSearching: isSearchState(searchState),
     queueId: rawQueueId === undefined ? null : QueueId(rawQueueId),
     searchState,
   }
@@ -408,12 +420,24 @@ export function parseQueueStatus(content: unknown, status: number | null): Lobby
 
 export function parseLobbyMode(content: unknown): GameMode {
   const candidate = parseObjectOrNull(LobbyModePayloadSchema, content)
-
-  return resolveLobbyGameMode({
+  const mode = resolveLobbyGameMode({
     gameMode: candidate?.gameConfig?.gameMode,
     mapId: candidate?.gameConfig?.mapId,
     queueId: candidate?.gameConfig?.queueId,
   })
+
+  // The bot queues (870, 880) come under SWIFTPLAY too, without its two options
+  return mode === 'swiftplay' && candidate?.gameConfig?.showQuickPlaySlotSelection === false ? 'coop-vs-ai' : mode
+}
+
+// Whether the lobby asks for positions and for Swift Play's options, each on its own; null when it doesn't say
+export function parseLobbySelectors(content: unknown): { showsPositions: boolean | null; showsSlots: boolean | null } {
+  const gameConfig = parseObjectOrNull(LobbyModePayloadSchema, content)?.gameConfig
+
+  return {
+    showsPositions: gameConfig?.showPositionSelector ?? null,
+    showsSlots: gameConfig?.showQuickPlaySlotSelection ?? null,
+  }
 }
 
 export function parseLobbyQueueId(content: unknown): number | null {

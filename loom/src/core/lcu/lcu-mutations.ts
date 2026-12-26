@@ -387,6 +387,18 @@ export function useAddCustomBot() {
   })
 }
 
+// By the bot's id, its uuid and its team, as the client does
+export function useRemoveCustomBot() {
+  return useLcuMutation<{ id: string; team: CustomBot['team']; uuid: string }>({
+    invalidateKeys: [lobbySessionDescriptor.queryKey],
+    kind: 'variables-to-path',
+    method: LcuHttpMethod.DELETE,
+    pathFactory: ({ id, team, uuid }) => {
+      return `${LcuPaths.lobby.customBots}/${encodeURIComponent(id)}/${encodeURIComponent(uuid)}/${team}`
+    },
+  })
+}
+
 export function useJoinCustomTeam() {
   return useLcuMutation<'TEAM1' | 'TEAM2'>({
     invalidateKeys: [lobbySessionDescriptor.queryKey],

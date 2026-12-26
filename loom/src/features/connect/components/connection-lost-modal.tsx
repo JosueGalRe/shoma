@@ -1,14 +1,20 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 
 import { Button } from '@shoma/ui/button'
 import { Icon } from '@shoma/ui/icon'
 import { Modal } from '@shoma/ui/modal'
+import { OverlayContainer } from '@shoma/ui/overlay-container'
 import { create } from '@stylexjs/stylex'
 import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { relayStoreSelectors, useRelayStore } from '@/core/state/relay-store'
+import { uiStoreSelectors, useUiStore } from '@/core/state/ui-store'
+
+import { useIsLossShown } from '../hooks/use-is-loss-shown'
+
+import { BlockBehind } from './block-behind'
 
 import type { RelayLostReason } from '@/core/state/relay-store'
 
@@ -37,15 +43,23 @@ export function ConnectionLostModal() {
   const isLost = useRelayStore(relayStoreSelectors.status) === 'lost'
   const lostReason = useRelayStore(relayStoreSelectors.lostReason)
   const isOnline = useSyncExternalStore(subscribeToOnline, readIsOnline)
-  const [isDismissed, setIsDismissed] = useState(false)
+  const setDismissed = useUiStore(uiStoreSelectors.setLossDismissed)
+  const isOpen = useIsLossShown()
 
   // A new loss opens it again
-  if (!isLost && isDismissed) {
-    setIsDismissed(false)
-  }
+  useEffect(() => {
+    if (!isLost) {
+      setDismissed(false)
+    }
+  }, [isLost, setDismissed])
 
   const close = () => {
-    setIsDismissed(true)
+    const { openChat, setLobbyInviteOverlayOpen, setOpenChat } = useUiStore.getState()
+
+    setDismissed(true)
+    // Social stays, disconnected; its chat has no one to show
+    setOpenChat({ ...openChat, open: false })
+    setLobbyInviteOverlayOpen(false)
     // The screens' data is from before the loss: the dashboard waits without it, and the client's phase loads again
     // Once it's back, taking the screens where the client is
     queryClient.removeQueries({ queryKey: ['lcu'] })
@@ -53,22 +67,27 @@ export function ConnectionLostModal() {
   }
 
   return (
-    <Modal
-      description={t(getMessageKey(isOnline, lostReason))}
-      icon={isOnline ? undefined : <Icon name="error" size={32} />}
-      open={isLost && !isDismissed}
-      style={styles.panel}
-      title={t('connection.lost.title')}
-      onOpenChange={(open) => {
-        if (!open) {
-          close()
-        }
-      }}
-    >
-      <Button style={styles.fullWidth} variant="secondary" onClick={close}>
-        {t('common.close')}
-      </Button>
-    </Modal>
+    // Over the whole window, Social's panel too
+    <OverlayContainer value={null}>
+      <Modal
+        description={t(getMessageKey(isOnline, lostReason))}
+        icon={isOnline ? undefined : <Icon name="error" size={32} />}
+        open={isOpen}
+        style={styles.panel}
+        title={t('connection.lost.title')}
+        onOpenChange={(open) => {
+          if (!open) {
+            close()
+          }
+        }}
+      >
+        <BlockBehind active={isOpen} />
+
+        <Button style={styles.fullWidth} variant="secondary" onClick={close}>
+          {t('common.close')}
+        </Button>
+      </Modal>
+    </OverlayContainer>
   )
 }
 

@@ -9,6 +9,8 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { create, props } from '@stylexjs/stylex'
 
+import { useIsLossShown } from '@/features/connect/hooks/use-is-loss-shown'
+
 import type { SocialLayerProps } from '../social-types'
 
 // The layer a nested one (a chat over Social) opened in, which takes the focus back when it closes
@@ -33,6 +35,8 @@ export function SocialLayer({
   const popupRef = useRef<HTMLDivElement>(null)
   const parentPopup = useContext(ParentPopup)
   const docked = panel !== null
+  // The window's width may open it anew under the notice, which keeps the focus
+  const isUnderNotice = useIsLossShown()
   // Pinned, it never slides: it's there from the start
   const slides = !pinned
 
@@ -41,9 +45,10 @@ export function SocialLayer({
     <Dialog.Root
       key={docked ? 'docked' : 'over'}
       disablePointerDismissal={docked}
-      modal={!docked}
+      modal={!docked && !isUnderNotice}
       open={open}
-      onOpenChange={onOpenChange}
+      // The notice's own tap or Escape is outside it, and closes only the notice
+      onOpenChange={isUnderNotice ? undefined : onOpenChange}
     >
       <Dialog.Portal container={panel ?? undefined}>
         <Dialog.Popup
@@ -62,7 +67,7 @@ export function SocialLayer({
             return closeType === 'keyboard' || (parentPopup?.current ?? false)
           }}
           initialFocus={(openType) => {
-            if (pinned) {
+            if (pinned || isUnderNotice) {
               return false
             }
 

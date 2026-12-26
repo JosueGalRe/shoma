@@ -27,12 +27,16 @@ interface PendingRequest<TContent = unknown> {
 }
 
 interface ObserverSubscription<TContent = unknown> {
+  isUpdatesOnly: boolean
   notify(result: LcuResult<TContent>): void | Promise<void>
 }
 
 interface ObserverEntry<TContent = unknown> {
   handlers: Set<ObserverSubscription<TContent>>
   pattern: string
+  // How many reads of what there is now were asked for, and the last one that's old news: later ones or updates came first
+  asked: number
+  settled: number
 }
 
 export interface LcuTransportOptions {
@@ -226,29 +230,58 @@ export class LcuTransport {
     })
   }
 
-  async observe<TContent = unknown>(path: string, handler: LcuObserver<TContent>): Promise<Unsubscribe> {
+  // The client's updates, after what it has now, unless an update or a later read came first. Who takes over before that
+  // Answer gets it too, as one screen subscribes before the last one leaves. With `isUpdatesOnly`, nothing but the updates
+  async observe<TContent = unknown>(
+    path: string,
+    handler: LcuObserver<TContent>,
+    { isUpdatesOnly = false }: { isUpdatesOnly?: boolean } = {},
+  ): Promise<Unsubscribe> {
     const pattern = pathToObservePattern(path)
-    const entry = this.#observers.get(path) ?? { handlers: new Set<ObserverSubscription<TContent>>(), pattern }
+    const entry = this.#observers.get(path) ?? {
+      asked: 0,
+      handlers: new Set<ObserverSubscription<TContent>>(),
+      pattern,
+      settled: 0,
+    }
     const subscription: ObserverSubscription<TContent> = {
+      isUpdatesOnly,
       notify(result) {
         return handler(result)
       },
     }
 
+    const isFirstHandler = entry.handlers.size === 0
+    const needsSnapshot =
+      !isUpdatesOnly &&
+      [...entry.handlers].every((other) => {
+        return other.isUpdatesOnly
+      })
+
     entry.handlers.add(subscription)
     this.#observers.set(path, entry)
-
-    const isFirstHandler = entry.handlers.size === 1
 
     if (this.#client.isConnected && isFirstHandler) {
       await this.#sendSubscribe(pattern)
     }
 
-    if (isFirstHandler) {
+    if (needsSnapshot) {
+      entry.asked += 1
+
+      const order = entry.asked
+
       this.request<TContent>(path)
         .then((result) => {
+          if (order <= entry.settled) {
+            return
+          }
+
+          entry.settled = order
+
           entry.handlers.forEach((handlerEntry) => {
-            Promise.resolve(handlerEntry.notify(result)).catch(() => {})
+            if (!handlerEntry.isUpdatesOnly) {
+              Promise.resolve(handlerEntry.notify(result)).catch(() => {})
+            }
           })
         })
         .catch(() => {
@@ -365,6 +398,8 @@ export class LcuTransport {
       if (!matchesPattern(entry.pattern, path)) {
         return
       }
+
+      entry.settled = entry.asked
 
       entry.handlers.forEach((handler) => {
         Promise.resolve(handler.notify({ content, status })).catch(() => {

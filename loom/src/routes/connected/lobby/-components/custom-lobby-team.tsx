@@ -1,5 +1,7 @@
 import { Avatar } from '@shoma/ui/avatar'
 import { Button } from '@shoma/ui/button'
+import { Icon } from '@shoma/ui/icon'
+import { IconButton } from '@shoma/ui/icon-button'
 import { Select } from '@shoma/ui/select'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
@@ -25,6 +27,7 @@ export function CustomLobbyTeam({
   onAddBot,
   onJoin,
   onPickPosition,
+  onRemoveBot,
   seats,
   size,
 }: CustomLobbyTeamProps) {
@@ -47,6 +50,18 @@ export function CustomLobbyTeam({
           <Avatar image={resolveChampionIcon(botChampionId, champions)} name={name} size="small" style={styles.avatar} />
 
           <span {...props(text.body1, styles.name)}>{name}</span>
+
+          {onRemoveBot && seat.botKey ? (
+            <IconButton
+              aria-label={t('custom.removeBot', { name })}
+              disabled={actionsDisabled}
+              onClick={() => {
+                onRemoveBot(seat)
+              }}
+            >
+              <Icon name="close" />
+            </IconButton>
+          ) : null}
         </div>
       )
     }
@@ -91,7 +106,7 @@ export function CustomLobbyTeam({
 
           return (
             <li
-              key={seat ? `${seat.summonerId ?? ''}${seat.botChampionId ?? ''}` : `empty-${index}`}
+              key={seat ? `${seat.summonerId ?? ''}${seat.botKey?.uuid ?? seat.botChampionId ?? ''}` : `empty-${index}`}
               {...props(index > 0 && styles.divided)}
             >
               {seat ? (
