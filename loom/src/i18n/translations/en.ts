@@ -443,10 +443,6 @@ const en = {
       body: 'Your queue was cancelled.',
       title: 'Queue cancelled',
     },
-    queueStarted: {
-      body: 'You are now in queue.',
-      title: 'Queue started',
-    },
     readyCheck: {
       body: 'A ready check is waiting for your response.',
       title: 'Ready check',

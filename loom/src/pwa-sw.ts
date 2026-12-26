@@ -11,9 +11,15 @@ interface PushPayload {
   title?: string
 }
 
+interface WindowClientLike {
+  focus: () => Promise<unknown>
+  url: string
+}
+
 interface PwaServiceWorkerGlobalScope extends EventTarget {
   __WB_MANIFEST: { revision: string | null; url: string }[]
   clients: {
+    matchAll: (options: { includeUncontrolled: boolean; type: 'window' }) => Promise<WindowClientLike[]>
     openWindow: (url: string) => Promise<unknown>
   }
   registration: {
@@ -154,5 +160,27 @@ self.addEventListener('notificationclick', (event) => {
   }
 
   event.notification.close()
-  event.waitUntil(self.clients.openWindow('/'))
+
+  event.waitUntil(focusOrOpenWindow())
 })
+
+// The last used window with a session, since a second one would start over; a new one if there is none to focus
+async function focusOrOpenWindow(): Promise<void> {
+  try {
+    const windows = await self.clients.matchAll({ includeUncontrolled: true, type: 'window' })
+    const connected = windows.find(({ url }) => {
+      return new URL(url).pathname.startsWith('/connected')
+    })
+    const target = connected ?? windows.at(0)
+
+    if (target) {
+      await target.focus()
+
+      return
+    }
+  } catch {
+    // The browser refused or the window just closed
+  }
+
+  await self.clients.openWindow('/').catch(() => {})
+}

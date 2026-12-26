@@ -5,7 +5,6 @@ export type NotificationEvent =
   | 'your-turn-pick'
   | 'your-turn-ban'
   | 'low-timer'
-  | 'queue-started'
   | 'queue-cancelled'
 
 export interface NotificationTemplate {

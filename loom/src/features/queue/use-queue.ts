@@ -6,7 +6,7 @@ import { useCancelQueue } from '@/core/lcu/lcu-mutations'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { createLcuQueryOptions, gameflowPhaseDescriptor, queueSearchDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
-import { notify } from '@/features/notifications/notification-manager'
+import { vibrate } from '@/features/notifications/notification-manager'
 
 import { readDodgePenalty, readQueueType } from './queue-utils'
 
@@ -75,7 +75,7 @@ export function useQueue(): UseQueueResult {
     anchor && tickNow !== null && tickNow >= anchor.startedAt ? Math.floor((tickNow - anchor.startedAt) / 1000) : 0
   const timer = anchor ? anchor.base + elapsed : snapshotTimer
 
-  // External system sync: Browser notification API
+  // External system sync: vibration API. The player just started the search, so no system notification
   useEffect(() => {
     if (previousTransport.current !== transport) {
       previousTransport.current = transport
@@ -83,7 +83,7 @@ export function useQueue(): UseQueueResult {
     }
 
     if (isInQueue && !previousQueueInQueue.current) {
-      notify('queue-started')
+      vibrate()
     }
 
     previousQueueInQueue.current = isInQueue

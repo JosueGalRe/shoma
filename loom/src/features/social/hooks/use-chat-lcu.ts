@@ -17,61 +17,29 @@ import type { Puuid } from '@/core/types/branded'
 export interface UseChatLCUResult {
   conversations: LcuConversation[]
   error: string | null
-  getConversationForFriend: (friendId: Puuid, friendName?: string) => { id: string } | undefined
+  getConversationForFriend: (friendId: Puuid) => { id: string } | undefined
   isLoading: boolean
   messages: LcuConversationMessage[]
 }
 
-function preferChatConversation(conversations: LcuConversation[]): LcuConversation | undefined {
-  return (
-    conversations.find((item) => {
-      return item.type === 'chat'
-    }) ?? conversations[0]
-  )
-}
-
-export function findConversationForFriend(
-  conversations: LcuConversation[],
-  friendId: Puuid,
-  friendName?: string,
-): { id: string } | undefined {
-  const idOneToOneMatches = conversations.filter((item) => {
-    return (
-      item.participantPuuids.some((pid) => {
-        return matchesPuuid(friendId, pid)
-      }) && item.participantPuuids.length <= 2
-    )
+// The client's 1:1 with a friend: type 'chat', with the friend's own id. Any other type is a group (Clash, lobby, champ
+// Select), which a message to the friend must never reach; the participants are for a 1:1 with an id of its own
+export function findConversationForFriend(conversations: LcuConversation[], friendId: Puuid): { id: string } | undefined {
+  const direct = conversations.filter((item) => {
+    return item.type === 'chat'
   })
-
   const conversation =
-    preferChatConversation(idOneToOneMatches) ??
-    (friendName
-      ? preferChatConversation(
-          conversations.filter((item) => {
-            return item.participantNames.includes(friendName) && item.participantPuuids.length <= 2
-          }),
-        )
-      : undefined) ??
-    preferChatConversation(
-      conversations.filter((item) => {
-        return item.participantPuuids.some((pid) => {
+    direct.find((item) => {
+      return matchesPuuid(friendId, item.id)
+    }) ??
+    direct.find((item) => {
+      return (
+        item.participantPuuids.length <= 2 &&
+        item.participantPuuids.some((pid) => {
           return matchesPuuid(friendId, pid)
         })
-      }),
-    ) ??
-    (friendName
-      ? preferChatConversation(
-          conversations.filter((item) => {
-            return item.participantNames.includes(friendName)
-          }),
-        )
-      : undefined) ??
-    // Fallback: some LCU versions use the friend's PUUID as the conversation id with empty participants
-    preferChatConversation(
-      conversations.filter((item) => {
-        return matchesPuuid(friendId, item.id)
-      }),
-    )
+      )
+    })
 
   return conversation ? { id: conversation.id } : undefined
 }
@@ -171,8 +139,8 @@ export function useChatLCU(selectedFriendId: Puuid | null, selectedConversationI
   const messages = isConnected && conversationId ? (messagesQuery.data ?? []) : []
   const isLoading = isConnected && (conversationsQuery.isLoading || messagesQuery.isLoading)
   const error = isConnected ? formatChatError(conversationsQuery.error ?? messagesQuery.error) : null
-  const getConversationForFriend = (friendId: Puuid, friendName?: string) => {
-    return findConversationForFriend(conversations, friendId, friendName)
+  const getConversationForFriend = (friendId: Puuid) => {
+    return findConversationForFriend(conversations, friendId)
   }
 
   return {

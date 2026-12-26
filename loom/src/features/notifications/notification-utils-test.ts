@@ -68,10 +68,12 @@ describe('notification-utils', () => {
     expect(notificationTemplates['ready-check'].vibrate).toEqual([200, 100, 200])
   })
 
-  test('shows notifications only when permission is granted', () => {
+  test('shows notifications only when permission is granted', async () => {
     showNotification('Hello', { body: 'World' })
 
-    expect(NotificationMock.requests).toEqual([{ body: 'World', title: 'Hello' }])
+    await vi.waitFor(() => {
+      expect(NotificationMock.requests).toEqual([{ body: 'World', title: 'Hello' }])
+    })
 
     NotificationMock.permission = 'denied'
     showNotification('Blocked', { body: 'Nope' })

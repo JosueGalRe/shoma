@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { notify, vibrate } from '../../src/features/notifications/notification-manager'
 import { i18n } from '../../src/i18n'
@@ -37,10 +37,12 @@ afterEach(() => {
 })
 
 describe('notification manager', () => {
-  test('maps invite notifications to translated content', () => {
+  test('maps invite notifications to translated content', async () => {
     notify('invite-received', { inviterName: 'Ahri' })
 
-    expect(NotificationMock.requests).toEqual([{ body: 'Ahri sent you an invite.', title: 'Invite received' }])
+    await vi.waitFor(() => {
+      expect(NotificationMock.requests).toEqual([{ body: 'Ahri sent you an invite.', title: 'Invite received' }])
+    })
   })
 
   test('uses the ready-check vibration pattern', () => {

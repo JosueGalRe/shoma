@@ -1,7 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { act, createElement } from 'react'
 
-import { createLCUTransport } from '@/core/relay/lcu-transport'
-import { RelayClient, RelayClientState } from '@/core/relay/relay-client'
+import { LcuHttpMethod, LcuPaths } from '@shoma/protocol-contract'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { currentSummonerDescriptor } from '@/core/lcu/queries'
+import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
+import { createLCUTransport, LcuTransportError } from '@/core/relay/lcu-transport'
+import { RelayClient, RelayClientDisconnectedError, RelayClientState } from '@/core/relay/relay-client'
+import { RelayClientContext } from '@/core/relay/relay-client-context'
+import { useAccountStore } from '@/core/state/account-store'
+import { useRelayStore } from '@/core/state/relay-store'
 
 import { installSimRelay, SIM_INVALID_CODE, SimRelay } from './sim-relay'
 import { SimWorld } from './sim-world'
@@ -15,6 +25,12 @@ function createClient(code: string): RelayClient {
   client = new RelayClient({ code, reconnectBaseDelayMs: 10, reconnectMaxDelayMs: 20, wsBaseUrl: 'ws://sim' })
 
   return client
+}
+
+function CacheClear() {
+  useLcuCacheClear()
+
+  return null
 }
 
 function waitForState(relayClient: RelayClient, state: RelayClientState): Promise<void> {
@@ -98,5 +114,131 @@ describe('relay client against the simulated relay', () => {
 
     expect(relayClient.state).toBe(RelayClientState.DISCONNECTED)
     expect(relay.sockets.size).toBe(0)
+  })
+
+  it('what was on its way when the connection dropped fails at once', async () => {
+    const relayClient = createClient('123456')
+    const transport = createLCUTransport(relayClient)
+
+    relayClient.connect()
+    await waitForState(relayClient, RelayClientState.CONNECTED)
+    relay.latencyMs = 1000
+
+    const answer = transport.request('/lol-summoner/v1/current-summoner').then(
+      () => {
+        return 'answered'
+      },
+      (error: unknown) => {
+        return error
+      },
+    )
+
+    relay.dropConduit(false)
+    await waitForState(relayClient, RelayClientState.DISCONNECTED)
+
+    await expect(Promise.race([answer, wait(200)])).resolves.toBeInstanceOf(RelayClientDisconnectedError)
+    transport.close()
+  })
+
+  it("a message still encrypting when the connection drops doesn't leave on the next one", async () => {
+    const relayClient = createClient('123456')
+
+    relayClient.connect()
+    await waitForState(relayClient, RelayClientState.CONNECTED)
+
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle)
+    const { promise: held, resolve: release } = Promise.withResolvers<void>()
+    const spy = vi.spyOn(crypto.subtle, 'encrypt').mockImplementationOnce(async (...args) => {
+      await held
+
+      return encrypt(...args)
+    })
+    const sent = relayClient.send('[]').then(
+      () => {
+        return 'sent'
+      },
+      (error: unknown) => {
+        return error
+      },
+    )
+
+    relay.dropConduit(false)
+    await waitForState(relayClient, RelayClientState.DISCONNECTED)
+    relay.restoreConduit()
+    await waitForState(relayClient, RelayClientState.CONNECTED)
+    release()
+
+    await expect(sent).resolves.toBeInstanceOf(RelayClientDisconnectedError)
+    spy.mockRestore()
+  })
+
+  it("a message still encrypting when the account changes doesn't leave, though the connection stays", async () => {
+    const relayClient = createClient('123456')
+    const transport = createLCUTransport(relayClient)
+    const queryClient = new QueryClient()
+    const root = createRoot(document.createElement('div'))
+    const messages = LcuPaths.social.conversationMessages('ahri@pvp')
+
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    relayClient.connect()
+    await waitForState(relayClient, RelayClientState.CONNECTED)
+    useRelayStore.setState({ code: '123456', status: 'connected' })
+
+    act(() => {
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(
+            RelayClientContext,
+            { value: { client: relayClient, state: RelayClientState.CONNECTED, transport } },
+            createElement(CacheClear),
+          ),
+        ),
+      )
+    })
+
+    queryClient.setQueryData(currentSummonerDescriptor.queryKey, { puuid: 'me' })
+    expect(useAccountStore.getState().puuid).toBe('me')
+
+    const [socket] = relay.sockets
+    const received = vi.spyOn(relay.world, 'request')
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle)
+    const { promise: held, resolve: release } = Promise.withResolvers<void>()
+    const encrypting = vi.spyOn(crypto.subtle, 'encrypt').mockImplementationOnce(async (...args) => {
+      await held
+
+      return encrypt(...args)
+    })
+    const sent = transport.request(messages, LcuHttpMethod.POST, { body: 'mine', type: 'chat' }).then(
+      () => {
+        return 'sent'
+      },
+      (error: unknown) => {
+        return error
+      },
+    )
+
+    expect(encrypting).toHaveBeenCalledTimes(1)
+    queryClient.setQueryData(currentSummonerDescriptor.queryKey, { puuid: 'other' })
+    expect(useAccountStore.getState().puuid).toBe('other')
+    await expect(sent).resolves.toBeInstanceOf(LcuTransportError)
+    release()
+    await transport.request(LcuPaths.gameflow.phase)
+    await wait(50)
+
+    expect([...relay.sockets]).toEqual([socket])
+    expect(relayClient.state).toBe(RelayClientState.CONNECTED)
+    expect(received).toHaveBeenCalledWith(LcuHttpMethod.GET, LcuPaths.gameflow.phase, undefined)
+    expect(received).not.toHaveBeenCalledWith(LcuHttpMethod.POST, messages, expect.anything())
+
+    act(() => {
+      root.unmount()
+    })
+
+    useRelayStore.getState().disconnect()
+    transport.close()
+    encrypting.mockRestore()
+    vi.unstubAllGlobals()
   })
 })

@@ -4,10 +4,11 @@ import { OverlayContainer } from '@shoma/ui/overlay-container'
 import { ToastProvider } from '@shoma/ui/toast'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { create, props } from '@stylexjs/stylex'
-import { Navigate, Outlet, useRouterState } from '@tanstack/react-router'
+import { Outlet } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { uiStoreSelectors, useUiStore } from '@/core/state/ui-store'
+import { TurnNotifications } from '@/features/champ-select/components/turn-notifications'
 import { ConnectionLostModal } from '@/features/connect/components/connection-lost-modal'
 import { useQueuePopFeedback } from '@/features/feedback/queue-pop-feedback'
 import { GameflowTransitionOverlay } from '@/features/gameflow/components/gameflow-transition-overlay'
@@ -35,11 +36,6 @@ export function ConnectedRouteComponent() {
 
   useDdragonPrefetch()
 
-  const pathname = useRouterState({
-    select: (state) => {
-      return state.location.pathname
-    },
-  })
   const { phase, isTransitioning, transitionTarget } = useGameflowNavigation()
 
   useQueuePopFeedback(phase)
@@ -47,8 +43,6 @@ export function ConnectedRouteComponent() {
   return (
     <OverlayContainer value={docked ? overlays : null}>
       <ToastProvider closeLabel={t('common.close')} style={liftsToasts ? styles.toasts : undefined}>
-        {transitionTarget !== null && transitionTarget !== pathname ? <Navigate replace to={transitionTarget} /> : null}
-
         <div {...props(styles.columns)}>
           <div {...props(styles.screen, docked && styles.dockedScreen)}>
             <div {...props(styles.outlet)}>
@@ -71,6 +65,8 @@ export function ConnectedRouteComponent() {
         <SocialScreen panel={docked ? panel : null} />
 
         <ReadyCheckOverlay />
+
+        <TurnNotifications />
 
         <ConnectionLostModal />
       </ToastProvider>

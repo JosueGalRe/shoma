@@ -1,4 +1,5 @@
 import { i18n } from '@/i18n'
+import { isRecord } from '@/lib/type-guards'
 
 import type { NotificationEvent, NotificationTemplate } from './notification-types'
 
@@ -19,7 +20,6 @@ export const notificationTemplates: Record<NotificationEvent, NotificationTempla
     titleKey: 'notifications.queueCancelled.title',
     vibrate: [40],
   },
-  'queue-started': { bodyKey: 'notifications.queueStarted.body', titleKey: 'notifications.queueStarted.title', vibrate: [80] },
   'ready-check': {
     bodyKey: 'notifications.readyCheck.body',
     titleKey: 'notifications.readyCheck.title',
@@ -110,7 +110,37 @@ export function canVibrate(): boolean {
   return (typeof document === 'undefined' || !document.hidden) && hasVibrateApi()
 }
 
-export function showNotification(title: string, options: NotificationOptions = {}): void {
+// Until when it may matter if nothing takes it down before
+const DEFAULT_LIFETIME_SECONDS = 60
+
+// How to close the last one of each kind (the tag it was asked with) that this page showed
+const closeByKind = new Map<string, () => void>()
+
+// Chrome on Android only shows notifications through the service worker: its Notification constructor throws. Not
+// `ready`, which never settles without a worker (the dev server)
+async function readServiceWorkerRegistration(): Promise<ServiceWorkerRegistration | undefined> {
+  try {
+    return await navigator.serviceWorker.getRegistration()
+  } catch {
+    return undefined
+  }
+}
+
+async function closeWorkerNotifications(tag: string): Promise<void> {
+  const registration = await readServiceWorkerRegistration()
+  const notifications = (await registration?.getNotifications({ tag })) ?? []
+
+  notifications.forEach((notification) => {
+    notification.close()
+  })
+}
+
+// Each has a tag of its own: with the same one, the browser would put a late one, or another tab's, in its place
+export function showNotification(
+  title: string,
+  options: NotificationOptions = {},
+  lifetimeSeconds = DEFAULT_LIFETIME_SECONDS,
+): void {
   if (!hasNotificationApi()) {
     return
   }
@@ -119,8 +149,89 @@ export function showNotification(title: string, options: NotificationOptions = {
     return
   }
 
-  // eslint-disable-next-line no-new -- Constructing Notification displays it as a side effect.
-  new Notification(title, options)
+  const kind = options.tag ?? title
+  const tag = `${kind}:${Date.now()}-${Math.random()}`
+  const expiresAt = Date.now() + lifetimeSeconds * 1000
+  const ownOptions = { ...options, data: { expiresAt }, tag }
+  let isClosed = false
+  let pageNotification: Notification | undefined
+
+  function close(): void {
+    isClosed = true
+    clearTimeout(timer)
+    pageNotification?.close()
+    closeWorkerNotifications(tag).catch(() => {})
+  }
+
+  // A background tab's timers run late
+  function isOver(): boolean {
+    return isClosed || Date.now() >= expiresAt
+  }
+
+  async function show(): Promise<void> {
+    const registration = await readServiceWorkerRegistration()
+
+    if (registration && !isOver()) {
+      try {
+        await registration.showNotification(title, ownOptions)
+
+        if (isOver()) {
+          close()
+        }
+
+        return
+      } catch {
+        // No active worker yet: the page shows it itself, where the browser lets it
+      }
+    }
+
+    if (!isOver()) {
+      pageNotification = new Notification(title, ownOptions)
+    }
+  }
+
+  const timer = setTimeout(close, lifetimeSeconds * 1000)
+
+  closeNotification(kind)
+  closeByKind.set(kind, close)
+  // Notifications are an extra: a failure stays here
+  show().catch(() => {})
+}
+
+// Takes down what no longer applies, so it isn't left in the tray
+export function closeNotification(kind: string): void {
+  closeByKind.get(kind)?.()
+  closeByKind.delete(kind)
+}
+
+// Takes down the ones a page closed or reloaded left behind, each once its time is over: until then it may be another tab's
+export async function closeExpiredNotifications(): Promise<void> {
+  try {
+    const registration = await readServiceWorkerRegistration()
+    const notifications = (await registration?.getNotifications()) ?? []
+    const now = Date.now()
+    let nextExpiry = Infinity
+
+    notifications.forEach((notification) => {
+      const expiresAt: unknown = isRecord(notification.data) ? notification.data.expiresAt : undefined
+
+      if (typeof expiresAt !== 'number') {
+        return
+      }
+
+      if (expiresAt <= now) {
+        notification.close()
+      } else {
+        nextExpiry = Math.min(nextExpiry, expiresAt)
+      }
+    })
+
+    if (nextExpiry !== Infinity) {
+      setTimeout(closeExpiredNotifications, nextExpiry - now)
+    }
+  } catch {
+    // They stay until the next time
+  }
 }
 
 export function vibrate(pattern: number | number[] = 80): void {

@@ -14,6 +14,7 @@ function isMockEntry(value: unknown): value is MockEntry {
 }
 
 export interface MockLcuTransport {
+  cancelPending(): void
   close(): void
   emitUpdate(path: string, content: unknown, status?: number): void
   mockChampSelectSession(session: object | null): void
@@ -69,6 +70,8 @@ export function createMockLcuTransport(initialState: Record<string, unknown> = {
   }
 
   return {
+    // It answers at once: nothing is ever on its way
+    cancelPending() {},
     close() {
       state.clear()
       observers.clear()

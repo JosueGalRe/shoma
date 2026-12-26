@@ -6,14 +6,16 @@ import type { UseCountdownResult } from './use-countdown-types'
 
 export type { UseCountdownResult } from './use-countdown-types'
 
-export function useCountdown(initialSeconds: number, onExpire?: () => void): UseCountdownResult {
+// It starts over with other seconds, or with another clockKey: two clocks in a row may start with the same ones
+export function useCountdown(initialSeconds: number, onExpire?: () => void, clockKey = ''): UseCountdownResult {
   const normalizedInitialSeconds = normalizeSeconds(initialSeconds)
   const [, setRenderTick] = useState(0)
   const hasExpired = useRef(false)
   const initialSecondsRef = useRef(normalizedInitialSeconds)
   const remainingRef = useRef(normalizedInitialSeconds)
   const isRunningRef = useRef(normalizedInitialSeconds > 0)
-  const previousInitialSecondsRef = useRef(normalizedInitialSeconds)
+  const clock = `${clockKey}:${normalizedInitialSeconds}`
+  const previousClockRef = useRef(clock)
   const onExpireRef = useRef(onExpire)
 
   useEffect(() => {
@@ -21,11 +23,11 @@ export function useCountdown(initialSeconds: number, onExpire?: () => void): Use
   })
 
   useEffect(() => {
-    if (previousInitialSecondsRef.current === normalizedInitialSeconds) {
+    if (previousClockRef.current === clock) {
       return
     }
 
-    previousInitialSecondsRef.current = normalizedInitialSeconds
+    previousClockRef.current = clock
     initialSecondsRef.current = normalizedInitialSeconds
     remainingRef.current = normalizedInitialSeconds
     isRunningRef.current = normalizedInitialSeconds > 0
@@ -34,7 +36,7 @@ export function useCountdown(initialSeconds: number, onExpire?: () => void): Use
     setRenderTick((currentTick) => {
       return currentTick + 1
     })
-  }, [normalizedInitialSeconds])
+  }, [clock, normalizedInitialSeconds])
 
   useEffect(() => {
     const interval = globalThis.setInterval(() => {
@@ -103,9 +105,9 @@ export function useCountdown(initialSeconds: number, onExpire?: () => void): Use
     [normalizedInitialSeconds],
   )
 
-  // When initialSeconds just changed, the reset effect has not committed yet; derive the
+  // When the clock just changed, the reset effect has not committed yet; derive the
   // Post-reset values read-only so the transition render never shows stale countdown data.
-  const hasPendingReset = previousInitialSecondsRef.current !== normalizedInitialSeconds
+  const hasPendingReset = previousClockRef.current !== clock
 
   const displayInitialSeconds = hasPendingReset ? normalizedInitialSeconds : initialSecondsRef.current
   const displayRemaining = hasPendingReset ? normalizedInitialSeconds : remainingRef.current

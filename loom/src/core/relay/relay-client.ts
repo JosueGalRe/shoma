@@ -120,6 +120,7 @@ export class RelayClient {
     this.#socket?.close()
     this.#socket = null
     this.#setState(RelayClientState.DISCONNECTED)
+    this.#notifyClose()
   }
 
   onData(listener: (payload: string) => void): Unsubscribe {
@@ -154,8 +155,11 @@ export class RelayClient {
     }
   }
 
-  async send(payload: string): Promise<void> {
-    if (!this.isConnected || !this.#sharedKey || !this.#socket) {
+  // Encrypting takes a while: isWanted is asked right before the message leaves
+  async send(payload: string, isWanted?: () => boolean): Promise<void> {
+    const socket = this.#socket
+
+    if (!this.isConnected || !this.#sharedKey || !socket) {
       throw new RelayClientDisconnectedError()
     }
 
@@ -165,7 +169,16 @@ export class RelayClient {
 
     const encrypted = await globalThis.crypto.subtle.encrypt({ iv, name: 'AES-CBC' }, this.#sharedKey, utf8ToBuffer(payload))
 
-    this.#socket.send(JSON.stringify([RelayOpcode.SEND, `${bufferToBase64(iv.buffer)}:${bufferToBase64(encrypted)}`]))
+    // The connection it was for may be gone by now
+    if (this.#socket !== socket || !this.isConnected) {
+      throw new RelayClientDisconnectedError()
+    }
+
+    if (isWanted?.() === false) {
+      return
+    }
+
+    socket.send(JSON.stringify([RelayOpcode.SEND, `${bufferToBase64(iv.buffer)}:${bufferToBase64(encrypted)}`]))
   }
 
   #setState(state: RelayClientState): void {
@@ -178,6 +191,14 @@ export class RelayClient {
 
     this.#stateListeners.forEach((listener) => {
       return listener(state)
+    })
+  }
+
+  #notifyClose(): void {
+    this.#options.onClose?.()
+
+    this.#closeListeners.forEach((listener) => {
+      return listener()
     })
   }
 
@@ -264,6 +285,7 @@ export class RelayClient {
     }
 
     this.#setState(RelayClientState.DISCONNECTED)
+    this.#notifyClose()
   }
 
   readonly #handleError = (): void => {
@@ -393,7 +415,9 @@ export class RelayClient {
       return
     }
 
-    if (typeof payload !== 'string' || !this.#sharedKey) {
+    const sharedKey = this.#sharedKey
+
+    if (typeof payload !== 'string' || !sharedKey) {
       return
     }
 
@@ -405,9 +429,15 @@ export class RelayClient {
 
     const decrypted = await globalThis.crypto.subtle.decrypt(
       { iv: new Uint8Array(base64ToBuffer(parsed.iv)), name: 'AES-CBC' },
-      this.#sharedKey,
+      sharedKey,
       base64ToBuffer(parsed.encrypted),
     )
+
+    // Another connection started meanwhile. Conduit's last notice still counts after its own ends
+    if (this.#sharedKey !== sharedKey) {
+      return
+    }
+
     const text = bufferToUtf8(decrypted)
 
     this.#options.onData?.(text)

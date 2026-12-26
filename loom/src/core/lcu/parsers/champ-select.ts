@@ -146,6 +146,8 @@ const ChampSelectSessionSchema = object({
   benchChampions: fallback(optional(array(ChampSelectBenchChampionSchema)), undefined),
   benchEnabled: OptionalBooleanSchema,
   disallowBanningTeammateHoveredChampions: OptionalBooleanSchema,
+  // The client sends 0 without a game
+  gameId: OptionalNumberSchema,
   gameMode: OptionalStringSchema,
   hasSimultaneousBans: OptionalBooleanSchema,
   hasSimultaneousPicks: OptionalBooleanSchema,

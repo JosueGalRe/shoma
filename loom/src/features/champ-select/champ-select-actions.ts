@@ -51,6 +51,7 @@ export interface ChampSelectTimer {
 }
 
 export interface ChampSelectSession {
+  gameId?: number
   actions?: ChampSelectAction[][]
   benchChampions?: ChampSelectBenchChampion[]
   benchEnabled?: boolean
@@ -197,6 +198,14 @@ export function readBanSlots(actions: ChampSelectAction[][], isAlly: boolean): B
 
 export function normalizeTimer(session: ChampSelectSession | null | undefined): number {
   return Math.max(0, Math.ceil((session?.timer?.adjustedTimeLeftInPhase ?? 0) / 1000))
+}
+
+// Whose clock runs. The reveal of the bans and the first pick are one turn: they end together
+export function readClockKey(session: ChampSelectSession | null | undefined): string {
+  const actions = session?.actions ?? []
+  const turn = readCurrentTurn(actions)
+
+  return `${session?.gameId}:${session?.timer?.phase}:${turn ? actions.indexOf(turn) : ''}`
 }
 
 // A declared champion that gets banned is no intent anymore, whether or not the LCU clears it

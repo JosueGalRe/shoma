@@ -48,6 +48,12 @@ export function SocialScreen({ panel }: SocialScreenProps) {
   const [query, setQuery] = useState('')
   const [sheet, setSheet] = useState<'add-folder' | 'add-friend' | 'options' | null>(null)
   const teams = useClashTeams()
+
+  // Closed from outside (champ select opens), its sheet doesn't come back with it
+  if (sheet !== null && panel === null && !open) {
+    setSheet(null)
+  }
+
   // In the store, so the snackbar knows whether a chat's composer is under it
   const chat = useUiStore(uiStoreSelectors.openChat)
   const setChat = useUiStore(uiStoreSelectors.setOpenChat)

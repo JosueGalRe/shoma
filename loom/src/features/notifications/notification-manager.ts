@@ -1,4 +1,5 @@
 import {
+  closeExpiredNotifications,
   hasNotificationApi,
   notificationTemplates,
   playMatchFoundAudio,
@@ -11,26 +12,31 @@ import {
 import type { NotificationEvent } from './notification-types'
 
 registerAudioUnlockListeners()
+void closeExpiredNotifications()
 
-export { showNotification, vibrate } from './notification-utils'
+export { closeNotification, showNotification, vibrate } from './notification-utils'
 
-export function requestNotificationPermission(): Promise<NotificationPermission> {
+export async function requestNotificationPermission(): Promise<NotificationPermission> {
   if (!hasNotificationApi()) {
-    return Promise.resolve('denied')
+    return 'denied'
   }
 
   if (Notification.permission !== 'default') {
-    return Promise.resolve(Notification.permission)
+    return Notification.permission
   }
 
-  return Notification.requestPermission()
+  try {
+    return await Notification.requestPermission()
+  } catch {
+    return 'denied'
+  }
 }
 
-export function notify(event: NotificationEvent, data: Record<string, string> = {}): void {
+export function notify(event: NotificationEvent, data: Record<string, string> = {}, secondsLeft = 0): void {
   const template = notificationTemplates[event]
   const translated = translateNotification(event, data)
 
-  showNotification(translated.title, { body: translated.body, tag: event })
+  showNotification(translated.title, { body: translated.body, tag: event }, secondsLeft || undefined)
   vibrate(template.vibrate)
 
   if (event === 'match-found') {

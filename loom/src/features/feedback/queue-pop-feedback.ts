@@ -14,4 +14,10 @@ export function useQueuePopFeedback(phase: string | null): void {
   useEffect(() => {
     tracker.handlePhase(phase)
   }, [phase, tracker])
+
+  useEffect(() => {
+    return () => {
+      tracker.reset()
+    }
+  }, [tracker])
 }

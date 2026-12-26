@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 interface SendChatMessageVariables {
+  account: string
   body: string
   conversationId: string
   isNew?: boolean
@@ -101,9 +102,11 @@ vi.mock('../../../src/core/relay/use-relay-state', () => {return {
   useSharedLCUTransport: useSharedLCUTransportMock,
 }})
 
+const { useAccountStore } = await import('../../../src/core/state/account-store')
 const { useSendChatMessage } = await import('../../../src/features/social/hooks/use-send-chat-message')
 
 function resetHarness() {
+  useAccountStore.setState({ puuid: 'me' })
   invalidateQueriesMock = vi.fn(async (_options: { queryKey: readonly unknown[] }) => {return undefined})
   requestMock = vi.fn(async (): Promise<SendChatMessageResult> => {return { status: 200 }})
   transport = { request: requestMock }
@@ -118,7 +121,7 @@ describe('useSendChatMessage', () => {
     resetHarness()
 
     const mutation = renderHookResult()
-    const variables = { body: 'hello world', conversationId: 'conv-1' }
+    const variables = { account: 'me', body: 'hello world', conversationId: 'conv-1' }
 
     await expect(mutation.mutateAsync(variables)).resolves.toEqual({ status: 200 })
 
@@ -139,7 +142,7 @@ describe('useSendChatMessage', () => {
 
     const mutation = renderHookResult()
 
-    await expect(mutation.mutateAsync({ body: 'oops', conversationId: 'conv-2' })).rejects.toThrow('LCU send failed (500)')
+    await expect(mutation.mutateAsync({ account: 'me', body: 'oops', conversationId: 'conv-2' })).rejects.toThrow('LCU send failed (500)')
   })
 
   test("opens a friend's conversation before their first message", async () => {
@@ -147,7 +150,7 @@ describe('useSendChatMessage', () => {
 
     const mutation = renderHookResult()
 
-    await mutation.mutateAsync({ body: 'una?', conversationId: 'friend@la1', isNew: true })
+    await mutation.mutateAsync({ account: 'me', body: 'una?', conversationId: 'friend@la1', isNew: true })
 
     expect(requestMock.mock.calls).toEqual([
       [LcuPaths.social.conversations, LcuHttpMethod.POST, { id: 'friend@la1', type: 'chat' }],
@@ -161,6 +164,6 @@ describe('useSendChatMessage', () => {
 
     const mutation = renderHookResult()
 
-    await expect(mutation.mutateAsync({ body: 'missing transport', conversationId: 'conv-3' })).rejects.toThrow('No transport')
+    await expect(mutation.mutateAsync({ account: 'me', body: 'missing transport', conversationId: 'conv-3' })).rejects.toThrow('No transport')
   })
 })

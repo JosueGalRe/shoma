@@ -1,5 +1,3 @@
-import { useState } from 'react'
-
 import { Avatar } from '@shoma/ui/avatar'
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
@@ -7,13 +5,16 @@ import { text } from '@shoma/ui/text'
 import { TextField } from '@shoma/ui/text-field'
 import { useToast } from '@shoma/ui/use-toast'
 import { create, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
 import { useLatestDdragonVersion } from '@/core/http/ddragon'
+import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { createLcuQueryOptions, currentSummonerDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { useAccountStore } from '@/core/state/account-store'
 
+import { useChatDraftsStore } from '../chat-drafts-store'
 import { useActiveConversation } from '../hooks/use-active-conversation'
 import { useChatLCU } from '../hooks/use-chat-lcu'
 import { useChatParticipants } from '../hooks/use-chat-participants'
@@ -21,7 +22,7 @@ import { useSendChatMessage } from '../hooks/use-send-chat-message'
 import { useFriendStatusLine } from '../hooks/use-social-labels'
 import { mapChatMessages } from '../lib/chat-utils'
 import { clashTeamTitle } from '../lib/clash-teams'
-import { profileIconUrl, readCurrentUserIconId, readCurrentUserPuuid, readGameName } from '../lib/friend-utils'
+import { profileIconUrl, readCurrentUserIconId, readGameName } from '../lib/friend-utils'
 
 import { ChatInviteButton } from './chat-invite-button'
 import { ChatMessages } from './chat-messages'
@@ -37,19 +38,37 @@ export function ChatScreen({ onOpenChange, open, panel, target }: ChatScreenProp
   const transport = useSharedLCUTransport()
   const ddragonVersion = useLatestDdragonVersion().data
   const currentSummoner = useQuery(createLcuQueryOptions(currentSummonerDescriptor, transport)).data
+  const ownPuuid = useAccountStore((state) => {
+    return state.puuid
+  })
   const statusLine = useFriendStatusLine()
   const friend = target?.kind === 'friend' ? target.friend : null
   const team = target?.kind === 'clash' ? target.team : null
-  const chat = useChatLCU(friend?.id ?? null, team?.conversationId)
+  const chat = useChatLCU(ownPuuid ? (friend?.id ?? null) : null, ownPuuid ? team?.conversationId : undefined)
   const participants = useChatParticipants(team?.conversationId)
-  const sendMessage = useSendChatMessage()
-  const [draft, setDraft] = useState('')
+  const queryClient = useQueryClient()
+  const targetId = friend?.id ?? team?.conversationId
+  const draftKey = ownPuuid && targetId ? `${ownPuuid}:${targetId}` : undefined
+  const mutationKey = ['send-chat-message', draftKey]
+  const sendMessage = useSendChatMessage(mutationKey)
+  const draft = useChatDraftsStore((state) => {
+    return draftKey === undefined ? undefined : state.drafts.get(draftKey)
+  })
+  const draftText = draft?.text ?? ''
+  const setDraft = useChatDraftsStore((state) => {
+    return state.setDraft
+  })
+  const clearSentDraft = useChatDraftsStore((state) => {
+    return state.clearSentDraft
+  })
 
-  const friendConversationId = friend ? chat.getConversationForFriend(friend.id, friend.name)?.id : undefined
+  useLcuObserverSync(currentSummonerDescriptor, transport)
+
+  const friendConversationId = friend ? chat.getConversationForFriend(friend.id)?.id : undefined
   const conversationId = team?.conversationId ?? friendConversationId
   const messages = mapChatMessages(chat.messages, {
     activeConversation: undefined,
-    currentUserPuuid: readCurrentUserPuuid(currentSummoner),
+    currentUserPuuid: ownPuuid,
     friends: friend ? [friend] : [],
     participants,
   })
@@ -75,26 +94,26 @@ export function ChatScreen({ onOpenChange, open, panel, target }: ChatScreenProp
 
   useActiveConversation(open ? conversationId : undefined)
 
-  function send() {
-    const body = draft.trim()
+  async function send() {
+    const body = draftText.trim()
     // A friend's 1:1 has the friend's pid for an id; without one yet, sending opens it
     const id = conversationId ?? friend?.id
 
-    if (!id || body === '' || sendMessage.isPending) {
+    // Each chat waits only for its own message, even one sent before Social closed
+    if (!id || !ownPuuid || draftKey === undefined || !draft || body === '' || queryClient.isMutating({ mutationKey }) > 0) {
       return
     }
 
-    sendMessage.mutate(
-      { body, conversationId: id, isNew: conversationId === undefined },
-      {
-        onError: () => {
-          toast.add({ title: t('social.chat.failed'), type: 'error' })
-        },
-        onSuccess: () => {
-          setDraft('')
-        },
-      },
-    )
+    // Awaited, since mutate's callbacks don't run once Social closes or another chat sends
+    try {
+      await sendMessage.mutateAsync({ account: ownPuuid, body, conversationId: id, isNew: conversationId === undefined })
+    } catch {
+      toast.add({ title: t('social.chat.failed'), type: 'error' })
+
+      return
+    }
+
+    clearSentDraft(draftKey, draft)
   }
 
   return (
@@ -116,29 +135,40 @@ export function ChatScreen({ onOpenChange, open, panel, target }: ChatScreenProp
       wide
       onOpenChange={onOpenChange}
     >
-      <ChatMessages isLoading={chat.isLoading} messages={messages} ownIconId={readCurrentUserIconId(currentSummoner)} />
+      <ChatMessages
+        isLoading={chat.isLoading || (target !== null && !ownPuuid)}
+        messages={messages}
+        ownIconId={readCurrentUserIconId(currentSummoner)}
+      />
 
       <form
         {...props(styles.composer)}
         onSubmit={(event) => {
           event.preventDefault()
-          send()
+          void send()
         }}
       >
+        {/* A field for each chat, so undo or a word still composing can't bring over the last one's text */}
         <TextField
+          key={draftKey}
           aria-label={t('social.chat.message')}
           autoComplete="off"
+          disabled={draftKey === undefined}
           enterKeyHint="send"
           placeholder={t('social.chat.messagePlaceholder')}
           style={styles.field}
-          value={draft}
-          onValueChange={setDraft}
+          value={draftText}
+          onValueChange={(value) => {
+            if (draftKey !== undefined) {
+              setDraft(draftKey, value)
+            }
+          }}
         />
 
         {/* Keeps the focus in the field, so a tap on send leaves the keyboard up for the next message */}
         <IconButton
           aria-label={t('social.chat.send')}
-          disabled={draft.trim() === ''}
+          disabled={draftText.trim() === ''}
           size="large"
           type="submit"
           onMouseDown={(event) => {

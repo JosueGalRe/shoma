@@ -439,10 +439,6 @@ const es = {
       body: 'Tu cola fue cancelada.',
       title: 'Cola cancelada',
     },
-    queueStarted: {
-      body: 'Ahora estás en cola.',
-      title: 'Cola iniciada',
-    },
     readyCheck: {
       body: 'Hay un ready check esperando tu respuesta.',
       title: 'Ready check',

@@ -144,6 +144,11 @@ export class LcuTransport {
     this.#disposeClose()
   }
 
+  // What's on its way fails, and its answers are ignored. What hasn't left yet never does
+  cancelPending(): void {
+    this.#rejectPending(new LcuTransportError('LCU request cancelled.'))
+  }
+
   onDisconnect(listener: () => void): Unsubscribe {
     this.#disconnectListeners.add(listener)
 
@@ -208,7 +213,11 @@ export class LcuTransport {
 
       debugLog('[Mimic] LCU frame:', { frame: JSON.stringify(frame), id })
 
-      this.#client.send(JSON.stringify(frame)).catch((error: unknown) => {
+      const isWanted = () => {
+        return this.#pendingRequests.has(id)
+      }
+
+      this.#client.send(JSON.stringify(frame), isWanted).catch((error: unknown) => {
         this.#pendingRequests.delete(id)
         clearTimeout(timeout)
         debugError('[Mimic] LCU request send error:', { error, id, path })

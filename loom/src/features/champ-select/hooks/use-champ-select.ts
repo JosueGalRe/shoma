@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -24,6 +24,7 @@ import {
   type ChampSelectSession,
   createChampSelectPatch,
   deriveChampSelectState,
+  readClockKey,
   readPatchTarget,
 } from '@/features/champ-select/champ-select-actions'
 import {
@@ -37,7 +38,6 @@ import {
 } from '@/features/champ-select/champ-select-mutations'
 import { type GameMode, resolveGameMode } from '@/features/modes/mode-engine'
 import { MULTITEAM_LOBBY_CONFIG } from '@/features/modes/multiteam-lobby'
-import { notify } from '@/features/notifications/notification-manager'
 import { useCountdown } from '@/hooks/use-countdown'
 
 import type { ChampSelectTrade, WardSkin } from '@/core/lcu/parsers/champ-select'
@@ -197,45 +197,8 @@ export function useChampSelect(): UseChampSelectResult {
     wardSkinId: selectionOverride.wardSkinId ?? loadoutQuery.data?.wardSkinId ?? wardSkinsQuery.data?.[0]?.id ?? null,
   }
 
-  const countdown = useCountdown(session ? derived.timer : 0)
+  const countdown = useCountdown(session ? derived.timer : 0, undefined, readClockKey(session))
   const liveTimer = countdown.remaining
-
-  const hasNotifiedCurrentTurn = useRef<string | null>(null)
-  const hasNotifiedLowTimer = useRef(false)
-
-  const currentTurnKey = derived.currentAction ? `${derived.currentAction.id}:${derived.currentAction.type}` : null
-
-  useEffect(() => {
-    if (!derived.isMyTurn || !currentTurnKey) {
-      hasNotifiedCurrentTurn.current = null
-
-      return
-    }
-
-    if (hasNotifiedCurrentTurn.current !== currentTurnKey) {
-      notify(derived.phase === 'ban' ? 'your-turn-ban' : 'your-turn-pick')
-      hasNotifiedCurrentTurn.current = currentTurnKey
-    }
-  }, [currentTurnKey, derived.isMyTurn, derived.phase])
-
-  useEffect(() => {
-    if (!derived.isMyTurn || liveTimer <= 0) {
-      hasNotifiedLowTimer.current = false
-
-      return
-    }
-
-    if (liveTimer < 10 && !hasNotifiedLowTimer.current) {
-      notify('low-timer', { seconds: String(liveTimer) })
-      hasNotifiedLowTimer.current = true
-
-      return
-    }
-
-    if (liveTimer >= 10) {
-      hasNotifiedLowTimer.current = false
-    }
-  }, [liveTimer, derived.isMyTurn])
 
   const invalidateSession = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: champSelectSessionDescriptor.queryKey })

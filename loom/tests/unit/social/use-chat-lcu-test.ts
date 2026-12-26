@@ -27,44 +27,31 @@ describe('findConversationForFriend', () => {
     expect(findConversationForFriend([], Puuid('puuid-a'))).toBeUndefined()
   })
 
-  test('finds non-chat typed conversations when the friend id matches', () => {
+  test('skips a group the friend is in, listed first, for their 1:1', () => {
     const conversations: LcuConversation[] = [
-      { id: 'conv-1', participantNames: ['First'], participantPuuids: ['puuid-a'], type: 'groupChat', unreadCount: 0 },
+      { id: 'team', participantNames: [], participantPuuids: ['puuid-a', 'me'], type: 'clash', unreadCount: 0 },
+      { id: 'room', participantNames: [], participantPuuids: ['puuid-a'], type: 'customGame', unreadCount: 0 },
+      { id: 'puuid-a@la1.pvp.net', participantNames: [], participantPuuids: [], type: 'chat', unreadCount: 0 },
     ]
 
-    expect(findConversationForFriend(conversations, Puuid('puuid-a'))).toEqual({ id: 'conv-1' })
+    expect(findConversationForFriend(conversations, Puuid('puuid-a@la1.pvp.net'))).toEqual({ id: 'puuid-a@la1.pvp.net' })
   })
 
-  test('prefers chat typed conversations when multiple id matches exist', () => {
+  test('finds none when the friend is only in groups', () => {
     const conversations: LcuConversation[] = [
-      { id: 'conv-1', participantNames: ['First'], participantPuuids: ['puuid-a'], type: 'groupChat', unreadCount: 0 },
-      { id: 'conv-2', participantNames: ['First'], participantPuuids: ['puuid-a'], type: 'chat', unreadCount: 0 },
+      { id: 'team', participantNames: ['Krynos'], participantPuuids: ['puuid-a', 'me'], type: 'clash', unreadCount: 0 },
+      { id: 'group', participantNames: [], participantPuuids: ['puuid-a', 'puuid-b', 'me'], type: 'chat', unreadCount: 0 },
     ]
 
-    expect(findConversationForFriend(conversations, Puuid('puuid-a'))).toEqual({ id: 'conv-2' })
+    expect(findConversationForFriend(conversations, Puuid('puuid-a'))).toBeUndefined()
   })
 
-  test('falls back to one-to-one participant name matching', () => {
+  test("prefers the 1:1 with the friend's own id over another they are listed in", () => {
     const conversations: LcuConversation[] = [
-      { id: 'conv-1', participantNames: ['Krynos'], participantPuuids: ['different-id'], type: 'other', unreadCount: 0 },
+      { id: 'puuid-b', participantNames: [], participantPuuids: ['puuid-a', 'puuid-b'], type: 'chat', unreadCount: 0 },
+      { id: 'puuid-a', participantNames: [], participantPuuids: [], type: 'chat', unreadCount: 0 },
     ]
 
-    expect(findConversationForFriend(conversations, Puuid('puuid-krynos'), 'Krynos')).toEqual({ id: 'conv-1' })
-  })
-
-  test('falls back to any id or name match when one-to-one checks fail', () => {
-    const conversations: LcuConversation[] = [
-      { id: 'conv-1', participantNames: ['Other', 'Krynos', 'Third'], participantPuuids: ['a', 'b', 'c'], type: 'groupChat', unreadCount: 0 },
-      {
-        id: 'conv-2',
-        participantNames: ['First', 'Second', 'Third'],
-participantPuuids: ['puuid-a', 'puuid-b', 'puuid-c'],
-        type: 'custom',
-        unreadCount: 0,
-},
-    ]
-
-    expect(findConversationForFriend(conversations, Puuid('puuid-b'), 'Krynos')).toEqual({ id: 'conv-2' })
-    expect(findConversationForFriend(conversations, Puuid('missing-id'), 'Krynos')).toEqual({ id: 'conv-1' })
+    expect(findConversationForFriend(conversations, Puuid('puuid-a'))).toEqual({ id: 'puuid-a' })
   })
 })

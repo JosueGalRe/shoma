@@ -43,6 +43,16 @@ describe('resolveGameflowNavigation', () => {
     ).toEqual({ shouldNavigate: false, targetRoute: null })
   })
 
+  test("leaves the lobby's screens open through the lobby's own phases", () => {
+    expect(
+      resolveGameflowNavigation({
+        nextPhase: 'Matchmaking',
+        pathname: '/connected/select-position',
+        previousPhase: 'Lobby',
+      }),
+    ).toEqual({ shouldNavigate: false, targetRoute: null })
+  })
+
   test('does not navigate for an invalid phase string', () => {
     expect(
       resolveGameflowNavigation({

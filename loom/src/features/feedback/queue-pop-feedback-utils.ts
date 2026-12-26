@@ -1,7 +1,14 @@
-import { playMatchFoundAudio, showNotification, translateNotification } from '@/features/notifications/notification-utils'
+import {
+  closeNotification,
+  playMatchFoundAudio,
+  showNotification,
+  translateNotification,
+} from '@/features/notifications/notification-utils'
 
 import type { QueuePopFeedbackTracker } from './queue-pop-feedback-types'
 
+// A little over the client's 12
+const READY_CHECK_SECONDS = 15
 const QUEUE_POP_VIBRATION_PATTERN: number[] = [500, 250, 500, 250, 500, 250, 500, 250]
 
 export function playQueuePopSound(): void {
@@ -34,14 +41,22 @@ export function createQueuePopFeedbackTracker(): QueuePopFeedbackTracker {
       if (previousPhase === 'Matchmaking' && phase === 'ReadyCheck') {
         const { body, title } = translateNotification('match-found')
 
-        showNotification(title, { body, tag: 'match-found' })
+        showNotification(title, { body, tag: 'match-found' }, READY_CHECK_SECONDS)
         playQueuePopSound()
         triggerQueuePopVibration()
+      }
+
+      if (previousPhase === 'ReadyCheck' && phase !== 'ReadyCheck') {
+        closeNotification('match-found')
       }
 
       previousPhase = phase
     },
     reset(): void {
+      if (previousPhase === 'ReadyCheck') {
+        closeNotification('match-found')
+      }
+
       previousPhase = null
     },
   }
