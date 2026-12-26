@@ -13,6 +13,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
+import { screenFoot } from '@/components/layout/toast-feet'
 import { TopBar } from '@/components/layout/top-bar'
 import { useSetLobbySubteam } from '@/core/lcu/lcu-mutations'
 import { createLcuQueryOptions, lobbySessionDescriptor } from '@/core/lcu/queries'
@@ -375,10 +376,14 @@ export function LobbyRouteComponent() {
         </LobbyParty>
       )}
 
-      <footer {...props(styles.footer)}>
+      <footer ref={screenFoot} {...props(styles.footer)}>
         {/* Figma "Contador": IN QUEUE over QUIT. It rises over the arch's empty bottom instead of growing the footer, so
             Nothing above moves, and stays mounted to fade both ways */}
-        <div inert={!isSearching} {...props(styles.inQueue, isSearching && styles.inQueueShown)}>
+        <div
+          ref={isSearching ? screenFoot : undefined}
+          inert={!isSearching}
+          {...props(styles.inQueue, isSearching && styles.inQueueShown)}
+        >
           <Button disabled style={styles.mainAction}>
             {t('queue.inQueue')}
           </Button>

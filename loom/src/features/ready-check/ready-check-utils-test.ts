@@ -18,8 +18,8 @@ describe('ready check utils', () => {
 
   test('treats missing or expired snapshots as expired', () => {
     expect(deriveReadyCheckStatus(null, 10)).toBe('expired')
-    expect(deriveReadyCheckStatus({ playerResponse: undefined, state: 'Expired', timer: 10 }, 10)).toBe('expired')
-    expect(deriveReadyCheckStatus({ playerResponse: undefined, state: 'InProgress', timer: 11 }, 0)).toBe('expired')
+    expect(deriveReadyCheckStatus({ playerResponse: 'None', state: 'Expired', timer: 10 }, 10)).toBe('expired')
+    expect(deriveReadyCheckStatus({ playerResponse: 'None', state: 'InProgress', timer: 11 }, 0)).toBe('expired')
   })
 
   test('keeps an answer once the countdown runs out', () => {
@@ -29,7 +29,7 @@ describe('ready check utils', () => {
   test('derives status from the latest response while the timer is active', () => {
     expect(deriveReadyCheckStatus({ playerResponse: 'Accepted', state: 'InProgress', timer: 10 }, 10)).toBe('accepted')
     expect(deriveReadyCheckStatus({ playerResponse: 'Declined', state: 'InProgress', timer: 10 }, 10)).toBe('declined')
-    expect(deriveReadyCheckStatus({ playerResponse: undefined, state: 'InProgress', timer: 10 }, 10)).toBe('pending')
+    expect(deriveReadyCheckStatus({ playerResponse: 'None', state: 'InProgress', timer: 10 }, 10)).toBe('pending')
   })
 
   test('shows a matchup only for queues of two teams', () => {

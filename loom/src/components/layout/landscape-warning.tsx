@@ -1,8 +1,9 @@
-import { useSyncExternalStore } from 'react'
+import { useLayoutEffect, useSyncExternalStore } from 'react'
 
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { create, props } from '@stylexjs/stylex'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import { getIsLandscapeMobile, subscribeToOrientationChanges } from './landscape-warning-utils'
@@ -13,11 +14,21 @@ export function LandscapeWarning() {
     return false
   })
 
+  // The caret and its handle are drawn over everything: no field is typed in under it
+  useLayoutEffect(() => {
+    const focused = document.activeElement
+
+    if (showWarning && (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) {
+      focused.blur()
+    }
+  }, [showWarning])
+
   if (!showWarning) {
     return null
   }
 
-  return (
+  // Beside the sheets, which open out of the app's own layers
+  return createPortal(
     <div {...props(styles.overlay)}>
       <svg
         aria-hidden
@@ -39,7 +50,8 @@ export function LandscapeWarning() {
       <h2 {...props(text.heading2, styles.title)}>{t('layout.rotateDeviceTitle')}</h2>
 
       <p {...props(text.body2, styles.body)}>{t('layout.rotateDeviceBody')}</p>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -63,7 +75,8 @@ const styles = create({
     padding: 24,
     position: 'fixed',
     textAlign: 'center',
-    zIndex: 9999,
+    // Over the sheets (40) and their lists (45). The toasts (50) and the modals (60), such as a match found, stay over it
+    zIndex: 48,
   },
   title: {
     color: color.text,

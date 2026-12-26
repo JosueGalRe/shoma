@@ -105,7 +105,7 @@ export function LobbyQuickPlaySlots({ onEdit, slots }: LobbyQuickPlaySlotsProps)
               onClick={() => {
                 onEdit(option, 'spells', spellSlot)
               }}
-              {...props(styles.part, styles.button)}
+              {...props(styles.part, styles.button, styles.spellButton)}
             >
               {icons[index]}
             </button>
@@ -216,6 +216,11 @@ const styles = create({
   spell: {
     height: SPELL_SIZE,
     width: SPELL_SIZE,
+  },
+  // On a short phone each is 22px: the taps around it count too, up to its neighbors (WCAG's minimum is 24)
+  spellButton: {
+    '::before': { content: '""', insetBlock: -4, insetInline: -2, position: 'absolute' },
+    position: 'relative',
   },
   spells: {
     display: 'flex',

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
@@ -36,7 +36,7 @@ import type { SocialScreenProps } from '../social-types'
 
 // Figma "Social" (98:2786): the friend list over the current screen, opened from the top bar's chat button, or always
 // Open beside the screens in a wide window
-export function SocialScreen({ panel }: SocialScreenProps) {
+export function SocialScreen({ panel, waiting }: SocialScreenProps) {
   const { t } = useTranslation()
   const open = useUiStore(uiStoreSelectors.isSocialOpen)
   const setOpen = useUiStore(uiStoreSelectors.setSocialOpen)
@@ -47,6 +47,9 @@ export function SocialScreen({ panel }: SocialScreenProps) {
   const unread = useUnreadChats()
   const [query, setQuery] = useState('')
   const [sheet, setSheet] = useState<'add-folder' | 'add-friend' | 'options' | null>(null)
+  const folderButton = useRef<HTMLButtonElement>(null)
+  const friendButton = useRef<HTMLButtonElement>(null)
+  const optionsButton = useRef<HTMLButtonElement>(null)
   const teams = useClashTeams()
   // Only once the notice closes: a short loss leaves the list and its sheets as they were, under it
   const isLossDismissed = useUiStore(uiStoreSelectors.isLossDismissed)
@@ -146,6 +149,7 @@ export function SocialScreen({ panel }: SocialScreenProps) {
         <>
           {/* The client keeps folders off while it groups games and servers itself */}
           <IconButton
+            ref={folderButton}
             aria-label={settings.chatGBG ? t('social.addFolder.disabled') : t('social.addFolder.title')}
             disabled={settings.chatGBG || isLossDismissed}
             onClick={() => {
@@ -156,6 +160,7 @@ export function SocialScreen({ panel }: SocialScreenProps) {
           </IconButton>
 
           <IconButton
+            ref={friendButton}
             aria-label={t('social.addFriend.title')}
             disabled={isLossDismissed}
             onClick={() => {
@@ -167,7 +172,7 @@ export function SocialScreen({ panel }: SocialScreenProps) {
         </>
       }
       backLabel={t('common.back')}
-      open={panel !== null || open}
+      open={panel !== null || (open && !waiting)}
       panel={panel}
       pinned={panel !== null}
       title={t('social.title')}
@@ -194,6 +199,7 @@ export function SocialScreen({ panel }: SocialScreenProps) {
         />
 
         <IconButton
+          ref={optionsButton}
           aria-label={t('social.options.title')}
           disabled={isLossDismissed}
           onClick={() => {
@@ -210,6 +216,7 @@ export function SocialScreen({ panel }: SocialScreenProps) {
 
       <SocialOptionsSheet
         open={sheet === 'options'}
+        opener={optionsButton}
         onOpenChange={(next) => {
           setSheet(next ? 'options' : null)
         }}
@@ -217,6 +224,7 @@ export function SocialScreen({ panel }: SocialScreenProps) {
 
       <AddFolderSheet
         open={sheet === 'add-folder'}
+        opener={folderButton}
         onOpenChange={(next) => {
           setSheet(next ? 'add-folder' : null)
         }}
@@ -225,6 +233,7 @@ export function SocialScreen({ panel }: SocialScreenProps) {
       <AddFriendSheet
         friends={friends}
         open={sheet === 'add-friend'}
+        opener={friendButton}
         onOpenChange={(next) => {
           setSheet(next ? 'add-friend' : null)
         }}

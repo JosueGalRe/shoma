@@ -11,7 +11,7 @@ import type { StyleXStyles } from '@stylexjs/stylex'
 export type BottomNavProps = Omit<BaseTabs.List.Props, 'className' | 'style'> & { style?: StyleXStyles }
 
 // Figma "Bottom Nav Bar": champ select's sections as tabs along the bottom edge. Goes inside `Tabs` from
-// @shoma/ui/tabs with the matching `TabsPanel`s; the screen decides where it sits.
+// @shoma/ui/tabs with the matching `TabsPanel`s; the screen decides where it sits, over the safe area.
 export function BottomNav({ style, ...rest }: BottomNavProps) {
   return <BaseTabs.List {...rest} {...props(styles.bar, style)} />
 }
@@ -46,7 +46,6 @@ const styles = create({
     boxSizing: 'border-box',
     display: 'flex',
     gap: 2,
-    paddingBottom: 'env(safe-area-inset-bottom)',
     width: '100%',
   },
   tab: {

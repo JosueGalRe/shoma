@@ -12,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
+import { screenFoot } from '@/components/layout/toast-feet'
 import { TopBar } from '@/components/layout/top-bar'
 import { useCreateLobby } from '@/core/lcu/lcu-mutations'
 import {
@@ -214,7 +215,7 @@ export function CreateLobbyRouteComponent() {
         {renderStep()}
       </ScrollArea>
 
-      <footer {...props(styles.footer)}>
+      <footer ref={screenFoot} {...props(styles.footer)}>
         <Stepper aria-label={t('createLobby.title')} aria-valuetext={t('createLobby.stepOf', { step, steps: 3 })} step={step} />
 
         {createLobby.isError ? (

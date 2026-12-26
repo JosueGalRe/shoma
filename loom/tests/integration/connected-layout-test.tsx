@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, useState } from 'react'
 
 import { LcuHttpMethod, LcuPaths, type LcuHttpMethodValue, type LcuResult } from '@shoma/protocol-contract'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -13,17 +13,21 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import { createRoot, type Root } from 'react-dom/client'
+import { useTranslation } from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { readyCheckDescriptor } from '@/core/lcu/queries'
 import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { RelayClientContext } from '@/core/relay/relay-client-context'
 import { useRelayStore } from '@/core/state/relay-store'
 import { initialUiStoreState, useUiStore } from '@/core/state/ui-store'
+import { ChatButton } from '@/components/layout/chat-button'
 import { i18n } from '@/i18n/config'
 import { useChampSelect } from '@/features/champ-select'
 import { ConnectedRouteComponent } from '@/routes/connected/-route-component'
 import { CreateLobbyRouteComponent } from '@/routes/connected/create-lobby/-route-component'
+import { LobbyMemberSheet } from '@/routes/connected/lobby/-components/lobby-member-sheet'
 import { createMockLcuTransport, type MockLcuTransport } from '@/testing/lcu-mock'
 
 const SCREENS = ['lobby', 'champ-select', 'create-lobby', 'quick-play', 'select-position'] as const
@@ -64,9 +68,9 @@ async function settle(ms = 20): Promise<void> {
   })
 }
 
-async function emit(path: string, content: unknown): Promise<void> {
+async function emit(path: string, content: unknown, status?: number): Promise<void> {
   await act(async () => {
-    transport.emitUpdate(path, content)
+    transport.emitUpdate(path, content, status)
   })
   await settle()
 }
@@ -75,6 +79,35 @@ function createScreen(name: string) {
   return function Screen() {
     return <main>{name}</main>
   }
+}
+
+// The real sheet of a party member, opened from the screen
+function PartyScreen() {
+  const { t } = useTranslation()
+  const [isOpen, setIsOpen] = useState(false)
+
+  return (
+    <main>
+      <ChatButton />
+
+      <button
+        aria-label={t('lobby.memberMenu.promote')}
+        type="button"
+        onClick={() => {
+          setIsOpen(true)
+        }}
+      />
+
+      <LobbyMemberSheet
+        member={null}
+        open={isOpen}
+        onKick={() => {}}
+        onOpenChange={setIsOpen}
+        onPromote={() => {}}
+        onSetInvitePrivilege={() => {}}
+      />
+    </main>
+  )
 }
 
 function ChampSelectScreen() {
@@ -96,7 +129,7 @@ async function resize(wide: boolean): Promise<void> {
   await settle(400)
 }
 
-async function openAt(url: string, { browser = false, creates = false, phase = 'ReadyCheck', wide = false } = {}): Promise<void> {
+async function openAt(url: string, { browser = false, creates = false, party = false, phase = 'ReadyCheck', wide = false } = {}): Promise<void> {
   isWide = wide
   widthListeners.clear()
   vi.stubGlobal('matchMedia', (query: string) => {
@@ -130,6 +163,7 @@ async function openAt(url: string, { browser = false, creates = false, phase = '
   const components: Record<string, () => React.ReactNode> = {
     'champ-select': ChampSelectScreen,
     ...(creates ? { 'create-lobby': CreateLobbyRouteComponent } : {}),
+    ...(party ? { lobby: PartyScreen } : {}),
   }
   const screens = SCREENS.map((path) => {
     return createRoute({
@@ -1343,6 +1377,1057 @@ describe('the lost connection notice', () => {
 
     expect(findNotice()).toBeNull()
     expect(readField().closest('[inert]')).toBeNull()
+  })
+})
+
+describe('a match found', () => {
+  function findSearch(): HTMLInputElement | null {
+    return document.querySelector(`input[aria-label="${i18n.t('social.search')}"]`)
+  }
+
+  function findDialog(): HTMLElement | null {
+    return document.querySelector('[role="alertdialog"]')
+  }
+
+  const { focus } = HTMLElement.prototype
+  const MEMBER = 'lobby.memberMenu.promote'
+
+  beforeEach(() => {
+    // As browsers do, unlike jsdom
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function skipInert(this: HTMLElement, options) {
+      if (!this.closest('[inert]')) {
+        focus.call(this, options)
+      }
+    })
+  })
+
+  afterEach(() => {
+    vi.mocked(HTMLElement.prototype.focus).mockRestore()
+  })
+
+  function readHidden(): Element | null | undefined {
+    return document.activeElement?.closest('[inert], [aria-hidden="true"], [data-closed]')
+  }
+
+  async function pressEscape(): Promise<void> {
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' }))
+    })
+    await settle(400)
+  }
+
+  function findSocialButton(): HTMLElement | null {
+    return document.querySelector('main button[aria-haspopup="dialog"]')
+  }
+
+  function findMemberSheet(): HTMLElement | undefined {
+    return [...document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-social])')].find(({ textContent }) => {
+      return textContent.includes(i18n.t(MEMBER))
+    })
+  }
+
+  async function openMemberSheet(): Promise<void> {
+    await act(async () => {
+      const opener = document.querySelector<HTMLElement>(`button[aria-label="${i18n.t(MEMBER)}"]`)
+
+      opener?.focus()
+      opener?.click()
+    })
+    await settle(400)
+  }
+
+  async function closeMemberSheet(closing: 'click' | 'keyboard'): Promise<void> {
+    if (closing === 'click') {
+      await act(async () => {
+        findMemberSheet()?.querySelector<HTMLElement>(`button[aria-label="${i18n.t('common.back')}"]`)?.click()
+      })
+      await settle(400)
+    } else {
+      await pressEscape()
+    }
+
+    expect(findMemberSheet()).toBeUndefined()
+  }
+
+  async function expectOnlyMemberSheet(): Promise<void> {
+    expect(document.querySelectorAll('[role$="dialog"]')).toHaveLength(1)
+    expect(findMemberSheet()?.contains(document.activeElement)).toBe(true)
+    expect(readHidden()).toBeNull()
+    expect(useUiStore.getState().isSocialOpen).toBe(true)
+  }
+
+  // Shown, with the focus and nothing over it
+  async function expectSocial(hasChat: boolean): Promise<void> {
+    expect(useUiStore.getState()).toMatchObject({ isSocialOpen: true, openChat: { open: hasChat } })
+    expect((hasChat ? readField() : findSearch())?.closest('[role="dialog"]')?.contains(document.activeElement)).toBe(true)
+    expect(readHidden()).toBeNull()
+    expect(history.location.state.socialLevel).toBe(hasChat ? 2 : 1)
+
+    if (hasChat) {
+      expect(readField().value).toBe('one sec')
+    }
+  }
+
+  test.each([
+    ['from upright to sideways, with Social docked', false],
+    ['from sideways, with Social docked, to upright', true],
+  ])('is the same one over everything, told once, as the phone turns %s', async (_name, wide) => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+
+    await openAt('/connected/lobby', { phase: 'Matchmaking', wide })
+    await emit(LcuPaths.matchmaking.readyCheck, { playerResponse: 'None', state: 'InProgress', timer: 1 })
+    await emit(LcuPaths.gameflow.phase, 'ReadyCheck')
+    await settle(400)
+
+    const dialog = findDialog()
+    const focused = document.activeElement
+
+    expect(dialog?.closest('[data-overlays]')).toBeNull()
+    expect(dialog?.contains(focused)).toBe(true)
+    expect(play).toHaveBeenCalledTimes(1)
+
+    await resize(!wide)
+    expect(findDialog()).toBe(dialog)
+    expect(dialog?.closest('[data-overlays], [inert], [aria-hidden="true"]')).toBeNull()
+    expect(document.activeElement).toBe(focused)
+    expect(play).toHaveBeenCalledTimes(1)
+
+    const answers = [...(dialog?.querySelectorAll('button') ?? [])].filter(({ textContent }) => {
+      return textContent === i18n.t('readyCheck.accept') || textContent === i18n.t('readyCheck.decline')
+    })
+
+    expect(
+      answers.map(({ disabled }) => {
+        return disabled
+      }),
+    ).toEqual([false, false])
+  })
+
+  describe.each([
+    ['Social', false],
+    ['a chat', true],
+  ])('with %s open', (_open, hasChat) => {
+    test.each([
+      ['Accept', 'readyCheck.accept', LcuPaths.matchmaking.readyCheckAccept, false],
+      ['Decline', 'readyCheck.decline', LcuPaths.matchmaking.readyCheckDecline, false],
+      ['Accept, from sideways', 'readyCheck.accept', LcuPaths.matchmaking.readyCheckAccept, true],
+      ['Decline, from sideways', 'readyCheck.decline', LcuPaths.matchmaking.readyCheckDecline, true],
+    ])('keeps the focus as the phone turns and back, and then gives it back: %s', async (_name, key, path, wide) => {
+      const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+
+      play.mockClear()
+      await openAt('/connected/lobby', { phase: 'Matchmaking', wide })
+
+      if (hasChat) {
+        await openChat(AHRI.id)
+        await write('one sec')
+      } else {
+        await act(async () => {
+          useUiStore.getState().setSocialOpen(true)
+        })
+      }
+
+      await settle(400)
+      const sent = vi.spyOn(transport, 'request')
+
+      await emit(LcuPaths.matchmaking.readyCheck, { playerResponse: 'None', state: 'InProgress', timer: 1 })
+      await emit(LcuPaths.gameflow.phase, 'ReadyCheck')
+      await settle(400)
+
+      const dialog = findDialog()
+      const answer = [...(dialog?.querySelectorAll('button') ?? [])].find(({ textContent }) => {
+        return textContent === i18n.t(key)
+      })
+
+      act(() => {
+        answer?.focus()
+      })
+
+      for (const isWideNow of [!wide, wide, !wide, wide]) {
+        await resize(isWideNow)
+        expect(findDialog()).toBe(dialog)
+        expect(answer?.closest('[inert], [aria-hidden="true"]')).toBeNull()
+        expect(document.activeElement).toBe(answer)
+        // Nothing else takes a tap or the keyboard
+        expect(document.querySelector('main')?.closest('[inert]')).not.toBeNull()
+        expect(findSearch()?.closest('[inert]')).not.toBeNull()
+      }
+
+      expect(play).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        answer?.click()
+      })
+      await settle()
+      expect(
+        sent.mock.calls.flatMap(([to, method]) => {
+          return method === 'POST' ? [to] : []
+        }),
+      ).toEqual([path])
+
+      // Declined or not, the client closes it
+      await emit(LcuPaths.gameflow.phase, 'Lobby')
+      await settle(400)
+      expect(findDialog()).toBeNull()
+      expect(findSearch()).not.toBeNull()
+
+      if (hasChat) {
+        expect(readField().value).toBe('one sec')
+        expect(readField().closest('[inert], [aria-hidden="true"]')).toBeNull()
+      } else {
+        expect(findSearch()?.closest('[inert], [aria-hidden="true"]')).toBeNull()
+      }
+
+      if (!wide) {
+        // Over the screens, it holds the focus again
+        const layer = (hasChat ? readField() : findSearch())?.closest('[role="dialog"]')
+
+        expect(layer?.contains(document.activeElement)).toBe(true)
+        expect(document.querySelector('main')?.closest('[aria-hidden="true"]')).not.toBeNull()
+        await goBack()
+        expect(useUiStore.getState().openChat.open).toBe(false)
+        expect(useUiStore.getState().isSocialOpen).toBe(hasChat)
+      } else {
+        expect(document.querySelector('main')?.closest('[inert], [aria-hidden="true"]')).toBeNull()
+      }
+    })
+  })
+
+  test('closed without turning the phone, gives the focus back to the message being written', async () => {
+    await openAt('/connected/lobby', { phase: 'Matchmaking' })
+    await openChat(AHRI.id)
+    await settle(400)
+    act(() => {
+      readField().focus()
+    })
+    await emit(LcuPaths.matchmaking.readyCheck, { playerResponse: 'None', state: 'InProgress', timer: 1 })
+    await emit(LcuPaths.gameflow.phase, 'ReadyCheck')
+    await settle(400)
+    expect(findDialog()?.contains(document.activeElement)).toBe(true)
+    await emit(LcuPaths.gameflow.phase, 'Lobby')
+    await settle(400)
+    expect(document.activeElement).toBe(readField())
+  })
+
+  test('is shown to screen readers over a sheet of Social that opens anew as the phone turns', async () => {
+    await openAt('/connected/lobby', { phase: 'Matchmaking' })
+    await act(async () => {
+      useUiStore.getState().setSocialOpen(true)
+    })
+    await settle(400)
+    await act(async () => {
+      document.querySelector<HTMLElement>(`button[aria-label="${i18n.t('social.options.title')}"]`)?.click()
+    })
+    await settle(400)
+    await emit(LcuPaths.matchmaking.readyCheck, { playerResponse: 'None', state: 'InProgress', timer: 1 })
+    await emit(LcuPaths.gameflow.phase, 'ReadyCheck')
+    await settle(400)
+
+    for (const wide of [true, false]) {
+      await resize(wide)
+      expect(findDialog()?.closest('[inert], [aria-hidden="true"]')).toBeNull()
+    }
+  })
+
+  describe.each(['match', 'loss'])('a sheet under a %s', (over) => {
+    const OPTIONS = 'social.options.title'
+    const FRIEND = 'social.addFriend.title'
+
+    async function interrupt(turns: boolean[]): Promise<void> {
+      if (over === 'match') {
+        await emit(LcuPaths.matchmaking.readyCheck, { playerResponse: 'None', state: 'InProgress', timer: 1 })
+        await emit(LcuPaths.gameflow.phase, 'ReadyCheck')
+      } else {
+        loseConnection()
+      }
+
+      await settle(400)
+
+      for (const isWideNow of turns) {
+        // eslint-disable-next-line no-await-in-loop -- One turn after the other
+        await resize(isWideNow)
+      }
+
+      expect(findDialog()?.contains(document.activeElement)).toBe(true)
+
+      if (over === 'match') {
+        const decline = [...(findDialog()?.querySelectorAll('button') ?? [])].find(({ textContent }) => {
+          return textContent === i18n.t('readyCheck.decline')
+        })
+
+        await act(async () => {
+          decline?.focus()
+          decline?.click()
+        })
+        await emit(LcuPaths.matchmaking.readyCheck, { playerResponse: 'Declined', state: 'InProgress', timer: 2 })
+        await emit(LcuPaths.gameflow.phase, 'Lobby')
+      } else {
+        await reconnect()
+      }
+
+      await settle(400)
+      expect(findDialog()).toBeNull()
+    }
+
+    test.each<[string, string, boolean, boolean[][], 'click' | 'keyboard']>([
+      ["Social's, without turning", OPTIONS, false, [[]], 'keyboard'],
+      ["Social's, turned and back", OPTIONS, false, [[true, false]], 'keyboard'],
+      ["Social's, turned and back, then again without turning", OPTIONS, false, [[true, false], []], 'keyboard'],
+      ["Social's, turned and back, closed with its button", OPTIONS, false, [[true, false]], 'click'],
+      ["Social's, turned upright", OPTIONS, true, [[false]], 'keyboard'],
+      ["Social's, turned sideways", OPTIONS, false, [[true]], 'keyboard'],
+      ["Social's, turned and back, with a field", FRIEND, false, [[true, false]], 'keyboard'],
+      ["the lobby's, without turning", MEMBER, false, [[]], 'keyboard'],
+      ["the lobby's beside Social, without turning", MEMBER, true, [[]], 'keyboard'],
+      ["the lobby's, turned sideways", MEMBER, false, [[true]], 'keyboard'],
+      ["the lobby's, turned sideways, closed with its button", MEMBER, false, [[true]], 'click'],
+      ["the lobby's, turned upright", MEMBER, true, [[false]], 'keyboard'],
+      ["the lobby's, turned and back", MEMBER, false, [[true, false]], 'click'],
+      ["the lobby's beside Social, turned and back", MEMBER, true, [[false, true]], 'keyboard'],
+      ["the lobby's, turned sideways, then again without turning", MEMBER, false, [[true], []], 'keyboard'],
+    ])('takes the focus back, and then gives it to its button: %s', async (_name, key, startsWide, rounds, closing) => {
+      function findSheet(): HTMLElement | undefined {
+        return [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find((dialog) => {
+          return [...dialog.querySelectorAll('h2, button')].some(({ textContent }) => {
+            return textContent === i18n.t(key)
+          }) && !dialog.querySelector(`button[aria-label="${i18n.t(key)}"]`)
+        })
+      }
+
+      function findOpener(): HTMLElement | null {
+        return document.querySelector(`button[aria-label="${i18n.t(key)}"]`)
+      }
+
+      await openAt('/connected/lobby', { party: true, phase: 'Matchmaking', wide: startsWide })
+
+      if (key !== MEMBER) {
+        await act(async () => {
+          useUiStore.getState().setSocialOpen(true)
+        })
+        await settle(400)
+      }
+
+      await act(async () => {
+        findOpener()?.focus()
+        findOpener()?.click()
+      })
+      await settle(400)
+
+      for (const turns of rounds) {
+        // eslint-disable-next-line no-await-in-loop -- One after the other
+        await interrupt(turns)
+        expect(findSheet()?.contains(document.activeElement)).toBe(true)
+        expect(readHidden()).toBeNull()
+      }
+
+      if (closing === 'click') {
+        await act(async () => {
+          findSheet()?.querySelector<HTMLElement>(`button[aria-label="${i18n.t('common.back')}"]`)?.click()
+        })
+        await settle(400)
+      } else {
+        await pressEscape()
+      }
+
+      expect(findSheet()).toBeUndefined()
+      expect(useUiStore.getState().isSocialOpen).toBe(key !== MEMBER)
+      expect(document.activeElement).toBe(findOpener())
+      expect(readHidden()).toBeNull()
+    })
+
+    test.each<[string, boolean, 'click' | 'keyboard']>([
+      ['Social', false, 'keyboard'],
+      ['Social', false, 'click'],
+      ['a chat', true, 'keyboard'],
+    ])("the lobby's takes it as the phone turns upright, and %s opens once it closes", async (_name, hasChat, closing) => {
+      await openAt('/connected/lobby', { party: true, phase: 'Matchmaking' })
+      await act(async () => {
+        findSocialButton()?.focus()
+        findSocialButton()?.click()
+      })
+      await settle(400)
+
+      if (hasChat) {
+        await openChat(AHRI.id)
+        await write('one sec')
+      }
+
+      await resize(true)
+      await openMemberSheet()
+      await interrupt([false])
+      await expectOnlyMemberSheet()
+      await closeMemberSheet(closing)
+      await expectSocial(hasChat)
+      await pressEscape()
+
+      if (hasChat) {
+        await expectSocial(false)
+        await pressEscape()
+      }
+
+      expect(useUiStore.getState().isSocialOpen).toBe(false)
+      expect(document.activeElement?.closest('main')).not.toBeNull()
+      expect(readHidden()).toBeNull()
+    })
+
+    test('a chat turned and back gives it to Social', async () => {
+      await openAt('/connected/lobby', { phase: 'Matchmaking' })
+      await openChat(AHRI.id)
+      await settle(400)
+      await interrupt([true, false])
+      expect(readField().closest('[role="dialog"]')?.contains(document.activeElement)).toBe(true)
+      await pressEscape()
+      expect(useUiStore.getState()).toMatchObject({ isSocialOpen: true, openChat: { open: false } })
+      expect(findSearch()?.closest('[role="dialog"]')?.contains(document.activeElement)).toBe(true)
+      expect(readHidden()).toBeNull()
+    })
+  })
+
+  // From Social's own button, without a notice
+  test.each<[string, boolean, 'click' | 'keyboard']>([
+    ['Social', false, 'keyboard'],
+    ['Social', false, 'click'],
+    ['a chat', true, 'keyboard'],
+    ['a chat', true, 'click'],
+  ])("the lobby's sheet stays alone as the window narrows, and %s opens once it closes", async (_name, hasChat, closing) => {
+    await openAt('/connected/lobby', { party: true, phase: 'Lobby' })
+    await act(async () => {
+      findSocialButton()?.focus()
+      findSocialButton()?.click()
+    })
+    await settle(400)
+
+    if (hasChat) {
+      await openChat(AHRI.id)
+      await write('one sec')
+    }
+
+    await resize(true)
+    await openMemberSheet()
+
+    for (const wide of [false, true, false]) {
+      // eslint-disable-next-line no-await-in-loop -- One turn after the other
+      await resize(wide)
+    }
+
+    await expectOnlyMemberSheet()
+    expect(history.location.state.socialLevel ?? 0).toBe(0)
+    await closeMemberSheet(closing)
+    await expectSocial(hasChat)
+    await goBack()
+    expect(useUiStore.getState()).toMatchObject({ isSocialOpen: hasChat, openChat: { open: false } })
+    expect(history.location.pathname).toBe('/connected/lobby')
+  })
+
+  const ACCEPT: [string, string] = ['readyCheck.accept', LcuPaths.matchmaking.readyCheckAccept]
+  const DECLINE: [string, string] = ['readyCheck.decline', LcuPaths.matchmaking.readyCheckDecline]
+
+  function findAnswer(key: string): HTMLButtonElement | undefined {
+    return [...document.querySelectorAll('button')].find(({ textContent }) => {
+      return textContent === i18n.t(key)
+    })
+  }
+
+  function createReadyCheck(timer: number, { playerResponse = 'None', state = 'InProgress' } = {}) {
+    return { playerResponse, state, timer }
+  }
+
+  function isReady(key: string): boolean {
+    const answer = findAnswer(key)
+
+    return answer?.disabled === false && answer.getAttribute('aria-disabled') !== 'true'
+  }
+
+  // As the browser does with the button that has the focus
+  async function pressEnter(): Promise<void> {
+    const focused = document.activeElement
+
+    if (focused instanceof HTMLButtonElement && !focused.closest('[inert]')) {
+      await act(async () => {
+        focused.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }))
+        focused.click()
+      })
+    }
+
+    await settle(400)
+  }
+
+  async function openMatch(open: string, wide: boolean, key: string, timer = 3): Promise<{ readPosts: () => string[] }> {
+    await openAt('/connected/lobby', { party: true, phase: 'Matchmaking', wide })
+
+    if (open === 'a chat') {
+      await openChat(AHRI.id)
+      await write('one sec')
+    } else if (open === "the lobby's sheet") {
+      await openMemberSheet()
+    } else if (open !== 'nothing') {
+      await act(async () => {
+        useUiStore.getState().setSocialOpen(true)
+      })
+      await settle(400)
+    }
+
+    if (open === "Social's sheet") {
+      await act(async () => {
+        document.querySelector<HTMLElement>(`button[aria-label="${i18n.t('social.options.title')}"]`)?.click()
+      })
+    }
+
+    await settle(400)
+    await emit(LcuPaths.matchmaking.readyCheck, createReadyCheck(timer))
+    await emit(LcuPaths.gameflow.phase, 'ReadyCheck')
+    await settle(400)
+    act(() => {
+      findAnswer(key)?.focus()
+    })
+
+    const sent = vi.spyOn(transport, 'request')
+
+    return {
+      readPosts: () => {
+        return sent.mock.calls.flatMap(([to, method]) => {
+          return method === 'POST' ? [to] : []
+        })
+      },
+    }
+  }
+
+  // With the keyboard, from wherever it was
+  async function choose(key: string): Promise<void> {
+    act(() => {
+      findAnswer(key)?.focus()
+    })
+    await pressEnter()
+  }
+
+  describe.each([
+    ['as the app opens', false],
+    ['after a drop', true],
+  ])('read %s', (_when, drops) => {
+    test.each<[string, number, [string, string]]>([
+      ['before an event', 100, ACCEPT],
+      ['before an event', 100, DECLINE],
+      ['after a newer event', 900, ACCEPT],
+      ['after a newer event', 900, DECLINE],
+    ])('%s (%i ms), keeps the button chosen and answers once: %s', async (_order, delay, [key, path]) => {
+      if (drops) {
+        await openMatch('nothing', false, key)
+        loseConnection()
+        await settle(100)
+        delays.set(LcuPaths.matchmaking.readyCheck, delay)
+        await reconnect()
+        await settle(200)
+      } else {
+        transport.mockReadyCheck(createReadyCheck(3))
+        delays.set(LcuPaths.matchmaking.readyCheck, delay)
+        await openAt('/connected/lobby')
+        await settle(200)
+      }
+
+      // The read already took 3
+      await emit(LcuPaths.matchmaking.readyCheck, createReadyCheck(5.1))
+      await settle(200)
+
+      const answer = findAnswer(key)
+
+      act(() => {
+        answer?.focus()
+      })
+      await settle(700)
+      expect(queryClient.getQueryData(readyCheckDescriptor.queryKey)).toMatchObject({ timer: 5.1 })
+      await emit(LcuPaths.matchmaking.readyCheck, createReadyCheck(5.9))
+      expect(findAnswer(key)).toBe(answer)
+      expect(document.activeElement).toBe(answer)
+
+      const sent = vi.spyOn(transport, 'request').mockClear()
+
+      await act(async () => {
+        answer?.click()
+      })
+      // Without reading it first
+      expect(
+        sent.mock.calls.find(([to]) => {
+          return to.startsWith(LcuPaths.matchmaking.readyCheck)
+        }),
+      ).toEqual([path, 'POST', undefined])
+      await settle(100)
+      expect(
+        sent.mock.calls.filter(([, method]) => {
+          return method === 'POST'
+        }),
+      ).toHaveLength(1)
+    })
+  })
+
+  test.each([ACCEPT, DECLINE])('turned without a drop, the phone keeps the button chosen: %s', async (key, path) => {
+    const { readPosts } = await openMatch('Social', false, key)
+    const answer = findAnswer(key)
+
+    for (const wide of [true, false]) {
+      // eslint-disable-next-line no-await-in-loop -- One turn after the other
+      await resize(wide)
+      // eslint-disable-next-line no-await-in-loop -- One after the other
+      await emit(LcuPaths.matchmaking.readyCheck, createReadyCheck(wide ? 4 : 5))
+      expect(document.activeElement).toBe(answer)
+    }
+
+    await pressEnter()
+    expect(readPosts()).toEqual([path])
+  })
+
+  test('answered with the phone offline, it is not sent once it is back', async () => {
+    const { readPosts } = await openMatch('nothing', false, ACCEPT[0])
+
+    act(() => {
+      onlineManager.setOnline(false)
+    })
+    transport.request = () => {
+      return Promise.reject(new Error('disconnected'))
+    }
+    await choose(ACCEPT[0])
+
+    const before = vi.fn(transport.request)
+
+    transport.request = before
+    await act(async () => {
+      onlineManager.setOnline(true)
+    })
+    await settle(200)
+    expect(
+      before.mock.calls.filter(([, method]) => {
+        return method === 'POST'
+      }),
+    ).toEqual([])
+    expect(readPosts()).toEqual([])
+  })
+
+  describe('and the connection drops', () => {
+    test.each<[string, boolean, boolean[], [string, string]]>([
+      ['nothing', false, [], ACCEPT],
+      ['Social', false, [], ACCEPT],
+      ['Social', true, [], DECLINE],
+      ['Social', false, [true], DECLINE],
+      ['Social', true, [false], ACCEPT],
+      ['a chat', false, [], DECLINE],
+      ['a chat', true, [], ACCEPT],
+      ['a chat', false, [true, false], ACCEPT],
+      ['a chat', true, [false], DECLINE],
+      ["Social's sheet", false, [], ACCEPT],
+      ["Social's sheet", true, [], DECLINE],
+      ["Social's sheet", false, [true], ACCEPT],
+      ["Social's sheet", true, [false], DECLINE],
+      ["the lobby's sheet", false, [], DECLINE],
+      ["the lobby's sheet", true, [], ACCEPT],
+      ["the lobby's sheet", false, [true], ACCEPT],
+      ["the lobby's sheet", true, [false], DECLINE],
+    ])('it asks for the answer anew once it is back, over %s (wide: %s, turns: %j)', async (open, wide, turns, [key, path]) => {
+      const { readPosts } = await openMatch(open, wide, key)
+      const answer = findAnswer(key)
+
+      loseConnection()
+      await settle(400)
+
+      for (const isWideNow of turns) {
+        // eslint-disable-next-line no-await-in-loop -- One turn after the other
+        await resize(isWideNow)
+      }
+
+      expect(answer?.closest('[inert]')).not.toBeNull()
+      await reconnect()
+      await settle(400)
+      // The match may be another: the keyboard stays in the notice, on neither answer
+      expect(document.activeElement).toBe(findDialog())
+      expect(readHidden()).toBeNull()
+      await pressEnter()
+      expect(readPosts()).toEqual([])
+      expect(findAnswer(key)).toBe(answer)
+      expect(isReady(key)).toBe(true)
+      await choose(key)
+      expect(readPosts()).toEqual([path])
+
+      // It gives the focus back to what's under it
+      await emit(LcuPaths.gameflow.phase, 'Lobby')
+      await settle(400)
+
+      if (open !== 'nothing' && !(turns.at(-1) ?? wide)) {
+        expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull()
+      }
+
+      expect(readHidden()).toBeNull()
+      expect(readPosts()).toEqual([path])
+    })
+
+    test.each<[string, unknown]>([
+      ['is out of time', { playerResponse: 'None', state: 'InProgress', timer: 11 }],
+      ['was accepted on the PC', { playerResponse: 'Accepted', state: 'InProgress', timer: 4 }],
+      ['is another one', { playerResponse: 'None', state: 'InProgress', timer: 1 }],
+    ])('Enter answers nothing once the match %s', async (_name, readyCheck) => {
+      const { readPosts } = await openMatch('Social', false, ACCEPT[0])
+      const dialog = findDialog()
+
+      loseConnection()
+      await settle(400)
+      transport.setState(LcuPaths.matchmaking.readyCheck, readyCheck)
+      await reconnect()
+      await settle(400)
+      expect(findDialog()).toBe(dialog)
+      // Nothing behind it either
+      expect(document.activeElement?.closest('button')).toBeNull()
+      expect(readHidden()).toBeNull()
+      await pressEnter()
+      expect(readPosts()).toEqual([])
+    })
+
+    test('accepted on the PC meanwhile, it can still be declined', async () => {
+      const { readPosts } = await openMatch('nothing', false, DECLINE[0])
+
+      loseConnection()
+      transport.setState(LcuPaths.matchmaking.readyCheck, createReadyCheck(4, { playerResponse: 'Accepted' }))
+      await reconnect()
+      await settle(400)
+      await pressEnter()
+      expect(readPosts()).toEqual([])
+      await choose(DECLINE[0])
+      expect(readPosts()).toEqual([DECLINE[1]])
+    })
+
+    test.each<[string, [string, string], 'click' | 'keyboard' | 'space' | 'touch']>([
+      ['read', ACCEPT, 'click'],
+      ['read', DECLINE, 'keyboard'],
+      ['told', ACCEPT, 'keyboard'],
+      ['told', DECLINE, 'click'],
+      ['read', DECLINE, 'touch'],
+      ['told', ACCEPT, 'touch'],
+      ['told', DECLINE, 'space'],
+    ])('until it is %s again, no answer leaves, then or later: %s, %s', async (how, [key, path], press) => {
+      const { readPosts } = await openMatch('nothing', false, key)
+      const answer = findAnswer(key)
+
+      loseConnection()
+      await settle(400)
+      delays.set(LcuPaths.matchmaking.readyCheck, how === 'read' ? 600 : 5000)
+      // Another match, that a drop hides
+      transport.setState(LcuPaths.matchmaking.readyCheck, createReadyCheck(1))
+      await reconnect()
+      await settle(200)
+
+      act(() => {
+        answer?.focus()
+      })
+
+      if (press === 'touch') {
+        act(() => {
+          answer?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
+        })
+      } else if (press === 'space') {
+        act(() => {
+          answer?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: ' ' }))
+        })
+      } else {
+        await act(async () => {
+          answer?.click()
+        })
+      }
+
+      expect(readPosts()).toEqual([])
+      expect(findDialog()?.querySelector('[role="progressbar"]')?.getAttribute('aria-label')).toBe('Updating...')
+      expect([isReady(ACCEPT[0]), isReady(DECLINE[0])]).toEqual([false, false])
+      // Within reach of the keyboard
+      expect(answer?.disabled).toBe(false)
+
+      if (how === 'told') {
+        await emit(LcuPaths.matchmaking.readyCheck, createReadyCheck(1))
+      } else {
+        await settle(500)
+      }
+
+      expect(findDialog()?.querySelector('[role="progressbar"]')).toBeNull()
+      expect(isReady(key)).toBe(true)
+      expect(document.activeElement).toBe(findDialog())
+
+      // Let go now
+      if (press === 'touch') {
+        await act(async () => {
+          answer?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+        })
+      } else {
+        await pressEnter()
+      }
+
+      await settle(200)
+      expect(readPosts()).toEqual([])
+
+      if (press === 'click') {
+        await act(async () => {
+          answer?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
+          answer?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+        })
+      } else {
+        await choose(key)
+      }
+
+      await settle(100)
+      expect(readPosts()).toEqual([path])
+    })
+
+    test("what says it's updating takes no room, with the mode's icon or while the maps are still being read", async () => {
+      const icon = '/lol-game-data/assets/icon.png'
+
+      transport.setState(LcuPaths.lobby.lobby, { gameConfig: { queueId: 450 }, localMember: {}, members: [] })
+      transport.setState(LcuPaths.gameQueues.queues, [
+        { category: 'PvP', description: 'ARAM', gameMode: 'ARAM', id: 450, mapId: 12, queueAvailability: 'Available' },
+      ])
+      transport.setState(LcuPaths.maps.maps, [{ assets: { 'game-select-icon-active': icon }, gameMode: 'ARAM', id: 12 }])
+      delays.set(LcuPaths.maps.maps, 60_000)
+      await openMatch('nothing', false, ACCEPT[0])
+
+      const readRing = () => {
+        const ring = findDialog()?.querySelector('svg')?.parentElement
+
+        return [...(ring?.children ?? [])].slice(1)
+      }
+
+      for (const hasIcon of [false, true]) {
+        const atRest = readRing()
+
+        expect(atRest).toHaveLength(hasIcon ? 2 : 1)
+        expect(Boolean(findDialog()?.querySelector('img'))).toBe(hasIcon)
+        loseConnection()
+        delays.set(LcuPaths.matchmaking.readyCheck, 5000)
+        // eslint-disable-next-line no-await-in-loop -- One after the other
+        await reconnect()
+
+        // Beside the text, with nothing else in the ring's column
+        const loader = findDialog()?.querySelector('[role="progressbar"]')
+
+        expect(readRing()).toEqual(atRest)
+        expect(loader?.parentElement).toBe(atRest[0])
+
+        delays.set(LcuPaths.maps.maps, 0)
+        // eslint-disable-next-line no-await-in-loop -- One after the other
+        await emit(LcuPaths.matchmaking.readyCheck, createReadyCheck(4))
+        expect(findDialog()?.querySelector('[role="progressbar"]')).toBeNull()
+        expect(readRing()).toEqual(atRest)
+
+        if (!hasIcon) {
+          // The next connection reads them
+          loseConnection()
+          // As the transport does with what was on its way
+          transport.cancelPending()
+          // eslint-disable-next-line no-await-in-loop -- One after the other
+          await settle(60)
+          // eslint-disable-next-line no-await-in-loop -- One after the other
+          await reconnect()
+          // eslint-disable-next-line no-await-in-loop -- One after the other
+          await emit(LcuPaths.matchmaking.readyCheck, createReadyCheck(5))
+        }
+      }
+    })
+
+    test.each<[string, number, number, [string, string]]>([
+      ['Enter', 0, 0, ACCEPT],
+      ['a tap', 0, 0, DECLINE],
+      ['Enter', 1500, 0, DECLINE],
+      ['a tap', 0, 700, ACCEPT],
+    ])(
+      'the notice closed with %s, the match comes back on neither answer (read in %i ms, its phase in %i): %s',
+      async (closing, readDelay, phaseDelay, [key, path]) => {
+        const { readPosts } = await openMatch('nothing', false, ACCEPT[0])
+
+        loseConnection()
+        await settle(400)
+
+        if (closing === 'Enter') {
+          expect(document.activeElement?.textContent).toBe(i18n.t('common.close'))
+          await pressEnter()
+        } else {
+          await closeLostModal()
+        }
+
+        // It goes with everything else the client had said
+        expect(findDialog()).toBeFalsy()
+        delays.set(LcuPaths.matchmaking.readyCheck, readDelay)
+        delays.set(LcuPaths.gameflow.phase, phaseDelay)
+        transport.setState(LcuPaths.matchmaking.readyCheck, createReadyCheck(1))
+        await reconnect()
+        await settle(Math.max(readDelay, phaseDelay) + 400)
+        expect(findDialog()).toBeTruthy()
+        await pressEnter()
+        expect(readPosts()).toEqual([])
+        expect(document.activeElement).toBe(findDialog())
+        await choose(key)
+        expect(readPosts()).toEqual([path])
+      },
+    )
+
+    test('the notice closed and that match gone, or without one, the next opens on Accept', async () => {
+      await openMatch('nothing', false, ACCEPT[0])
+      loseConnection()
+      await settle(400)
+      await closeLostModal()
+      transport.mockReadyCheck(null)
+      transport.mockGameflowPhase('Matchmaking')
+      await reconnect()
+      await settle(400)
+
+      /* eslint-disable no-await-in-loop -- One after the other */
+      for (const loses of [false, true]) {
+        if (loses) {
+          await emit(LcuPaths.matchmaking.readyCheck, null, 404)
+          await emit(LcuPaths.gameflow.phase, 'Matchmaking')
+          await settle(400)
+          loseConnection()
+          await settle(400)
+          await closeLostModal()
+          await reconnect()
+          await settle(400)
+        }
+
+        expect(findDialog()).toBeFalsy()
+        await emit(LcuPaths.matchmaking.readyCheck, createReadyCheck(1))
+        await emit(LcuPaths.gameflow.phase, 'ReadyCheck')
+        await settle(400)
+        expect(document.activeElement).toBe(findAnswer(ACCEPT[0]))
+      }
+      /* eslint-enable no-await-in-loop */
+    })
+
+    test('part of it, or what it was before, confirms nothing', async () => {
+      const { readPosts } = await openMatch('nothing', false, ACCEPT[0])
+
+      loseConnection()
+      // The old connection's last words
+      await emit(LcuPaths.matchmaking.readyCheck, createReadyCheck(3))
+      delays.set(LcuPaths.matchmaking.readyCheck, 5000)
+      await reconnect()
+
+      for (const readyCheck of [{ timer: 4 }, { state: 'InProgress', timer: 4 }, createReadyCheck(4, { state: 'StrangerNotReady' })]) {
+        // eslint-disable-next-line no-await-in-loop -- One after the other
+        await emit(LcuPaths.matchmaking.readyCheck, readyCheck)
+        expect(isReady(ACCEPT[0])).toBe(false)
+        // eslint-disable-next-line no-await-in-loop -- One after the other
+        await choose(ACCEPT[0])
+      }
+
+      expect(readPosts()).toEqual([])
+      await emit(LcuPaths.matchmaking.readyCheck, createReadyCheck(5))
+      expect(isReady(ACCEPT[0])).toBe(true)
+
+      // Lost again, it's old again
+      loseConnection()
+      await reconnect()
+      await settle(100)
+      expect(isReady(ACCEPT[0])).toBe(false)
+      await choose(ACCEPT[0])
+      expect(readPosts()).toEqual([])
+    })
+
+    test('a read that fails waits for the next event, and a match nobody tells of goes away', { timeout: 10_000 }, async () => {
+      const { readPosts } = await openMatch('nothing', false, ACCEPT[0], 10)
+      const { request } = transport
+
+      transport.request = (path, method, body) => {
+        return path === LcuPaths.matchmaking.readyCheck ? Promise.reject(new Error('timeout')) : request(path, method, body)
+      }
+      loseConnection()
+      await settle(1200)
+      await reconnect()
+      await settle(1000)
+      expect(findDialog()).not.toBeNull()
+      await settle(2500)
+      expect(findDialog()).toBeNull()
+      expect(document.querySelector('main')?.closest('[inert]')).toBeNull()
+
+      await emit(LcuPaths.matchmaking.readyCheck, createReadyCheck(1))
+      await settle(400)
+      expect(findDialog()).not.toBeNull()
+      await choose(ACCEPT[0])
+      expect(readPosts()).toEqual([ACCEPT[1]])
+    })
+
+    test('another match at the same second starts its own countdown', async () => {
+      const { readPosts } = await openMatch('nothing', false, ACCEPT[0], 9)
+
+      loseConnection()
+      await settle(2200)
+      expect(findAnswer(ACCEPT[0])?.disabled).toBe(true)
+      await reconnect()
+      await settle(200)
+      expect(isReady(ACCEPT[0])).toBe(true)
+      await choose(ACCEPT[0])
+      expect(readPosts()).toEqual([ACCEPT[1]])
+    })
+
+    test('and time runs out meanwhile, the focus goes to the match, not to its button', async () => {
+      const { readPosts } = await openMatch('Social', false, ACCEPT[0], 10)
+
+      loseConnection()
+      await settle(1200)
+      expect(findAnswer(ACCEPT[0])?.disabled).toBe(true)
+      transport.setState(LcuPaths.matchmaking.readyCheck, createReadyCheck(11))
+      await reconnect()
+      await settle(400)
+      expect(document.activeElement).toBe(findDialog())
+      await pressEnter()
+      expect(readPosts()).toEqual([])
+    })
+
+    test('and the notice is closed with a chat open, the focus goes to Social', async () => {
+      await openAt('/connected/lobby', { party: true, phase: 'Lobby' })
+      await act(async () => {
+        findSocialButton()?.focus()
+        findSocialButton()?.click()
+      })
+      await settle(400)
+
+      const row = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(({ textContent }) => {
+        return textContent.includes(AHRI.gameName)
+      })
+
+      // With the keyboard
+      await act(async () => {
+        row?.focus()
+        row?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }))
+        row?.click()
+      })
+      await settle(400)
+      act(() => {
+        readField().focus()
+      })
+      loseConnection()
+      await settle(400)
+      await closeLostModal()
+      expect(useUiStore.getState()).toMatchObject({ isSocialOpen: true, openChat: { open: false } })
+      expect(findSearch()?.closest('[role="dialog"]')?.contains(document.activeElement)).toBe(true)
+      expect(readHidden()).toBeNull()
+    })
+  })
+
+  test.each([false, true])('is blocked by a lost connection, and back once it is over (wide: %s)', async (wide) => {
+    await openAt('/connected/lobby', { phase: 'Matchmaking', wide })
+    await openChat(AHRI.id)
+    await emit(LcuPaths.matchmaking.readyCheck, { playerResponse: 'None', state: 'InProgress', timer: 1 })
+    await emit(LcuPaths.gameflow.phase, 'ReadyCheck')
+    await settle(400)
+
+    const dialog = findDialog()
+
+    loseConnection()
+    await settle(400)
+    await resize(!wide)
+
+    const notice = [...document.querySelectorAll('[role="alertdialog"]')].find((each) => {
+      return each !== dialog
+    })
+
+    expect(notice?.closest('[inert], [aria-hidden="true"]')).toBeNull()
+    expect(notice?.contains(document.activeElement)).toBe(true)
+    expect(dialog?.closest('[inert]')).not.toBeNull()
+
+    await reconnect()
+    await settle(400)
+    expect(findDialog()).toBe(dialog)
+    expect(dialog?.closest('[inert], [aria-hidden="true"]')).toBeNull()
+    expect(findSearch()?.closest('[inert]')).not.toBeNull()
   })
 })
 

@@ -9,6 +9,8 @@ import { create, keyframes, props } from '@stylexjs/stylex'
 import { Crown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
+
 import { getPartySlots } from './lobby-party-utils'
 import { LobbyQuickPlaySlots } from './lobby-quick-play-slots'
 import { LobbyRoleTile } from './lobby-role-tile'
@@ -41,6 +43,7 @@ export function LobbyParty({
   size,
 }: LobbyPartyProps) {
   const { t } = useTranslation()
+  const isDocked = useSocialDocked()
   const [pickedId, setPickedId] = useState<SummonerId | null>(null)
   const slots = getPartySlots(members, size)
   const pickedSlot = slots.findIndex((slot) => {
@@ -85,65 +88,67 @@ export function LobbyParty({
         </div>
       ) : null}
 
-      <ul {...props(styles.row, styles.offset(-(focusedSlot * SLOT_STEP + AVATAR_SIZE / 2)))}>
-        {slots.map((member, index) => {
-          if (!member) {
+      <div {...props(styles.carousel, isDocked && styles.carouselFaded)}>
+        <ul {...props(styles.row, styles.offset(-(focusedSlot * SLOT_STEP + AVATAR_SIZE / 2)))}>
+          {slots.map((member, index) => {
+            if (!member) {
+              return (
+                <li key={`invite-${index}`} {...props(styles.slot)}>
+                  {/* Figma "Contador": a searching party takes nobody else, so its free places close to a plain ring */}
+                  {queueStatus ? (
+                    <span aria-hidden {...props(styles.closedSlot)} />
+                  ) : (
+                    <EmptySlot
+                      aria-label={t('lobby.invitePlayer')}
+                      disabled={!canInvite}
+                      icon={<Icon name="add" />}
+                      variant="friend"
+                      onClick={onInvite}
+                    />
+                  )}
+                </li>
+              )
+            }
+
+            const isFocused = index === focusedSlot
+            const opensMenu = isFocused && !member.isLocalMember && onOpenMember !== undefined
+
             return (
-              <li key={`invite-${index}`} {...props(styles.slot)}>
-                {/* Figma "Contador": a searching party takes nobody else, so its free places close to a plain ring */}
-                {queueStatus ? (
-                  <span aria-hidden {...props(styles.closedSlot)} />
-                ) : (
-                  <EmptySlot
-                    aria-label={t('lobby.invitePlayer')}
-                    disabled={!canInvite}
-                    icon={<Icon name="add" />}
-                    variant="friend"
-                    onClick={onInvite}
-                  />
-                )}
+              <li key={member.summonerId} {...props(styles.slot)}>
+                <button
+                  aria-haspopup={opensMenu ? 'dialog' : undefined}
+                  aria-label={member.isLeader ? `${member.displayName}, ${t('lobby.owner')}` : member.displayName}
+                  aria-pressed={isFocused}
+                  type="button"
+                  onClick={() => {
+                    if (opensMenu && onOpenMember) {
+                      onOpenMember(member)
+
+                      return
+                    }
+
+                    setPickedId(member.summonerId)
+                  }}
+                  {...props(styles.member)}
+                >
+                  <Avatar image={member.iconUrl ?? undefined} name={member.displayName} size="large" />
+                </button>
+
+                {member.isLeader ? (
+                  <Crown aria-hidden {...props(styles.crown, styles.slotCrown, isFocused && styles.hidden)} />
+                ) : null}
+
+                {/* As in the client, a Swift Play party marks who is ready over their avatar */}
+                {quickPlay && member.isQuickPlayReady && members.length > 1 ? (
+                  <span role="img" aria-label={t('lobby.quickPlay.isReady')} {...props(styles.ready)}>
+                    <Icon name="checkmark" size={20} />
+                  </span>
+                ) : null}
               </li>
             )
-          }
-
-          const isFocused = index === focusedSlot
-          const opensMenu = isFocused && !member.isLocalMember && onOpenMember !== undefined
-
-          return (
-            <li key={member.summonerId} {...props(styles.slot)}>
-              <button
-                aria-haspopup={opensMenu ? 'dialog' : undefined}
-                aria-label={member.isLeader ? `${member.displayName}, ${t('lobby.owner')}` : member.displayName}
-                aria-pressed={isFocused}
-                type="button"
-                onClick={() => {
-                  if (opensMenu && onOpenMember) {
-                    onOpenMember(member)
-
-                    return
-                  }
-
-                  setPickedId(member.summonerId)
-                }}
-                {...props(styles.member)}
-              >
-                <Avatar image={member.iconUrl ?? undefined} name={member.displayName} size="large" />
-              </button>
-
-              {member.isLeader ? (
-                <Crown aria-hidden {...props(styles.crown, styles.slotCrown, isFocused && styles.hidden)} />
-              ) : null}
-
-              {/* As in the client, a Swift Play party marks who is ready over their avatar */}
-              {quickPlay && member.isQuickPlayReady && members.length > 1 ? (
-                <span role="img" aria-label={t('lobby.quickPlay.isReady')} {...props(styles.ready)}>
-                  <Icon name="checkmark" size={20} />
-                </span>
-              ) : null}
-            </li>
-          )
-        })}
-      </ul>
+          })}
+        </ul>
+      </div>
 
       {focused ? (
         <div key={focused.summonerId} {...props(styles.details)}>
@@ -225,6 +230,17 @@ const styles = create({
     marginBlockStart: 'clamp(12px, 8dvh - 41px, 32px)',
     position: 'relative',
     width: 252,
+  },
+  carousel: {
+    alignSelf: 'stretch',
+    flexShrink: 0,
+  },
+  // Beside Social the column ends before the window does, which would cut the outer avatars in half: they fade out
+  // Instead. Room above and below for the ready check and the crown
+  carouselFaded: {
+    marginBlock: -28,
+    maskImage: 'linear-gradient(90deg, transparent, black 56px, black calc(100% - 56px), transparent)',
+    paddingBlock: 28,
   },
   closedSlot: {
     animationDuration: '200ms',
@@ -338,7 +354,6 @@ const styles = create({
   },
   // Starts at the screen's center; the offset slides the focused slot onto it
   row: {
-    alignSelf: 'flex-start',
     display: 'flex',
     flexShrink: 0,
     gap: SLOT_STEP - AVATAR_SIZE,

@@ -5,6 +5,7 @@ import { create, props } from '@stylexjs/stylex'
 
 import { useOverlayContainer } from '../overlay-container'
 import { text } from '../text'
+import { toastBox } from '../toast-foot'
 import { color } from '../tokens/color.stylex'
 
 import { Button } from './button'
@@ -24,7 +25,8 @@ export function ToastProvider({
   children: ReactNode
   // Accessible name of every toast's close button
   closeLabel: string
-  // The viewport sits 24px above the bottom; screens with bottom actions lift it with this, and it glides between lifts
+  // The viewport sits 24px above the bottom, or 16 over a sheet's footer; screens with bottom actions lift it with this,
+  // And it glides between lifts, unless what it's over is moving it (toast-foot.ts)
   style?: StyleXStyles
 }) {
   const container = useOverlayContainer()
@@ -53,6 +55,8 @@ function ToastList({ closeLabel }: { closeLabel: string }) {
     return (
       <Toast.Root
         key={toast.id}
+        // Not one on its way out, nor under a newer one: their heights would add up
+        ref={toast.transitionStatus === 'ending' || toast.limited === true ? undefined : toastBox}
         swipeDirection={buttons ? [] : undefined}
         toast={toast}
         {...props(styles.toast, bars[type], (toast.transitionStatus !== undefined || toast.limited === true) && styles.hidden)}
@@ -143,11 +147,12 @@ const styles = create({
     transitionTimingFunction: 'ease-out',
   },
   viewport: {
-    bottom: 'calc(24px + env(safe-area-inset-bottom))',
+    // The sheet's footer already takes in the safe area
+    bottom: 'max(24px + env(safe-area-inset-bottom), var(--toast-sheet-foot, 0px) + 16px)',
     insetInline: 0,
     marginInline: 'auto',
     position: 'fixed',
-    transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
+    transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: 'var(--toast-glide, 200ms)' },
     transitionProperty: 'bottom',
     transitionTimingFunction: 'ease-out',
     width: 'min(364px, 100% - 48px)',

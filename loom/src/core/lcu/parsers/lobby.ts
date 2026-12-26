@@ -469,9 +469,13 @@ export function readQuickPlayPerks(perks: string): QuickPlayPerks | null {
   }
 }
 
-// The keystone, the first of the page's perks
+// The keystone, the first of the page's perks; a page without one has nothing there, or no rune's id
+export function readKeystone([keystoneId = 0]: readonly number[]): number | null {
+  return Number.isInteger(keystoneId) && keystoneId > 0 ? keystoneId : null
+}
+
 export function readQuickPlayKeystone(perks: string): number | null {
-  return readQuickPlayPerks(perks)?.perkIds[0] ?? null
+  return readKeystone(readQuickPlayPerks(perks)?.perkIds ?? [])
 }
 
 export function parseScarcePositions(content: unknown): LobbyRole[] {

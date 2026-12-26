@@ -10,7 +10,7 @@ import {
   LcuPaths,
   type LcuQuickplayPlayerSlotsBody,
 } from '@shoma/protocol-contract'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { hashKey, type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { debugError, debugLog } from '@/core/debug'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
@@ -63,7 +63,22 @@ const lobbyInvalidationKeys = [
   invitesDescriptor.queryKey,
 ] as const
 
-function useLcuMutation<TVariables = void>(config: LcuMutationConfig<TVariables>) {
+function useLcuMutation<TVariables = void>(
+  // 'always' for a write checked as it leaves: with the phone offline it fails, instead of leaving later
+  config: LcuMutationConfig<TVariables> & {
+    // For a write that also fails when what it's for is gone, or that may have gone through all the same
+    invalidatesOnError?: boolean
+    // Asked right before it's sent; it fails when not
+    isWanted?: () => boolean
+    mutationKey?: readonly string[]
+    networkMode?: 'always'
+    // Done as the client takes it, without waiting for what it invalidates to be read again
+    skipsReads?: boolean
+    // What's being read as it's answered may be from before it: read anew, even what nothing has been read of yet, which
+    // Invalidating leaves to the read on its way
+    supersedesReads?: boolean
+  },
+) {
   const transport = useSharedLCUTransport()
   const queryClient = useQueryClient()
   const transportRef = useRef(transport)
@@ -71,6 +86,18 @@ function useLcuMutation<TVariables = void>(config: LcuMutationConfig<TVariables>
   useEffect(() => {
     transportRef.current = transport
   }, [transport])
+
+  async function invalidate() {
+    await Promise.all(
+      (config.invalidateKeys ?? []).map((key) => {
+        if (config.supersedesReads) {
+          void queryClient.cancelQueries({ queryKey: key })
+        }
+
+        return queryClient.invalidateQueries({ queryKey: key })
+      }),
+    )
+  }
 
   return useMutation<unknown, Error, TVariables>({
     mutationFn: async (variables: TVariables) => {
@@ -100,6 +127,10 @@ function useLcuMutation<TVariables = void>(config: LcuMutationConfig<TVariables>
         throw new Error('No transport')
       }
 
+      if (config.isWanted?.() === false) {
+        throw new Error(`LCU request no longer wanted: ${path}`)
+      }
+
       const result = await currentTransport.request(path, config.method, body)
 
       debugLog('[Mimic] LCU mutation response:', { content: result.content, path, status: result.status })
@@ -111,32 +142,40 @@ function useLcuMutation<TVariables = void>(config: LcuMutationConfig<TVariables>
 
       return result
     },
-    onSuccess: async () => {
-      if (config.invalidateKeys) {
-        await Promise.all(
-          config.invalidateKeys.map((key) => {
-            return queryClient.invalidateQueries({ queryKey: key })
-          }),
-        )
+    mutationKey: config.mutationKey,
+    networkMode: config.networkMode,
+    onError: () => {
+      if (config.invalidatesOnError) {
+        void invalidate()
       }
+    },
+    onSuccess: () => {
+      const reads = invalidate()
+
+      return config.skipsReads ? undefined : reads
     },
   })
 }
 
-export function useAcceptReadyCheck() {
+// Neither waits for the phone to be online again: it could answer another match
+export function useAcceptReadyCheck(isWanted?: () => boolean) {
   return useLcuMutation({
     invalidateKeys: [readyCheckDescriptor.queryKey, gameflowPhaseDescriptor.queryKey, queueSearchDescriptor.queryKey],
+    isWanted,
     kind: 'static-body',
     method: LcuHttpMethod.POST,
+    networkMode: 'always',
     path: LcuPaths.matchmaking.readyCheckAccept,
   })
 }
 
-export function useDeclineReadyCheck() {
+export function useDeclineReadyCheck(isWanted?: () => boolean) {
   return useLcuMutation({
     invalidateKeys: [readyCheckDescriptor.queryKey, gameflowPhaseDescriptor.queryKey, queueSearchDescriptor.queryKey],
+    isWanted,
     kind: 'static-body',
     method: LcuHttpMethod.POST,
+    networkMode: 'always',
     path: LcuPaths.matchmaking.readyCheckDecline,
   })
 }
@@ -245,11 +284,15 @@ export function useChangeRole() {
     invalidateKeys: [lobbySessionDescriptor.queryKey],
     kind: 'variables-to-body',
     method: LcuHttpMethod.PUT,
+    networkMode: 'always',
     path: LcuPaths.lobby.localMemberPositionPreferences,
   })
 }
 
 // Swift Play: both options at once, as the client sends them after any change
+// The last of these has the options the client was last sent, whichever screen sent them
+export const quickPlaySlotWritesKey = ['quick-play-slot-writes'] as const
+
 export function useSetQuickplayPlayerSlots() {
   return useLcuMutation<LcuQuickplayPlayerSlotsBody>({
     bodyFactory: (slots) => {
@@ -258,6 +301,8 @@ export function useSetQuickplayPlayerSlots() {
     invalidateKeys: [lobbySessionDescriptor.queryKey],
     kind: 'variables-to-body',
     method: LcuHttpMethod.PUT,
+    mutationKey: quickPlaySlotWritesKey,
+    networkMode: 'always',
     path: LcuPaths.lobby.localMemberPlayerSlots,
   })
 }
@@ -314,30 +359,61 @@ export function useCreateFriendGroup() {
   })
 }
 
-export function useSavePerkPage() {
+// Writes of the rune pages on their way, whichever screen sent them
+export const perkPageWritesKey = ['perk-page-writes'] as const
+export const currentPerkPageWritesKey = [...perkPageWritesKey, 'current'] as const
+
+export function useSavePerkPage({ skipsReads }: { skipsReads?: boolean } = {}) {
   return useLcuMutation<PerkPage>({
     bodyFactory: (page) => {
       return page
     },
     invalidateKeys: [perksPagesDescriptor.queryKey],
+    invalidatesOnError: true,
     kind: 'variables-to-path',
     method: LcuHttpMethod.PUT,
+    mutationKey: perkPageWritesKey,
+    networkMode: 'always',
     pathFactory: (page) => {
       return LcuPaths.perks.page(page.id)
     },
+    skipsReads,
+  })
+}
+
+// A page made the current one for a game
+export interface PerkPageUse {
+  gameId: number | null
+  pageId: number
+}
+
+// Those of it that failed since the last one the client took: each may have gone through all the same
+export function findFailedPerkPageUses(queryClient: QueryClient, use: PerkPageUse) {
+  const uses = queryClient.getMutationCache().findAll({ mutationKey: currentPerkPageWritesKey })
+  const lastTaken = uses.findLastIndex(({ state }) => {
+    return state.status === 'success'
+  })
+
+  return uses.slice(lastTaken + 1).filter(({ state }) => {
+    return state.status === 'error' && hashKey([state.variables]) === hashKey([use])
   })
 }
 
 // The page champ select takes into the game
-export function useSetCurrentPerkPage() {
-  return useLcuMutation<number>({
-    bodyFactory: (pageId) => {
+export function useSetCurrentPerkPage({ skipsReads }: { skipsReads?: boolean } = {}) {
+  return useLcuMutation<PerkPageUse>({
+    bodyFactory: ({ pageId }) => {
       return pageId
     },
     invalidateKeys: [perksCurrentPageDescriptor.queryKey, perksPagesDescriptor.queryKey],
+    invalidatesOnError: true,
     kind: 'variables-to-body',
     method: LcuHttpMethod.PUT,
+    mutationKey: currentPerkPageWritesKey,
+    networkMode: 'always',
     path: LcuPaths.perks.currentPage,
+    skipsReads,
+    supersedesReads: true,
   })
 }
 

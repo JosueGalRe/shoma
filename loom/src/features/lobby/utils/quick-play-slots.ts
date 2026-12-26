@@ -169,6 +169,32 @@ export function findSlotPerkPage(perks: string, pages: readonly PerkPage[]): Per
   })
 }
 
+// Whether the player's pages still have this one, with the same runes
+export function hasPerkPage(pages: readonly PerkPage[] | null, page: PerkPage): boolean {
+  return (
+    pages?.some((current) => {
+      return current.id === page.id && toSlotPerks(current) === toSlotPerks(page)
+    }) ?? false
+  )
+}
+
+// Whether the PC changed or deleted a page, by all the client has said of the pages since. Once its new runes are sent,
+// It says the old ones and then those, never back
+export function isPerkPageChanged(said: readonly (readonly PerkPage[] | null)[], page: PerkPage, sent?: PerkPage): boolean {
+  const kept = sent
+    ? said.findIndex((pages) => {
+        return hasPerkPage(pages, sent)
+      })
+    : said.length
+
+  return (
+    kept === -1 ||
+    said.some((pages, index) => {
+      return !hasPerkPage(pages, sent && index >= kept ? sent : page)
+    })
+  )
+}
+
 export interface QuickPlayAction {
   disabled: boolean
   // A member of a party readies up; the leader, or a player alone, finds the match

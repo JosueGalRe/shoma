@@ -361,7 +361,9 @@ const es = {
       rune: 'Runas',
       saveFailed: 'No se pudo guardar tu elección.',
       search: 'Buscar campeones',
+      searchSheet: 'Buscar',
       searchSkins: 'Buscar aspectos',
+      searchSuggestions: 'Sugerencias de búsqueda',
       secondaryPath: 'Rama secundaria',
       selectChampion: 'Elige campeón {{number}}',
       selectCosmetic: 'Elige aspecto',
@@ -370,6 +372,10 @@ const es = {
       selectShards: 'Elige los fragmentos',
       selectSpells: 'Elige hechizos',
       sortBy: 'Ordenar por',
+      sortedBy: {
+        favorite: 'Ordenar por, favoritos primero',
+        mastery: 'Ordenar por, más maestría primero',
+      },
       sorts: {
         favorite: 'Ordenar por favoritos',
         mastery: 'Ordenar por maestría',

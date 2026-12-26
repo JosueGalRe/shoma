@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { AlertDialog } from '@base-ui/react/alert-dialog'
 import { create, props } from '@stylexjs/stylex'
 
-import { useOverlayContainer } from '../overlay-container'
+import { useCountedOverlay, useOverlayContainer } from '../overlay-container'
 import { color } from '../tokens/color.stylex'
 import { font } from '../tokens/font.stylex'
 
@@ -13,8 +13,12 @@ export interface ModalProps {
   // The answers, usually a primary and a secondary Button at full width
   children: ReactNode
   description?: ReactNode
+  // What takes the focus as it closes, if not what had it before
+  finalFocus?: AlertDialog.Popup.Props['finalFocus']
   // Over the title, e.g. the error icon of "No Internet Connection"
   icon?: ReactNode
+  // What takes the focus as it opens, if not its first button
+  initialFocus?: AlertDialog.Popup.Props['initialFocus']
   onOpenChange: (open: boolean) => void
   open: boolean
   // Replaces the panel's background, e.g. the map art behind "Match found"
@@ -25,8 +29,11 @@ export interface ModalProps {
 
 // Figma "Modal" (swap request, match found): a centered panel over the dimmed screen with a gradient border and
 // Bracket corners. Built on AlertDialog because it asks for a decision: a stray tap outside must not dismiss it.
-export function Modal({ children, description, icon, onOpenChange, open, style, title }: ModalProps) {
+export function Modal({ children, description, finalFocus, icon, initialFocus, onOpenChange, open, style, title }: ModalProps) {
   const container = useOverlayContainer()
+
+  useCountedOverlay(open)
+
   const popupProps = (state: AlertDialog.Popup.State) => {
     return props(styles.popup, state.transitionStatus !== undefined && styles.popupHidden, style)
   }
@@ -41,6 +48,8 @@ export function Modal({ children, description, icon, onOpenChange, open, style, 
         />
 
         <AlertDialog.Popup
+          finalFocus={finalFocus}
+          initialFocus={initialFocus}
           className={(state) => {
             return popupProps(state).className
           }}

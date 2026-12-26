@@ -8,6 +8,7 @@ import { create, props } from '@stylexjs/stylex'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
+import { chatFoot } from '@/components/layout/toast-feet'
 import { useLatestDdragonVersion } from '@/core/http/ddragon'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { createLcuQueryOptions, currentSummonerDescriptor } from '@/core/lcu/queries'
@@ -142,6 +143,7 @@ export function ChatScreen({ onOpenChange, open, panel, target }: ChatScreenProp
       />
 
       <form
+        ref={chatFoot}
         {...props(styles.composer)}
         onSubmit={(event) => {
           event.preventDefault()

@@ -1,4 +1,6 @@
-import type { ChampionSort } from './picker-types'
+import { rankedSearch, rankName } from '@/lib/fuzzy-search-utils'
+
+import type { ChampionOption, ChampionSort } from './picker-types'
 
 // The client's rune descriptions are HTML: line breaks become new lines and every other tag goes
 export function toPlainText(html: string): string {
@@ -28,4 +30,20 @@ export function sortChampions<Champion extends { id: number; name: string }>(
   }
 
   return byName
+}
+
+// The ones whose name matches, the closest first; all of them, as they come, without a search
+export function searchChampions(champions: readonly ChampionOption[], search: string): readonly ChampionOption[] {
+  if (!search.trim()) {
+    return champions
+  }
+
+  return rankedSearch({
+    items: champions,
+    limit: champions.length,
+    query: search,
+    rankItem: (query, champion) => {
+      return rankName(query, champion.name)
+    },
+  })
 }

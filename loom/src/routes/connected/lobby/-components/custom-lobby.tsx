@@ -11,6 +11,7 @@ import { create, props } from '@stylexjs/stylex'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
+import { screenFoot } from '@/components/layout/toast-feet'
 import { TopBar } from '@/components/layout/top-bar'
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import {
@@ -103,10 +104,10 @@ export function CustomLobby({
           <h1 {...props(text.heading1, styles.name)}>{lobby.name}</h1>
 
           <p {...props(text.body2, styles.details)}>
-            {details.map((detail, index) => {
+            {details.map((detail) => {
               return (
-                <span key={detail} {...props(styles.detail)}>
-                  {index > 0 ? <span aria-hidden {...props(styles.dot)} /> : null}
+                <span key={detail} {...props(styles.gameDetail)}>
+                  <span aria-hidden {...props(styles.dot, styles.gapDot)} />
 
                   {detail}
                 </span>
@@ -203,7 +204,7 @@ export function CustomLobby({
         })}
       </ScrollArea>
 
-      <footer {...props(styles.footer)}>
+      <footer ref={screenFoot} {...props(styles.footer)}>
         <LobbyFooterMessages messages={messages} />
 
         <div {...props(styles.actions)}>
@@ -252,12 +253,15 @@ const styles = create({
     display: 'flex',
     gap: 8,
   },
+  // Each detail's dot is in the gap before it, so the clipping hides the one of whichever starts a line
   details: {
+    columnGap: 20,
     display: 'flex',
     flexWrap: 'wrap',
-    gap: 8,
     margin: 0,
     opacity: 0.8,
+    overflow: 'hidden',
+    rowGap: 8,
     textTransform: 'uppercase',
   },
   dot: {
@@ -275,6 +279,14 @@ const styles = create({
     flexShrink: 0,
     paddingBlock: 16,
     paddingInline: 24,
+  },
+  gameDetail: {
+    position: 'relative',
+  },
+  gapDot: {
+    left: -12,
+    position: 'absolute',
+    top: 'calc(50% - 2px)',
   },
   icon: {
     flexShrink: 0,

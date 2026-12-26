@@ -33,7 +33,12 @@ export function QuickPlaySpellScreen({ option, quickPlay, slot: openedSlot }: Qu
   const [info, setInfo] = useState<SummonerSpell>()
   const [isInfoOpen, setIsInfoOpen] = useState(false)
   const saved = quickPlay.slots[option]
-  const [picked, setPicked] = useState<[number, number]>([saved?.spell1 ?? 0, saved?.spell2 ?? 0])
+  const current: [number, number] = [saved?.spell1 ?? 0, saved?.spell2 ?? 0]
+  // Only the keys picked here: the others stay as the option has them by then
+  const [changed, setChanged] = useState<[number?, number?]>([])
+  const changedPair: [number, number] = [changed[0] ?? current[0], changed[1] ?? current[1]]
+  // The option may have taken for one key what's picked for the other
+  const picked = changedPair[0] === changedPair[1] ? current : changedPair
   const [slot, setSlot] = useState<RoleSlot>(openedSlot)
 
   function isLocked(spell: SummonerSpell) {
@@ -48,7 +53,7 @@ export function QuickPlaySpellScreen({ option, quickPlay, slot: openedSlot }: Qu
     const next = assignSpell(picked, slot, spellId)
     const other = slot === 'first' ? 'second' : 'first'
 
-    setPicked(next)
+    setChanged([next[0] === current[0] ? undefined : next[0], next[1] === current[1] ? undefined : next[1]])
 
     if (next[SLOT_INDEX[other]] === 0) {
       setSlot(other)

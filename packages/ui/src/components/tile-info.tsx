@@ -36,5 +36,7 @@ const styles = create({
     outlineWidth: 2,
     padding: 0,
     position: 'absolute',
+    // Scrolled to by its focus, its ring shows whole
+    scrollMargin: 8,
   },
 })

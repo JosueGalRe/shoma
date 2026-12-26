@@ -8,6 +8,7 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { create, props } from '@stylexjs/stylex'
 import { useTranslation } from 'react-i18next'
 
+import { screenFoot } from '@/components/layout/toast-feet'
 import { useChampSelect } from '@/features/champ-select'
 
 import { AssignedPositions } from './-components/assigned-positions'
@@ -78,7 +79,7 @@ export function ChampSelectRouteComponent() {
         tone={isBanStage(stage) ? 'ban' : 'pick'}
       />
 
-      <TabsPanel style={styles.panel} value="champion">
+      <TabsPanel style={[styles.panel, styles.championPanel]} value="champion">
         <ChampionPanel actionSlot={actionSlot} champSelect={champSelect} stage={stage} />
       </TabsPanel>
 
@@ -119,7 +120,7 @@ export function ChampSelectRouteComponent() {
       />
 
       {isStarting ? null : (
-        <>
+        <div ref={screenFoot} {...props(styles.foot)}>
           <div ref={setActionSlot} {...props(styles.action)} />
 
           <BottomNav aria-label={t('champSelect.sections')}>
@@ -147,7 +148,7 @@ export function ChampSelectRouteComponent() {
               </>
             )}
           </BottomNav>
-        </>
+        </div>
       )}
 
       {hasPositions ? (
@@ -174,6 +175,17 @@ const styles = create({
     paddingBlock: { ':empty': 0, default: 16 },
     paddingInline: 24,
   },
+  // Over an open keyboard there's no room for a grid that scrolls inside: it takes its own height, and the screen scrolls
+  // Over the bottom action
+  championPanel: {
+    flexShrink: { '@media (max-height: 500px)': 0, default: 1 },
+  },
+  foot: {
+    bottom: 0,
+    flexShrink: 0,
+    position: { '@media (max-height: 500px)': 'sticky', default: 'static' },
+    zIndex: { '@media (max-height: 500px)': 1, default: 'auto' },
+  },
   panel: {
     display: 'flex',
     flexDirection: 'column',
@@ -185,5 +197,7 @@ const styles = create({
     flexDirection: 'column',
     flexGrow: 1,
     minHeight: 0,
+    overflowY: { '@media (max-height: 500px)': 'auto', default: 'visible' },
+    overscrollBehavior: 'contain',
   },
 })

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 
 import type { LcuChatParticipant } from '@/core/lcu/parsers'
 import type { Puuid as PuuidType, SummonerId as SummonerIdType } from '@/core/types/branded'
@@ -92,6 +92,8 @@ export interface UnreadBadgeProps {
 }
 
 export interface SheetProps {
+  // Its button in Social, which the window's width may have made anew since
+  opener: RefObject<HTMLButtonElement | null>
   onOpenChange: (open: boolean) => void
   open: boolean
 }
@@ -119,7 +121,7 @@ export interface ChatHeader {
   title: string
 }
 
-export interface ChatScreenProps extends SheetProps {
+export interface ChatScreenProps extends Omit<SheetProps, 'opener'> {
   // Social's panel in a wide window, where it opens instead of over the screen
   panel: HTMLElement | null
   target: ChatTarget | null
@@ -128,6 +130,8 @@ export interface ChatScreenProps extends SheetProps {
 export interface SocialScreenProps {
   // The panel beside the screens in a wide window, where Social stays open; null over the screens, from the top bar
   panel: HTMLElement | null
+  // Open, but not shown until the screens' sheet closes
+  waiting: boolean
 }
 
 export interface ChatMessagesProps {

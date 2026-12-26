@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
 import { Radio, RadioGroup } from '@shoma/ui/radio-group'
+import { ScrollArea } from '@shoma/ui/scroll-area'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { create, props } from '@stylexjs/stylex'
@@ -12,12 +13,14 @@ import { useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { useChampions, useRunes } from '@/core/http/ddragon'
-import { readQuickPlayKeystone } from '@/core/lcu/parsers/lobby'
+import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
+import { readKeystone, readQuickPlayKeystone } from '@/core/lcu/parsers/lobby'
 import { createLcuQueryOptions, perksPagesDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { RunePageEditor } from '@/features/champ-select/components/rune-page-editor'
 import { RuneRecommender } from '@/features/champ-select/components/rune-recommender'
-import { findSlotPerkPage } from '@/features/lobby/utils/quick-play-slots'
+import { PerkPageChangedError } from '@/features/lobby/hooks/use-quick-play-slots'
+import { findSlotPerkPage, hasPerkPage } from '@/features/lobby/utils/quick-play-slots'
 import { getChampionName, getPerkName } from '@/lib/asset-resolver'
 
 import { QuickPlayScreen } from './quick-play-screen'
@@ -43,15 +46,22 @@ export function QuickPlayRuneScreen({ option, quickPlay }: QuickPlayPickerProps)
   const pages = pagesQuery.data ?? []
   const currentPage = findSlotPerkPage(slot?.perks ?? '', pages)
   const keystoneId = readQuickPlayKeystone(slot?.perks ?? '')
-  const [picked, setPicked] = useState<string>()
+  // As it was when picked; none for the option's own runes
+  const [picked, setPicked] = useState<PerkPage>()
   // Kept after closing, so the sheet that slides away keeps its content
   const [sheet, setSheet] = useState<RuneSheet>('recommender')
   const [isSheetOpen, setIsSheetOpen] = useState(false)
+  // As its editor opened on it, so what the PC changes meanwhile isn't overwritten
+  const [edited, setEdited] = useState<PerkPage>()
   const [draft, setDraft] = useState(quickPlay.draft)
-  const value = picked ?? (currentPage ? String(currentPage.id) : CURRENT)
-  const pickedPage = pages.find((page) => {
-    return String(page.id) === value
-  })
+  // A page changed or deleted since it was picked leaves nothing marked, to pick again
+  const isPickLost = quickPlay.error instanceof PerkPageChangedError || (picked !== undefined && !hasPerkPage(pages, picked))
+  const markedPage = isPickLost ? undefined : (picked ?? currentPage)
+  const value = isPickLost ? '' : String(markedPage?.id ?? CURRENT)
+  const editorPage = edited ?? markedPage
+  const hasPick = markedPage ? readKeystone(markedPage.selectedPerkIds) !== null : value === CURRENT && keystoneId !== null
+
+  useLcuObserverSync(perksPagesDescriptor, transport)
 
   // Not by its key, so the sheet slides away
   if (draft !== quickPlay.draft) {
@@ -64,10 +74,32 @@ export function QuickPlayRuneScreen({ option, quickPlay }: QuickPlayPickerProps)
     void navigate({ to: '/connected/lobby' })
   }
 
+  function handlePick(next: string) {
+    const page = pages.find(({ id }) => {
+      return String(id) === next
+    })
+
+    quickPlay.clearError()
+    setPicked(page === currentPage ? undefined : page)
+  }
+
   function openSheet(next: RuneSheet) {
     quickPlay.clearError()
     setSheet(next)
     setIsSheetOpen(true)
+  }
+
+  function closeSheet() {
+    setIsSheetOpen(false)
+  }
+
+  // Only the player closes it so: what it was saving stops there
+  function handleOpenChange(isOpen: boolean) {
+    if (!isOpen) {
+      quickPlay.leave()
+    }
+
+    setIsSheetOpen(isOpen)
   }
 
   // The row's actions show only on the picked one; the others keep their room hidden, so picking moves nothing
@@ -94,6 +126,7 @@ export function QuickPlayRuneScreen({ option, quickPlay }: QuickPlayPickerProps)
               aria-label={t('lobby.quickPlay.editPage', { name: page.name })}
               variant="filled"
               onClick={() => {
+                setEdited(page)
                 openSheet('editor')
               }}
             >
@@ -107,44 +140,52 @@ export function QuickPlayRuneScreen({ option, quickPlay }: QuickPlayPickerProps)
 
   return (
     <QuickPlayScreen
-      confirmDisabled={quickPlay.isPending}
+      confirmDisabled={!hasPick || quickPlay.isPending}
       hasError={quickPlay.error !== null}
       title={t('lobby.quickPlay.selectRunes')}
       onConfirm={() => {
-        if (!pickedPage || pickedPage === currentPage) {
+        if (!picked || picked.id === currentPage?.id) {
           goToLobby()
 
           return
         }
 
-        quickPlay.setPerks(option, pickedPage, goToLobby)
+        quickPlay.setPerks(option, picked, goToLobby)
       }}
     >
       {pagesQuery.isSuccess && pages.length === 0 && keystoneId === null ? (
         <p {...props(text.body3, styles.empty)}>{t('lobby.quickPlay.noRunePages')}</p>
       ) : null}
 
-      <RadioGroup aria-label={t('lobby.quickPlay.rune')} style={styles.list} value={value} onValueChange={setPicked}>
-        {!currentPage && keystoneId !== null
-          ? renderRow(
-              CURRENT,
-              `${getChampionName(slot?.championId ?? 0, champions) ?? ''} - ${getPerkName(keystoneId, runes) ?? ''}`,
-            )
-          : null}
+      <ScrollArea contentStyle={styles.content} style={styles.scroll}>
+        <RadioGroup aria-label={t('lobby.quickPlay.rune')} style={styles.list} value={value} onValueChange={handlePick}>
+          {!currentPage && keystoneId !== null
+            ? renderRow(
+                CURRENT,
+                `${getChampionName(slot?.championId ?? 0, champions) ?? ''} - ${getPerkName(keystoneId, runes) ?? ''}`,
+              )
+            : null}
 
-        {pages.map((page) => {
-          return renderRow(String(page.id), page.name, page)
-        })}
-      </RadioGroup>
+          {pages.map((page) => {
+            return renderRow(String(page.id), page.name, page)
+          })}
+        </RadioGroup>
+      </ScrollArea>
 
-      {pickedPage ? (
+      {editorPage ? (
         <RunePageEditor
+          hasError={quickPlay.error !== null}
+          isSaving={quickPlay.isPending}
           open={isSheetOpen && sheet === 'editor'}
-          page={pickedPage}
-          onOpenChange={setIsSheetOpen}
-          onSaved={(page) => {
-            quickPlay.setPerks(option, page, () => {
-              setIsSheetOpen(false)
+          page={editorPage}
+          onOpenChange={handleOpenChange}
+          onSave={(editedRunes) => {
+            quickPlay.setEditedPage(option, editorPage, {
+              // The list says so, to pick again or only put the page on the option
+              onLost: closeSheet,
+              onPageSaved: setPicked,
+              onSaved: closeSheet,
+              runes: editedRunes,
             })
           }}
         />
@@ -164,7 +205,7 @@ export function QuickPlayRuneScreen({ option, quickPlay }: QuickPlayPickerProps)
             setPicked(undefined)
           })
         }}
-        onOpenChange={setIsSheetOpen}
+        onOpenChange={handleOpenChange}
       />
     </QuickPlayScreen>
   )
@@ -179,6 +220,11 @@ const styles = create({
     transitionDuration: '150ms',
     transitionProperty: 'opacity',
     transitionTimingFunction: 'ease-out',
+  },
+  // The scroll cuts what's past its edge, and the focus rings reach it: it's that much larger, with the rows where they were
+  content: {
+    paddingBlock: 4,
+    paddingInline: 24,
   },
   empty: {
     color: color.textSecondary,
@@ -200,5 +246,10 @@ const styles = create({
     display: 'flex',
     gap: 12,
     minHeight: 40,
+  },
+  scroll: {
+    flexGrow: 1,
+    marginBlock: -4,
+    marginInline: -24,
   },
 })

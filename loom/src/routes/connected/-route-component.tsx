@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { OverlayContainer } from '@shoma/ui/overlay-container'
+import { OverlayContainer, OverlayCounter } from '@shoma/ui/overlay-container'
 import { ToastProvider } from '@shoma/ui/toast'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { create, props } from '@stylexjs/stylex'
@@ -21,6 +21,7 @@ import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
 import { useSocialHistory } from '@/features/social/hooks/use-social-history'
 
 import { useDdragonPrefetch } from './-hooks/use-dd-prefetch'
+import { useSocialWait } from './-hooks/use-social-wait'
 
 // Each screen draws its own TopBar and background; this layout keeps only what runs across all of them, and in a wide
 // Window, Social's panel beside the screens, with what opens over the screens kept over their column
@@ -30,42 +31,44 @@ export function ConnectedRouteComponent() {
   const [panel, setPanel] = useState<HTMLDivElement | null>(null)
   const [overlays, setOverlays] = useState<HTMLDivElement | null>(null)
   const isSocialOpen = useUiStore(uiStoreSelectors.isSocialOpen)
-  const isChatOpen = useUiStore(uiStoreSelectors.isChatOpen)
-  // Social's list and sheets over the screens leave the snackbar at the bottom, as the Figma's Add Friend draws it; the
-  // Screens' bottom action and a chat's composer lift it
-  const liftsToasts = docked || !isSocialOpen || isChatOpen
+  const { countOverlay, isWaiting } = useSocialWait(docked)
+  // Social over the screens leaves the snackbar at the bottom, as the Figma's Add Friend draws it, or over a chat's composer
+  const isSocialOver = isSocialOpen && !docked && !isWaiting
+  const screenToasts = docked ? styles.dockedToasts : styles.toasts
 
   useDdragonPrefetch()
 
   const { phase, isTransitioning, transitionTarget } = useGameflowNavigation()
 
-  useSocialHistory()
+  useSocialHistory(isWaiting)
 
   useQueuePopFeedback(phase)
 
   return (
     <OverlayContainer value={docked ? overlays : null}>
-      <ToastProvider closeLabel={t('common.close')} style={liftsToasts ? styles.toasts : undefined}>
+      <ToastProvider closeLabel={t('common.close')} style={isSocialOver ? styles.toastsOverSocial : screenToasts}>
         <div {...props(styles.columns)}>
-          <div {...props(styles.screen, docked && styles.dockedScreen)}>
-            <div {...props(styles.outlet)}>
-              <Outlet />
+          <OverlayCounter value={countOverlay}>
+            <div {...props(styles.screen, docked && styles.dockedScreen)}>
+              <div {...props(styles.outlet)}>
+                <Outlet />
+              </div>
+
+              {/* What opens over the screens: the modals, sheets and toasts portal here when docked */}
+              <div ref={setOverlays} data-overlays {...props(styles.overlays, docked && styles.dockedOverlays)}>
+                <ReceivedInvites />
+
+                <KickedModal />
+
+                <GameflowTransitionOverlay isOpen={isTransitioning} targetRoute={transitionTarget} />
+              </div>
             </div>
-
-            {/* What opens over the screens: the modals, sheets and toasts portal here when docked */}
-            <div ref={setOverlays} data-overlays {...props(styles.overlays, docked && styles.dockedOverlays)}>
-              <ReceivedInvites />
-
-              <KickedModal />
-
-              <GameflowTransitionOverlay isOpen={isTransitioning} targetRoute={transitionTarget} />
-            </div>
-          </div>
+          </OverlayCounter>
 
           {docked ? <div ref={setPanel} {...props(styles.panel)} /> : null}
         </div>
 
-        <SocialScreen panel={docked ? panel : null} />
+        <SocialScreen panel={docked ? panel : null} waiting={isWaiting} />
 
         <ReadyCheckOverlay />
 
@@ -94,6 +97,10 @@ const styles = create({
     maxWidth: 480,
     minWidth: 412,
   },
+  // As `toasts`, in the overlays' own box, which already ends over the safe area
+  dockedToasts: {
+    bottom: 'max(24px, var(--toast-screen-foot, 0px) + 16px, var(--toast-sheet-foot, 0px) + 16px)',
+  },
   // Native scroll, not ScrollArea: Radix's display:table viewport breaks the screens that fill the height and center.
   // It keeps the screens not rewritten yet scrollable, as the old layout did
   outlet: {
@@ -113,6 +120,8 @@ const styles = create({
   // Social at the screens' right, as in the client; it gives up its width first. Contained, so the sheets Social opens
   // In it keep their fixed viewport to its box
   panel: {
+    // The toasts are over the screens, not here
+    '--toast-height': '0px',
     borderInlineStartColor: color.border,
     borderInlineStartStyle: 'solid',
     borderInlineStartWidth: 1,
@@ -130,8 +139,13 @@ const styles = create({
     minWidth: 0,
     position: 'relative',
   },
-  // Figma Swift Play lobby: the snackbar sits just over the screens' bottom action
+  // Figma Swift Play lobby: the snackbar sits just over the screens' bottom action, whatever it holds, or a sheet's
   toasts: {
-    bottom: 'calc(96px + env(safe-area-inset-bottom))',
+    bottom:
+      'max(24px + env(safe-area-inset-bottom), var(--toast-screen-foot, 0px) + 16px + env(safe-area-inset-bottom), var(--toast-sheet-foot, 0px) + 16px)',
+  },
+  toastsOverSocial: {
+    bottom:
+      'max(24px + env(safe-area-inset-bottom), var(--toast-chat-foot, 0px) + 16px + env(safe-area-inset-bottom), var(--toast-sheet-foot, 0px) + 16px)',
   },
 })

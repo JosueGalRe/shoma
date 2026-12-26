@@ -164,12 +164,12 @@ const styles = create({
     borderTopWidth: 1,
     paddingBlockStart: 8,
   },
+  // Takes the room the rest leaves and breaks in it: the scroll is as wide as what can't get narrower
   name: {
+    flexBasis: 0,
     flexGrow: 1,
     minWidth: 0,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
+    overflowWrap: 'anywhere',
   },
   seat: {
     alignItems: 'center',

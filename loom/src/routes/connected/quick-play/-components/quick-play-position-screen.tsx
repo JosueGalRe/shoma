@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { toast } from '@shoma/ui/tokens/toast.stylex'
 import { create, props } from '@stylexjs/stylex'
 import { useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
@@ -21,7 +22,9 @@ export function QuickPlayPositionScreen({ option, quickPlay }: QuickPlayPickerPr
   const { t } = useTranslation()
   const navigate = useNavigate()
   const current = quickPlay.slots[option]?.positionPreference ?? 'UNSELECTED'
-  const [position, setPosition] = useState(current)
+  // None until picked here, for the option's own as it is by then
+  const [picked, setPicked] = useState<LobbyRole>()
+  const position = picked ?? current
   const preview = setSlotPosition(quickPlay.slots, { option, position }, [])
 
   function goToLobby() {
@@ -60,7 +63,7 @@ export function QuickPlayPositionScreen({ option, quickPlay }: QuickPlayPickerPr
               priority={readPriority(role)}
               role={role}
               onToggle={() => {
-                setPosition(role)
+                setPicked(role)
               }}
             />
           )
@@ -75,5 +78,10 @@ const styles = create({
     display: 'grid',
     gap: 16,
     gridTemplateColumns: '1fr 1fr',
+    // To scroll the last ones above a toast
+    marginBlockEnd: toast.room,
+    transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
+    transitionProperty: 'margin-block-end',
+    transitionTimingFunction: 'ease-out',
   },
 })

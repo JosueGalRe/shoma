@@ -166,7 +166,6 @@ const styles = create({
     fontSize: '0.625rem',
     lineHeight: 1.2,
     marginBlockStart: 2,
-    opacity: 0.7,
     textAlign: 'end',
   },
   // Figma: 32 between one side's messages and the other's

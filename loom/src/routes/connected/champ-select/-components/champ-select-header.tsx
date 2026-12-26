@@ -17,7 +17,9 @@ export function ChampSelectHeader({ secondsLeft, secondsTotal, title, tone }: Ch
 
   return (
     <div {...props(styles.root)}>
-      <h1 {...props(text.heading2, styles.title)}>{title}</h1>
+      <h1 {...props(text.heading2, styles.title)}>
+        <span {...props(styles.label)}>{title}</span>
+      </h1>
 
       <div aria-label={t('champSelect.timeLeft')} role="timer" {...props(styles.counter)}>
         <div {...props(styles.bar)}>
@@ -33,6 +35,13 @@ export function ChampSelectHeader({ secondsLeft, secondsTotal, title, tone }: Ch
     </div>
   )
 }
+
+const DOT = {
+  backgroundImage: 'radial-gradient(closest-side, currentColor 85%, transparent)',
+  backgroundRepeat: 'no-repeat',
+  backgroundSize: '4px 4px',
+  content: '"\u00A0\u00A0"',
+} as const
 
 const styles = create({
   // Figma: 292 by 13 with a 1px white edge, centered behind the seconds. Narrower on phones, so the chat button fits at
@@ -73,6 +82,12 @@ const styles = create({
   },
   // eslint-disable-next-line arrow-body-style -- StyleX only compiles dynamic styles written as (x) => ({ ... })
   fraction: (value: number) => ({ transform: `scaleX(${value})` }),
+  // The dots: drawn behind no-break spaces, so each stays on the line of the word beside it when the title wraps
+  label: {
+    '::after': { ...DOT, backgroundPosition: 'right center' },
+    '::before': { ...DOT, backgroundPosition: 'left center' },
+    textWrap: 'balance',
+  },
   root: {
     display: 'flex',
     flexDirection: 'column',
@@ -105,12 +120,9 @@ const styles = create({
   // Two lines tall whatever the turn says, since some titles wrap ("Waiting for other players") and the screen under it
   // Would jump each time the turn changes
   title: {
-    '::after': { backgroundColor: 'currentColor', borderRadius: '50%', content: '""', flexShrink: 0, height: 4, width: 4 },
-    '::before': { backgroundColor: 'currentColor', borderRadius: '50%', content: '""', flexShrink: 0, height: 4, width: 4 },
     alignItems: 'center',
     color: color.text,
     display: 'flex',
-    gap: 8,
     justifyContent: 'center',
     margin: 0,
     minHeight: '2.4em',

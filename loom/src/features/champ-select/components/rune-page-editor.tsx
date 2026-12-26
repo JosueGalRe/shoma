@@ -12,7 +12,6 @@ import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
-import { useSavePerkPage } from '@/core/lcu/lcu-mutations'
 import { createLcuQueryOptions, perksDescriptor, perkStylesDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { RuneId } from '@/core/types/branded'
@@ -43,16 +42,17 @@ import type { StyleXStyles } from '@stylexjs/stylex'
 
 // Figma "Editor" (201:11328): the page's two paths and their rows, then the shards. CONFIRM saves the page, as the
 // Client's editor does from Swift Play, and the caller puts it on the option
-export function RunePageEditor({ onOpenChange, onSaved, open, page }: RunePageEditorProps) {
+export function RunePageEditor({ hasError, isSaving, onOpenChange, onRetry, onSave, open, page }: RunePageEditorProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
   const perkStyles = (useQuery(createLcuQueryOptions(perkStylesDescriptor, transport)).data ?? []).toSorted((a, b) => {
     return a.id - b.id
   })
   const perks = useQuery(createLcuQueryOptions(perksDescriptor, transport)).data ?? new Map<number, Perk>()
-  const savePage = useSavePerkPage()
   const [edited, setEdited] = useState<RunePageDraft>()
   const [wasOpen, setWasOpen] = useState(open)
+  const pageKey = JSON.stringify([page.id, page.primaryStyleId, page.subStyleId, page.selectedPerkIds])
+  const [editedKey, setEditedKey] = useState(pageKey)
   const [info, setInfo] = useState<Perk>()
   const [isInfoOpen, setIsInfoOpen] = useState(false)
 
@@ -63,6 +63,12 @@ export function RunePageEditor({ onOpenChange, onSaved, open, page }: RunePageEd
     if (open) {
       setEdited(undefined)
     }
+  }
+
+  // Nor do picks made on other runes than the page has by now take those back
+  if (pageKey !== editedKey) {
+    setEditedKey(pageKey)
+    setEdited(undefined)
   }
 
   const draft = edited ?? toRunePageDraft(page, perkStyles)
@@ -130,17 +136,10 @@ export function RunePageEditor({ onOpenChange, onSaved, open, page }: RunePageEd
   }
 
   function handleConfirm() {
-    const saved = {
-      ...page,
+    onSave({
       primaryStyleId: RuneId(draft.primaryStyleId),
       selectedPerkIds: toSelectedPerkIds(draft, secondaryRows).map(RuneId),
       subStyleId: RuneId(draft.subStyleId),
-    }
-
-    savePage.mutate(saved, {
-      onSuccess: () => {
-        onSaved(saved)
-      },
     })
   }
 
@@ -150,27 +149,20 @@ export function RunePageEditor({ onOpenChange, onSaved, open, page }: RunePageEd
       closeLabel={t('common.back')}
       footer={
         <div {...props(styles.footer)}>
-          {savePage.isError ? (
+          {hasError ? (
             <p role="alert" {...props(text.body4, styles.error)}>
               {t('lobby.quickPlay.saveFailed')}
             </p>
           ) : null}
 
-          <Button disabled={!isRunePageDraftComplete(draft) || savePage.isPending} onClick={handleConfirm}>
-            {t('createLobby.confirm')}
+          <Button disabled={isSaving || (!onRetry && !isRunePageDraftComplete(draft))} onClick={onRetry ?? handleConfirm}>
+            {t(onRetry ? 'common.retry' : 'createLobby.confirm')}
           </Button>
         </div>
       }
       open={open}
       title={t('lobby.quickPlay.editor')}
-      onOpenChange={(next) => {
-        // A failed save's message stays for this opening only
-        if (!next) {
-          savePage.reset()
-        }
-
-        onOpenChange(next)
-      }}
+      onOpenChange={onOpenChange}
     >
       <div {...props(styles.content)}>
         <h3 {...props(text.heading2, styles.heading)}>{t('lobby.quickPlay.selectPath', { number: 'I' })}</h3>

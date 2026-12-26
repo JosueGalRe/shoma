@@ -179,6 +179,11 @@ const styles = create({
   popup: {
     borderBottomLeftRadius: 4,
     borderBottomRightRadius: 4,
+    // Not in the Figma: its edge and shadow, or it blends into the fields it opens over
+    borderColor: color.border,
+    borderStyle: 'solid',
+    borderWidth: 1,
+    boxShadow: '0 12px 32px rgb(0 0 0 / 45%)',
     boxSizing: 'border-box',
     maxHeight: 'var(--available-height)',
     opacity: 1,

@@ -76,7 +76,10 @@ const styles = create({
     objectFit: 'contain',
     width: 40,
   },
+  // Smaller on a small phone, where a long word ("Intermediate") would break inside
   label: {
+    fontSize: { '@media (max-width: 389px)': '1.25rem', default: '1.4375rem' },
+    letterSpacing: { '@media (max-width: 389px)': '0.06em', default: '0.08em' },
     minWidth: 0,
     overflowWrap: 'break-word',
   },

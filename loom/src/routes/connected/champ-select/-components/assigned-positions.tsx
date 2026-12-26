@@ -83,12 +83,13 @@ const styles = create({
     alignItems: 'center',
     display: 'flex',
     flexDirection: 'column',
-    width: 112,
+    width: 'calc((100% - 32px) / 3)',
   },
-  // Figma: 112 wide, 16 apart, three then two
+  // Figma: 112 wide, 16 apart, three then two; a small phone narrows them to keep the three
   members: {
     columnGap: 16,
     display: 'flex',
+    flexShrink: 0,
     flexWrap: 'wrap',
     justifyContent: 'center',
     listStyle: 'none',
@@ -97,6 +98,7 @@ const styles = create({
     maxWidth: 368,
     padding: 0,
     rowGap: 16,
+    width: '100%',
   },
   name: {
     color: color.text,
@@ -120,6 +122,8 @@ const styles = create({
     flexDirection: 'column',
     gap: 82,
     inset: 0,
+    overflowY: 'auto',
+    paddingBlockEnd: 16,
     paddingBlockStart: 131,
     paddingInline: 8,
     position: 'fixed',
@@ -132,6 +136,7 @@ const styles = create({
     alignItems: 'center',
     display: 'flex',
     flexDirection: 'column',
+    flexShrink: 0,
     gap: 8,
   },
 })

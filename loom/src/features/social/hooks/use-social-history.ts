@@ -67,13 +67,17 @@ function readIndex({ state }: RouterHistory['location']): number {
 }
 
 // An entry in the browser's history for each level of Social, so Back closes the chat, then Social, then leaves the
-// Screen. The store says what's open; closed any other way, their entries are gone back over
-export function useSocialHistory(): void {
+// Screen. The store says what's open; closed any other way, or waiting under a sheet, their entries are gone back over
+export function useSocialHistory(waiting: boolean): void {
   const router = useRouter()
   const { history } = router
   const docked = useSocialDocked()
   const listLevel = docked ? 0 : 1
   const readLevel = ({ isSocialOpen, openChat }: ReturnType<typeof useUiStore.getState>) => {
+    if (waiting) {
+      return 0
+    }
+
     if (openChat.open) {
       return listLevel + 1
     }

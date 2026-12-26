@@ -15,7 +15,21 @@ export interface ChampionGridProps {
   isLoaded: boolean
   onPick: (championId: number) => void
   options: readonly ChampionOption[]
+  // The sheet of suggestions too, beside the search that filters as it's typed
+  suggests?: boolean
   value: number
+}
+
+export interface ChampionSearchSheetProps {
+  // The ones the search looks through, in the grid's order
+  champions: readonly ChampionOption[]
+  // Without them all yet, no match means nothing
+  isLoaded: boolean
+  onOpenChange: (open: boolean) => void
+  onSearch: (search: string) => void
+  open: boolean
+  // The grid's
+  search: string
 }
 
 export type ChampionSort = 'favorite' | 'mastery' | 'name'
@@ -35,8 +49,14 @@ export interface InfoSheetProps {
 }
 
 export interface RunePageEditorProps {
+  // The last CONFIRM failed
+  hasError: boolean
+  // The last CONFIRM is on its way
+  isSaving: boolean
   onOpenChange: (open: boolean) => void
-  onSaved: (page: PerkPage) => void
+  // In place of CONFIRM while the page isn't known to be as shown: asks for it again, with the picks kept
+  onRetry?: () => void
+  onSave: (runes: Pick<PerkPage, 'primaryStyleId' | 'selectedPerkIds' | 'subStyleId'>) => void
   open: boolean
   page: PerkPage
 }

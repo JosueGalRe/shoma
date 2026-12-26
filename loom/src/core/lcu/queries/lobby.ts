@@ -116,9 +116,13 @@ export const sentInvitesDescriptor = {
 } satisfies LcuQueryDescriptor<ReturnType<typeof parseLobbySentInvites>>
 
 export const readyCheckDescriptor = {
+  // Only a missing one says there's none: what fails or can't be read leaves what's known, and the reads on their way
+  notFoundValue: null,
   parse: parseReadyCheck,
   path: LcuPaths.matchmaking.readyCheck,
   queryKey: lcuQueryKey(LcuPaths.matchmaking.readyCheck),
+  strict: true,
+  supersedesReads: true,
 } satisfies LcuQueryDescriptor<ReturnType<typeof parseReadyCheck>>
 
 export const queueSearchDescriptor = {

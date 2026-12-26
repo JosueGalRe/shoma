@@ -1,15 +1,14 @@
-import { fallback, type InferInput, type InferOutput, object, optional, string } from 'valibot'
+import { type InferInput, type InferOutput, object, picklist, string } from 'valibot'
 
 import { finiteNumber, parseObjectOrNull } from './base'
 
 import type { AssertSchemaContract, SchemaContractViolations } from './schema-contract'
 import type { LCUTypes } from '@shoma/protocol-contract'
 
-const OptionalStringSchema = fallback(optional(string()), undefined)
-
+// Whole or not at all: part of one would say it's still open to answers
 const ReadyCheckSnapshotSchema = object({
-  playerResponse: OptionalStringSchema,
-  state: OptionalStringSchema,
+  playerResponse: picklist(['None', 'Accepted', 'Declined']),
+  state: string(),
   timer: finiteNumber,
 })
 

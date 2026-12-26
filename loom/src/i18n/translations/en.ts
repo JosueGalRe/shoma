@@ -367,7 +367,9 @@ const en = {
       rune: 'Runes',
       saveFailed: "Couldn't save your pick.",
       search: 'Search champions',
+      searchSheet: 'Search',
       searchSkins: 'Search skins',
+      searchSuggestions: 'Search suggestions',
       secondaryPath: 'Secondary path',
       selectChampion: 'Select champion {{number}}',
       selectCosmetic: 'Select cosmetic',
@@ -376,6 +378,10 @@ const en = {
       selectShards: 'Select shards',
       selectSpells: 'Select spells',
       sortBy: 'Sort by',
+      sortedBy: {
+        favorite: 'Sort by, favorites first',
+        mastery: 'Sort by, most mastery first',
+      },
       sorts: {
         favorite: 'Sort by favorite',
         mastery: 'Sort by mastery',

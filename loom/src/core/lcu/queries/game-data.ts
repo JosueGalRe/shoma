@@ -1,7 +1,7 @@
 import { LcuPaths } from '@shoma/protocol-contract'
-import { boolean, type InferOutput, string } from 'valibot'
+import { boolean, integer, maxValue, minValue, object, pipe, string } from 'valibot'
 
-import { parseOrNull, unknownRecord } from '../parsers/base'
+import { finiteNumber, parseOrNull } from '../parsers/base'
 import {
   parseAccountLoadout,
   parseChampionIdArray,
@@ -207,9 +207,13 @@ export const clashVisibleDescriptor = {
 } satisfies LcuQueryDescriptor<boolean>
 
 export const perksPagesDescriptor = {
-  parse: parsePerkPages,
+  // Only a list says which pages there are, even none
+  parse: (content: unknown) => {
+    return Array.isArray(content) ? parsePerkPages(content) : null
+  },
   path: LcuPaths.perks.pages,
   queryKey: lcuQueryKey(LcuPaths.perks.pages),
+  strict: true,
 } satisfies LcuQueryDescriptor<ReturnType<typeof parsePerkPages>>
 
 export const perkStylesDescriptor = {
@@ -226,13 +230,22 @@ export const perksDescriptor = {
   staleTime: Infinity,
 } satisfies LcuQueryDescriptor<Map<number, Perk>>
 
+// The same pages where they're written straight from the list, and so have to be the last ones told
+export const writablePerksPagesDescriptor = { ...perksPagesDescriptor, dropsUnused: true }
+
+// The client's own type for it, an int32
+const CurrentPageSchema = object({ id: pipe(finiteNumber, integer(), minValue(-2_147_483_648), maxValue(2_147_483_647)) })
+
+// Which page is in use. Nothing says how the client tells that none is: a missing or an empty one is an error too
 export const perksCurrentPageDescriptor = {
+  dropsUnused: true,
   parse: (content: unknown) => {
-    return parseOrNull(unknownRecord, content)
+    return parseOrNull(CurrentPageSchema, content)
   },
   path: LcuPaths.perks.currentPage,
   queryKey: lcuQueryKey(LcuPaths.perks.currentPage),
-} satisfies LcuQueryDescriptor<InferOutput<typeof unknownRecord>>
+  strict: true,
+} satisfies LcuQueryDescriptor<{ id: number }>
 
 export function platformConfigDescriptor(namespace: string, key: string) {
   const path = LcuPaths.platformConfig.namespaceKey(namespace, key)

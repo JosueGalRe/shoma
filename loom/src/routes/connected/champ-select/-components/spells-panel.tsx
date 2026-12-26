@@ -79,6 +79,7 @@ export function SpellsPanel({ actionSlot, champSelect }: ChampSelectPanelProps) 
                 image={resolveSpellIcon(spell.id, spells)}
                 infoLabel={t('lobby.quickPlay.aboutSpell', { name: spell.name })}
                 label={spell.name}
+                style={styles.tile}
                 value={String(spell.id)}
                 onInfoClick={() => {
                   setInfo(spell)
@@ -131,17 +132,19 @@ export function SpellsPanel({ actionSlot, champSelect }: ChampSelectPanelProps) 
 const styles = create({
   // Room for the picked tiles' ring and the info badges, which reach past them
   content: {
-    padding: 12,
+    padding: 16,
   },
   count: {
     color: color.text,
     flexShrink: 0,
     margin: 0,
   },
-  // Figma: 80px tiles four to a row across the body, 16 between rows
+  // Figma: 80px tiles four to a row across the body, 16 between rows. Narrower on a phone under the Figma's 412px, to
+  // Keep each badge (10px past its tile) off the next one's ring (5px)
   grid: {
+    columnGap: { '@media (max-width: 411px)': 16, default: 12 },
     display: 'grid',
-    gridTemplateColumns: 'repeat(4, 80px)',
+    gridTemplateColumns: 'repeat(4, minmax(0, 80px))',
     justifyContent: 'space-between',
     rowGap: 16,
   },
@@ -156,12 +159,17 @@ const styles = create({
   },
   scroll: {
     flexShrink: 1,
-    margin: -12,
+    margin: -16,
     minHeight: 0,
   },
   subtitle: {
     color: color.text,
     flexShrink: 0,
     margin: 0,
+  },
+  tile: {
+    aspectRatio: '1',
+    height: 'auto',
+    width: '100%',
   },
 })

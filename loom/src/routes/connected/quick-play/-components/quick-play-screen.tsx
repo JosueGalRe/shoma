@@ -6,6 +6,7 @@ import { create, props } from '@stylexjs/stylex'
 import { useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
+import { screenFoot } from '@/components/layout/toast-feet'
 import { TopBar } from '@/components/layout/top-bar'
 
 import type { QuickPlayScreenProps } from './quick-play-screen-types'
@@ -39,7 +40,7 @@ export function QuickPlayScreen({ children, confirmDisabled, hasError, onConfirm
         {children}
       </main>
 
-      <footer {...props(styles.footer)}>
+      <footer ref={screenFoot} {...props(styles.footer)}>
         {hasError ? (
           <p role="alert" {...props(text.body4, styles.error)}>
             {t('lobby.quickPlay.saveFailed')}
@@ -55,14 +56,19 @@ export function QuickPlayScreen({ children, confirmDisabled, hasError, onConfirm
 }
 
 const styles = create({
-  // Figma "Body": 16 above and below, 24 at the sides, 32 between its parts
+  // Figma "Body": 16 above and below, 24 at the sides, 32 between its parts. Over an open keyboard it's tighter, and the
+  // Whole screen scrolls behind the footer, its bar too, so a search has room for what it finds
   content: {
     display: 'flex',
     flexDirection: 'column',
     flexGrow: 1,
-    gap: 32,
+    flexShrink: { '@media (max-height: 500px)': 0, default: 1 },
+    gap: { '@media (max-height: 500px)': 12, default: 32 },
     minHeight: 0,
-    paddingBlock: 16,
+    overflowY: { '@media (max-height: 500px)': 'visible', default: 'auto' },
+    overscrollBehavior: 'contain',
+    paddingBlockEnd: 16,
+    paddingBlockStart: { '@media (max-height: 500px)': 8, default: 16 },
     paddingInline: 24,
   },
   error: {
@@ -72,12 +78,15 @@ const styles = create({
   },
   footer: {
     backgroundColor: color.background,
+    bottom: 0,
     display: 'flex',
     flexDirection: 'column',
     flexShrink: 0,
     gap: 10,
-    paddingBlock: 16,
+    paddingBlock: { '@media (max-height: 500px)': 8, default: 16 },
     paddingInline: 24,
+    position: { '@media (max-height: 500px)': 'sticky', default: 'static' },
+    zIndex: { '@media (max-height: 500px)': 1, default: 'auto' },
   },
   heading: {
     display: 'flex',
@@ -90,6 +99,8 @@ const styles = create({
     flexDirection: 'column',
     flexGrow: 1,
     minHeight: 0,
+    overflowY: { '@media (max-height: 500px)': 'auto', default: 'visible' },
+    overscrollBehavior: 'contain',
   },
   subtitle: {
     color: color.textSecondary,

@@ -14,7 +14,7 @@ import {
   createLcuQueryOptions,
   perksCurrentPageDescriptor,
   perksDescriptor,
-  perksPagesDescriptor,
+  writablePerksPagesDescriptor,
 } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { BRAVERY_CHAMPION_ID, BRAVERY_CIRCLE_URL } from '@/features/champ-select/arena'
@@ -35,6 +35,14 @@ interface Pick {
   tab: ChampSelectTab
 }
 
+// The Figma's sizes from 821px of height inside the safe area, down to 566: all together they give up each pixel the screen
+// Loses, so all of them show at once with what's above and below (318px). Under that, they scroll
+const SPARE = '(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 566px)'
+const CHAMPION_SIZE = `clamp(72px, 72px + ${SPARE} * 0.396, 173px)`
+const EDGE = `clamp(8px, 8px + ${SPARE} * 0.0314, 16px)`
+const GAP = `clamp(8px, 8px + ${SPARE} * 0.0863, 30px)`
+const SQUARE_SIZE = `clamp(44px, 44px + ${SPARE} * 0.1412, 80px)`
+
 function tile(path: string | undefined) {
   return path ? communityDragonGameDataUrl(path) : undefined
 }
@@ -44,7 +52,7 @@ function tile(path: string | undefined) {
 export function PicksPanel({ actionSlot, champSelect, onOpenTab }: PicksPanelProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
-  const pages = useQuery(createLcuQueryOptions(perksPagesDescriptor, transport)).data ?? []
+  const pages = useQuery(createLcuQueryOptions(writablePerksPagesDescriptor, transport)).data ?? []
   const currentPage = useQuery(createLcuQueryOptions(perksCurrentPageDescriptor, transport)).data
   const perks = useQuery(createLcuQueryOptions(perksDescriptor, transport)).data
   const { selection } = champSelect
@@ -201,15 +209,16 @@ const styles = create({
     backgroundImage: `radial-gradient(rgb(255 255 255 / 10%), ${color.background} 71%)`,
     borderRadius: '50%',
     borderWidth: 2,
-    height: 173,
+    height: CHAMPION_SIZE,
     overflow: 'hidden',
     position: 'relative',
-    width: 173,
+    width: CHAMPION_SIZE,
   },
   content: {
     display: 'flex',
     justifyContent: 'center',
-    paddingBlock: 16,
+    paddingBlockEnd: EDGE,
+    paddingBlockStart: EDGE,
   },
   filled: {
     WebkitTapHighlightColor: 'transparent',
@@ -249,15 +258,15 @@ const styles = create({
     gap: 4,
   },
   square: {
-    height: 80,
-    width: 80,
+    height: SQUARE_SIZE,
+    width: SQUARE_SIZE,
   },
   // Figma "Hub": a column 30 apart over the decoration, as wide as it
   stage: {
     alignItems: 'center',
     display: 'flex',
     flexDirection: 'column',
-    gap: 30,
+    gap: GAP,
     position: 'relative',
     width: 345,
   },

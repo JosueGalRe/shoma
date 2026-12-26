@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
@@ -8,11 +8,30 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { useToast } from '@shoma/ui/use-toast'
 import { create, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
+import {
+  type FetchStatus,
+  type QueryStatus,
+  useIsMutating,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
-import { useSavePerkPage, useSetCurrentPerkPage } from '@/core/lcu/lcu-mutations'
-import { createLcuQueryOptions, perksCurrentPageDescriptor, perksPagesDescriptor, readLcuNow } from '@/core/lcu/queries'
+import {
+  currentPerkPageWritesKey,
+  findFailedPerkPageUses,
+  perkPageWritesKey,
+  useSavePerkPage,
+  useSetCurrentPerkPage,
+} from '@/core/lcu/lcu-mutations'
+import {
+  createLcuQueryOptions,
+  perksCurrentPageDescriptor,
+  perksPagesDescriptor,
+  readLcuNow,
+  writablePerksPagesDescriptor,
+} from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { RuneId, SpellId } from '@/core/types/branded'
 import { RunePageEditor } from '@/features/champ-select/components/rune-page-editor'
@@ -21,10 +40,28 @@ import { RuneRecommender } from '@/features/champ-select/components/rune-recomme
 import { ChampSelectAction } from './champ-select-action'
 
 import type { ChampSelectPanelProps } from './champ-select-screen-types'
-import type { RecommendedPage } from '@/core/lcu/parsers/perks'
+import type { PerkPage, RecommendedPage } from '@/core/lcu/parsers/perks'
 import type { LiveRuneTarget } from '@/features/champ-select/rune-target'
 
 type RuneSheet = 'editor' | 'recommender'
+
+// The pages, and which is in use, stay shown while they're asked for again, and when that fails, but only as the client's
+// Last word do they open an editor, get saved or become the current one
+function isLastWord({ fetchStatus, status }: { fetchStatus: FetchStatus; status: QueryStatus }): boolean {
+  return status === 'success' && fetchStatus === 'idle'
+}
+
+function readPageId(page: unknown): string {
+  return typeof page === 'object' && page !== null && 'id' in page ? String(page.id) : ''
+}
+
+function hasPage(pages: readonly PerkPage[] | null | undefined, pageId: number): boolean {
+  return (
+    pages?.some(({ id }) => {
+      return id === pageId
+    }) ?? false
+  )
+}
 
 // Figma "Select Runes": the player's rune pages; CONFIRM makes the picked one the page for the game. An editable page
 // Has the client's recommender, which writes its runes over the page, and the editor beside it
@@ -32,48 +69,243 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
   const toast = useToast()
-  const pages = useQuery(createLcuQueryOptions(perksPagesDescriptor, transport)).data ?? []
-  const currentPage = useQuery(createLcuQueryOptions(perksCurrentPageDescriptor, transport)).data
+  const pagesOptions = createLcuQueryOptions(writablePerksPagesDescriptor, transport)
+  const pagesQuery = useQuery(pagesOptions)
+  const pages = pagesQuery.data ?? []
+  const currentOptions = createLcuQueryOptions(perksCurrentPageDescriptor, transport)
+  const currentQuery = useQuery(currentOptions)
+  const reads = [pagesQuery, currentQuery]
   const setCurrentPage = useSetCurrentPerkPage()
   const savePage = useSavePerkPage()
+  // The editor's own, to forget as it closes
+  const setSavedPage = useSetCurrentPerkPage()
+  // The recommender's, whose spells don't wait for the list
+  const saveRecommended = useSavePerkPage({ skipsReads: true })
+  const setRecommended = useSetCurrentPerkPage({ skipsReads: true })
+  const queryClient = useQueryClient()
+  // Also what a closed sheet, or this panel before another tab, left on its way
+  const isWriting = useIsMutating({ mutationKey: perkPageWritesKey }) > 0
+  const isSettingCurrent = useIsMutating({ mutationKey: currentPerkPageWritesKey }) > 0
+  // Each until its page is read back
+  const savingIds = useMutationState({
+    filters: { exact: true, mutationKey: perkPageWritesKey, status: 'pending' },
+    select: ({ state }) => {
+      return readPageId(state.variables)
+    },
+  })
+  const applying = useRef<AbortController>(undefined)
   const [picked, setPicked] = useState<string>()
   // Kept after closing, so the sheet that slides away keeps its content
   const [sheet, setSheet] = useState<RuneSheet>('recommender')
   const [isSheetOpen, setIsSheetOpen] = useState(false)
   const [isApplying, setIsApplying] = useState(false)
-  const currentId = typeof currentPage?.id === 'number' ? String(currentPage.id) : ''
+  const currentId = String(currentQuery.data?.id ?? '')
   const value = picked ?? currentId
   const pickedPage = pages.find((page) => {
     return String(page.id) === value
   })
+  const canWrite = reads.every(isLastWord) && !savingIds.includes(value)
+  const isReading = reads.some(({ fetchStatus }) => {
+    return fetchStatus !== 'idle'
+  })
+  const hasFailedRead = reads.some(({ isError }) => {
+    return isError
+  })
+  // Asked for again after failing. With nothing read yet, the query no longer says it failed
+  const isTryingAgain =
+    isReading &&
+    reads.some(({ data, errorUpdateCount, isError }) => {
+      return isError || (data === undefined && errorUpdateCount > 0)
+    })
+  // So the editor of a page that's gone, or no longer editable, slides away
+  const [editorPage, setEditorPage] = useState(pickedPage)
+  const isEditorOpen = isSheetOpen && sheet === 'editor'
+  const [lostPage, setLostPage] = useState<PerkPage>()
   const { runeTarget } = champSelect
+
+  if (pickedPage && pickedPage !== editorPage) {
+    setEditorPage(pickedPage)
+  }
+
+  if (isEditorOpen && !pickedPage?.isEditable) {
+    setIsSheetOpen(false)
+    setLostPage(editorPage)
+  }
+
+  // Kept until it's read back as the one in use, and while its sheet is open
+  if (picked !== undefined && picked === currentId && !isSheetOpen && isLastWord(currentQuery)) {
+    setPicked(undefined)
+  }
 
   function showError() {
     toast.add({ title: t('errors.generic'), type: 'error' })
   }
 
-  function makeCurrent(pageId: number, onDone: () => void) {
-    setCurrentPage.mutate(pageId, { onError: showError, onSuccess: onDone })
+  useEffect(() => {
+    return () => {
+      applying.current?.abort()
+    }
+  }, [])
+
+  // What has left stays sent; nothing else follows it, nor touches what the player does next
+  function leaveSheet() {
+    applying.current?.abort()
+    savePage.reset()
+    setSavedPage.reset()
+  }
+
+  function handleOpenChange(isOpen: boolean) {
+    if (!isOpen) {
+      leaveSheet()
+    }
+
+    setIsSheetOpen(isOpen)
+  }
+
+  // Saved, but not in use: that's tried again from the list, without saving it twice
+  function handleUnused() {
+    showError()
+    setIsSheetOpen(false)
+  }
+
+  const showPageLost = useEffectEvent(showError)
+
+  useEffect(() => {
+    if (lostPage) {
+      showPageLost()
+    }
+  }, [lostPage])
+
+  function saveEdited(page: PerkPage) {
+    // Two taps may come before the button is disabled
+    if (queryClient.isMutating({ mutationKey: perkPageWritesKey }) > 0) {
+      return
+    }
+
+    savePage.mutate(page, {
+      onSuccess: () => {
+        // The save asks for the pages again
+        const told = queryClient.getQueryState(pagesOptions.queryKey)
+        const current = queryClient.getQueryState(currentOptions.queryKey)
+
+        if (!told || !isLastWord(told) || !current || !isLastWord(current)) {
+          handleUnused()
+
+          return
+        }
+
+        // Deleted from the PC, which its editor closes and says
+        if (!hasPage(told.data, page.id)) {
+          return
+        }
+
+        setSavedPage.mutate(
+          { gameId: runeTarget.gameId, pageId: page.id },
+          {
+            onError: handleUnused,
+            onSuccess: () => {
+              setIsSheetOpen(false)
+              setPicked(undefined)
+            },
+          },
+        )
+      },
+    })
+  }
+
+  function makeCurrent(pageId: number) {
+    // Two taps may come before the button is disabled
+    if (queryClient.isMutating({ mutationKey: currentPerkPageWritesKey }) > 0) {
+      return
+    }
+
+    setCurrentPage.mutate(
+      { gameId: runeTarget.gameId, pageId },
+      {
+        onError: showError,
+        onSuccess: () => {
+          // Unless another one was picked meanwhile
+          setPicked((now) => {
+            return now === String(pageId) ? undefined : now
+          })
+        },
+      },
+    )
+  }
+
+  function readAgain() {
+    for (const read of reads) {
+      if (read.isError) {
+        void read.refetch({ cancelRefetch: false })
+      }
+    }
   }
 
   function openSheet(next: RuneSheet) {
+    leaveSheet()
     setSheet(next)
     setIsSheetOpen(true)
     // The sheet is for this page, even if the PC makes another the current one meanwhile
     setPicked(value)
   }
 
-  async function writeRecommended(recommended: RecommendedPage, live: LiveRuneTarget) {
-    // The player chose it for this champion in this game: anything else by now and the client keeps what it has
+  // Asked through the query, so the list and Picks have the same word, and nothing read before it comes after
+  async function readCurrentId() {
+    await queryClient.cancelQueries({ queryKey: currentOptions.queryKey })
+
+    const current = await queryClient.fetchQuery({ ...currentOptions, networkMode: 'always', retry: false, staleTime: 0 })
+
+    return current?.id
+  }
+
+  async function writeRecommended(
+    recommended: RecommendedPage,
+    live: LiveRuneTarget,
+    { setIsUsed, signal }: { setIsUsed: (isUsed: boolean) => void; signal: AbortSignal },
+  ) {
+    const use = { gameId: runeTarget.gameId, pageId: Number(value) }
+    // One that failed may have gone through: only the client can tell, before anything is sent again
+    const failedUses = findFailedPerkPageUses(queryClient, use)
+    const isUnsure = failedUses.length > 0
+    const start = queryClient.getQueryState(currentOptions.queryKey)
+    // The page this goes over: another one told meanwhile was made current from the PC, and the player hasn't seen it
+    let knownId = isUnsure || start?.isInvalidated ? undefined : start?.data?.id
+    let knownReads = start?.dataUpdateCount ?? 0
+
+    // The last good answer on the page in use since, if any, whoever asked for it
+    function readToldId() {
+      const told = queryClient.getQueryState(currentOptions.queryKey)
+
+      return told && told.dataUpdateCount > knownReads ? told.data?.id : undefined
+    }
+
+    // Right before anything is sent. The player chose the page for this champion in this game: anything else by now and
+    // The client keeps what it has
     async function assertSameTarget() {
+      signal.throwIfAborted()
       await live.refreshSession()
+      signal.throwIfAborted()
 
       if (!live.isStill(runeTarget)) {
         throw new Error('Champ select moved on from what the page is for')
       }
+
+      const toldId = readToldId()
+
+      knownId ??= toldId
+
+      if (toldId !== undefined && toldId !== use.pageId && toldId !== knownId) {
+        setIsUsed(false)
+
+        throw new Error('Another page was made the current one meanwhile')
+      }
     }
 
-    const [currentPages] = await Promise.all([readLcuNow(perksPagesDescriptor, transport), live.refreshMap()])
+    const [currentPages, firstId] = await Promise.all([
+      readLcuNow(perksPagesDescriptor, transport),
+      isUnsure ? readCurrentId() : undefined,
+      live.refreshMap(),
+    ])
     const page = currentPages?.find(({ id, isEditable }) => {
       return String(id) === value && isEditable
     })
@@ -82,9 +314,10 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
       throw new Error('The page can no longer be written')
     }
 
+    knownId = firstId ?? knownId
     await assertSameTarget()
 
-    await savePage.mutateAsync({
+    await saveRecommended.mutateAsync({
       ...page,
       primaryStyleId: RuneId(recommended.primaryStyleId),
       selectedPerkIds: recommended.perkIds.map(RuneId),
@@ -92,9 +325,32 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
     })
 
     await assertSameTarget()
-    await setCurrentPage.mutateAsync(page.id)
-    setIsSheetOpen(false)
-    setPicked(undefined)
+
+    if (isUnsure) {
+      // Taken late, or another one made current from the PC, while this one was being saved
+      const latestId = await readCurrentId()
+
+      if (latestId !== page.id && latestId !== knownId) {
+        throw new Error('Another page was made the current one meanwhile')
+      }
+
+      knownId = latestId
+      await assertSameTarget()
+    }
+
+    if (readToldId() === page.id) {
+      for (const failedUse of failedUses) {
+        queryClient.getMutationCache().remove(failedUse)
+      }
+    } else {
+      await setRecommended.mutateAsync(use)
+      // What was told before it no longer counts
+      knownReads = queryClient.getQueryState(currentOptions.queryKey)?.dataUpdateCount ?? 0
+    }
+
+    knownId = page.id
+    signal.throwIfAborted()
+    setIsUsed(true)
 
     const [spell1, spell2] = recommended.spellIds
 
@@ -109,17 +365,40 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
   }
 
   async function applyRecommended(recommended: RecommendedPage) {
+    // Two taps may come before the button is disabled
+    if (applying.current || queryClient.isMutating({ mutationKey: perkPageWritesKey }) > 0) {
+      return
+    }
+
     const live = champSelect.watchRuneTarget()
+    const attempt = new AbortController()
+    const { signal } = attempt
+    let isUsed = false
+
+    applying.current = attempt
 
     setIsApplying(true)
 
     try {
-      await writeRecommended(recommended, live)
+      await writeRecommended(recommended, live, {
+        setIsUsed: (next) => {
+          isUsed = next
+        },
+        signal,
+      })
     } catch {
-      showError()
+      if (!signal.aborted) {
+        showError()
+      }
     } finally {
       live.stop()
+      applying.current = undefined
       setIsApplying(false)
+    }
+
+    // With its page in use there's nothing to try again, even without its spells
+    if (isUsed && !signal.aborted) {
+      setIsSheetOpen(false)
     }
   }
 
@@ -127,7 +406,7 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
     <div {...props(styles.root)}>
       <h2 {...props(text.heading2, styles.subtitle)}>{t('champSelect.selectRunes')}</h2>
 
-      <ScrollArea style={styles.scroll}>
+      <ScrollArea contentStyle={styles.content} style={styles.scroll}>
         <RadioGroup aria-label={t('champSelect.runes')} style={styles.list} value={value} onValueChange={setPicked}>
           {pages.map((page) => {
             const isPicked = String(page.id) === value
@@ -156,6 +435,7 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
 
                   <IconButton
                     aria-label={t('lobby.quickPlay.editPage', { name: page.name })}
+                    disabled={!canWrite}
                     variant="filled"
                     onClick={() => {
                       openSheet('editor')
@@ -168,43 +448,54 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
             )
           })}
         </RadioGroup>
+
+        {hasFailedRead && !isReading ? (
+          <p role="alert" {...props(text.body3, styles.error)}>
+            {t('errors.generic')}
+          </p>
+        ) : null}
+
+        {/* In the error's place. Always there, so screen readers hear what comes into it */}
+        <div role="status">
+          {isTryingAgain ? <p {...props(text.body3, styles.error, styles.loading)}>{t('common.loading')}</p> : null}
+        </div>
       </ScrollArea>
 
-      {pickedPage ? (
+      {editorPage ? (
         <RunePageEditor
-          open={isSheetOpen && sheet === 'editor'}
-          page={pickedPage}
-          onOpenChange={setIsSheetOpen}
-          onSaved={(page) => {
-            makeCurrent(page.id, () => {
-              setIsSheetOpen(false)
-              setPicked(undefined)
-            })
+          hasError={savePage.isError}
+          isSaving={isWriting || isApplying || isReading}
+          open={isEditorOpen}
+          page={editorPage}
+          onOpenChange={handleOpenChange}
+          onRetry={hasFailedRead ? readAgain : undefined}
+          onSave={(runes) => {
+            saveEdited({ ...editorPage, ...runes })
           }}
         />
       ) : null}
 
       <RuneRecommender
         championId={runeTarget.championId}
-        isApplying={isApplying}
+        isApplying={isWriting || isApplying}
         mapId={runeTarget.mapId}
         open={isSheetOpen && sheet === 'recommender' && !runeTarget.suppressesRunes}
         position={runeTarget.position}
         onApply={(page) => {
           void applyRecommended(page)
         }}
-        onOpenChange={setIsSheetOpen}
+        onOpenChange={handleOpenChange}
       />
 
       <ChampSelectAction
-        disabled={!pickedPage || value === currentId || setCurrentPage.isPending}
-        label={t('createLobby.confirm')}
+        disabled={isReading || isSettingCurrent || (!hasFailedRead && (!pickedPage || !canWrite || value === currentId))}
+        label={t(hasFailedRead || isTryingAgain ? 'common.retry' : 'createLobby.confirm')}
         slot={actionSlot}
         onClick={() => {
-          if (pickedPage) {
-            makeCurrent(pickedPage.id, () => {
-              setPicked(undefined)
-            })
+          if (hasFailedRead) {
+            readAgain()
+          } else if (pickedPage) {
+            makeCurrent(pickedPage.id)
           }
         }}
       />
@@ -222,12 +513,26 @@ const styles = create({
     transitionProperty: 'opacity',
     transitionTimingFunction: 'ease-out',
   },
+  // The scroll cuts what's past its edge, and the focus rings reach it: it's that much larger, with the rows where they were
+  content: {
+    paddingBlock: 4,
+    paddingInline: 24,
+  },
+  error: {
+    color: color.danger,
+    marginBlockEnd: 0,
+    marginBlockStart: 24,
+    textAlign: 'center',
+  },
   hidden: {
     opacity: 0,
   },
   // Figma: 32 between 32px pages; rows here are 40 tall for the buttons, so 24 keeps the same rhythm
   list: {
     gap: 24,
+  },
+  loading: {
+    color: color.textSecondary,
   },
   radio: {
     flexGrow: 1,
@@ -250,6 +555,8 @@ const styles = create({
   },
   scroll: {
     flexGrow: 1,
+    marginBlock: -4,
+    marginInline: -24,
   },
   subtitle: {
     color: color.text,

@@ -19,7 +19,7 @@ import type { SheetProps } from '../social-types'
 
 // The client's "Add folder", which the Figma only draws as Social's button: a name, checked as the client checks it, laid
 // Out as Add Friend. The new folder comes first in the list
-export function AddFolderSheet({ onOpenChange, open }: SheetProps) {
+export function AddFolderSheet({ onOpenChange, open, opener }: SheetProps) {
   const { t } = useTranslation()
   const toast = useToast()
   const transport = useSharedLCUTransport()
@@ -70,7 +70,13 @@ export function AddFolderSheet({ onOpenChange, open }: SheetProps) {
   }
 
   return (
-    <BottomSheet closeLabel={t('common.back')} open={open} title={t('social.addFolder.title')} onOpenChange={onOpenChange}>
+    <BottomSheet
+      closeLabel={t('common.back')}
+      finalFocus={opener}
+      open={open}
+      title={t('social.addFolder.title')}
+      onOpenChange={onOpenChange}
+    >
       <form
         {...props(styles.content)}
         onSubmit={(event) => {

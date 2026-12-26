@@ -188,25 +188,28 @@ export function AramPanel({ champSelect }: AramPanelProps) {
 }
 
 const styles = create({
-  // Figma "More champions": 56px tiles, five to a row, 16 apart
+  // Figma "More champions": 56px tiles, five to a row, 16 apart; narrower on a small phone
   bench: {
     display: 'grid',
     gap: 16,
-    gridTemplateColumns: 'repeat(5, 56px)',
+    gridTemplateColumns: 'repeat(5, minmax(0, 56px))',
     justifyContent: 'center',
   },
   benchTile: {
-    height: 56,
-    width: 56,
+    aspectRatio: '1',
+    height: 'auto',
+    width: '100%',
   },
-  // Figma: the cards' 101x181 "Champions", 16 apart and centered
+  // Figma: the cards' 101x181 "Champions", 16 apart and centered; three are narrower on a small phone
   card: {
     height: 181,
-    width: 101,
+    width: '100%',
   },
   cards: {
-    display: 'flex',
+    display: 'grid',
     gap: 16,
+    gridAutoColumns: 'minmax(0, 101px)',
+    gridAutoFlow: 'column',
     justifyContent: 'center',
   },
   // Figma "Body": 24 at the sides, 32 between the cards and the bench; room for the picked card's ring

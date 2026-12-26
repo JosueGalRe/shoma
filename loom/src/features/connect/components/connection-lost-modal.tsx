@@ -13,6 +13,7 @@ import { relayStoreSelectors, useRelayStore } from '@/core/state/relay-store'
 import { uiStoreSelectors, useUiStore } from '@/core/state/ui-store'
 
 import { useIsLossShown } from '../hooks/use-is-loss-shown'
+import { useNoticeFocus } from '../hooks/use-notice-focus'
 
 import { BlockBehind } from './block-behind'
 
@@ -45,6 +46,7 @@ export function ConnectionLostModal() {
   const isOnline = useSyncExternalStore(subscribeToOnline, readIsOnline)
   const setDismissed = useUiStore(uiStoreSelectors.setLossDismissed)
   const isOpen = useIsLossShown()
+  const finalFocus = useNoticeFocus(isOpen)
 
   // A new loss opens it again
   useEffect(() => {
@@ -71,6 +73,7 @@ export function ConnectionLostModal() {
     <OverlayContainer value={null}>
       <Modal
         description={t(getMessageKey(isOnline, lostReason))}
+        finalFocus={finalFocus}
         icon={isOnline ? undefined : <Icon name="error" size={32} />}
         open={isOpen}
         style={styles.panel}

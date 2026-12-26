@@ -17,11 +17,16 @@ export type ReadyCheckStore = ReadyCheckStoreState & ReadyCheckStoreActions
 
 export interface UseReadyCheckResult {
   accept: () => Promise<boolean>
+  // Changes as the countdown starts over, though it may be at the same second
+  clock: number
   decline: () => Promise<boolean>
+  // How many times the connection was lost
+  drops: number
   // Since the match popped, as the LCU reports it
   elapsedSeconds: number
-  hasReadyCheck: boolean
   isResponding: boolean
+  // It's from before the connection dropped: no answer leaves until the client says it again
+  isUpdating: boolean
   status: ReadyCheckStatus
   timer: number
 }

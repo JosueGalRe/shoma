@@ -32,26 +32,38 @@ export async function readLcuNow<TDomain>(
 
   const { content, status } = await transport.request(descriptor.path)
 
-  if (status === 404 && !descriptor.strict) {
+  if (status === 404 && (!descriptor.strict || descriptor.notFoundValue !== undefined)) {
     return descriptor.notFoundValue ?? null
   }
 
   assertGoodAnswer(descriptor.path, status)
 
-  return descriptor.parse(content)
+  const parsed = descriptor.parse(content)
+
+  if (parsed === null && descriptor.strict) {
+    throw new TypeError(`LCU answer not understood: ${descriptor.path}`)
+  }
+
+  return parsed
 }
 
 export function createLcuQueryOptions<TDomain>(descriptor: LcuQueryDescriptor<TDomain>, transport: LcuTransport | null) {
   return queryOptions({
     enabled: descriptor.enabled ? descriptor.enabled(transport) : Boolean(transport),
-    queryFn: async () => {
+    queryFn: async (context) => {
       if (!transport) {
         throw new Error('No transport')
       }
 
       try {
         if (descriptor.strict) {
-          return await readLcuNow(descriptor, transport)
+          // Asking for the signal is what has the query cancelled as its last observer goes
+          const signal = descriptor.dropsUnused ? context.signal : undefined
+          const now = await readLcuNow(descriptor, transport)
+
+          signal?.throwIfAborted()
+
+          return now
         }
 
         const result = await transport.request(descriptor.path)

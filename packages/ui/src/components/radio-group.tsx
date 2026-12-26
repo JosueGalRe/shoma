@@ -66,6 +66,8 @@ const styles = create({
     outlineWidth: 2,
     padding: 0,
     position: 'relative',
+    // Scrolled to by its focus, its ring shows whole
+    scrollMargin: 8,
     width: 32,
   },
   controlDisabled: {

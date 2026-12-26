@@ -74,6 +74,7 @@ export function QuickPlaySkinGrid({ championId, onPick, skinId, summonerId }: Qu
                 image={communityDragonGameDataUrl(skin.splashPath)}
                 label={skin.name}
                 size="large"
+                style={styles.tile}
                 value={String(skin.id)}
               />
             )
@@ -87,17 +88,18 @@ export function QuickPlaySkinGrid({ championId, onPick, skinId, summonerId }: Qu
 const styles = create({
   content: {
     paddingBlock: 6,
+    paddingInline: 24,
   },
   empty: {
     color: color.textSecondary,
     margin: 0,
     textAlign: 'center',
   },
-  // Figma: 175 by 105, 14 apart
+  // Figma: 175 by 105, 14 apart; narrower on a small phone
   grid: {
     display: 'grid',
     gap: 14,
-    gridTemplateColumns: 'repeat(2, 175px)',
+    gridTemplateColumns: 'repeat(2, minmax(0, 175px))',
     justifyContent: 'center',
   },
   scroll: {
@@ -107,5 +109,10 @@ const styles = create({
   },
   search: {
     flexShrink: 0,
+  },
+  tile: {
+    aspectRatio: '175 / 105',
+    height: 'auto',
+    width: '100%',
   },
 })

@@ -1,4 +1,4 @@
-import { createContext, type RefObject, useContext, useRef } from 'react'
+import { createContext, type RefObject, useContext, useLayoutEffect, useRef } from 'react'
 
 import { Dialog } from '@base-ui/react/dialog'
 import { Icon } from '@shoma/ui/icon'
@@ -10,6 +10,7 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { create, props } from '@stylexjs/stylex'
 
 import { useIsLossShown } from '@/features/connect/hooks/use-is-loss-shown'
+import { useIsReadyCheckShown } from '@/features/ready-check/hooks/use-is-ready-check-shown'
 
 import type { SocialLayerProps } from '../social-types'
 
@@ -35,8 +36,23 @@ export function SocialLayer({
   const popupRef = useRef<HTMLDivElement>(null)
   const parentPopup = useContext(ParentPopup)
   const docked = panel !== null
-  // The window's width may open it anew under the notice, which keeps the focus
-  const isUnderNotice = useIsLossShown()
+  const isLossShown = useIsLossShown()
+  const isReadyCheckShown = useIsReadyCheckShown()
+  // The window's width may open it anew under the notice, or a match found, which keeps the focus
+  const isUnderNotice = isLossShown || isReadyCheckShown
+  // What opened it. None when it opened along with the layer under it, as when the window's width opens both anew; and
+  // The friends' rows go once the notice of a lost connection is closed
+  const opener = useRef<Element>(null)
+  const wasClosed = useRef(false)
+
+  useLayoutEffect(() => {
+    if (open && wasClosed.current) {
+      opener.current = document.activeElement
+    }
+
+    wasClosed.current = !open
+  }, [open])
+
   // Pinned, it never slides: it's there from the start
   const slides = !pinned
 
@@ -53,6 +69,7 @@ export function SocialLayer({
       <Dialog.Portal container={panel ?? undefined}>
         <Dialog.Popup
           ref={popupRef}
+          data-social={docked ? 'docked' : 'over'}
           className={(state) => {
             return props(
               styles.popup,
@@ -64,7 +81,11 @@ export function SocialLayer({
           // Focus moves the default way for the keyboard only: after a tap or click, Chrome would ring the back arrow on
           // Opening and the button that opened it on closing. A tap leaves it in the layer underneath instead, ringless
           finalFocus={(closeType) => {
-            return closeType === 'keyboard' || (parentPopup?.current ?? false)
+            if (closeType === 'keyboard' && (!parentPopup || opener.current?.isConnected)) {
+              return true
+            }
+
+            return parentPopup?.current ?? false
           }}
           initialFocus={(openType) => {
             if (pinned || isUnderNotice) {

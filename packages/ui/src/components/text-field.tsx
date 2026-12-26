@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import type { ReactNode } from 'react'
 
 import { Field } from '@base-ui/react/field'
 import { create, props } from '@stylexjs/stylex'
@@ -22,6 +23,8 @@ export type TextFieldProps = Omit<Field.Control.Props, 'aria-label' | 'className
     description?: string
     error?: string
     onValueChange: (value: string) => void
+    // Inside the box before the text, e.g. a small IconButton
+    start?: ReactNode
     style?: StyleXStyles
     value: string
   }
@@ -34,6 +37,7 @@ export function TextField({
   error,
   label,
   onValueChange,
+  start,
   style,
   value,
   ...rest
@@ -45,6 +49,8 @@ export function TextField({
       {label ? <Field.Label {...props(text.marcellus13, styles.label)}>{label}</Field.Label> : null}
 
       <div {...props(styles.box)}>
+        {start}
+
         <Field.Control
           {...rest}
           ref={inputRef}

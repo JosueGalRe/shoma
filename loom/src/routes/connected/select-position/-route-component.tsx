@@ -4,11 +4,13 @@ import { Button } from '@shoma/ui/button'
 import { ScreenBackground } from '@shoma/ui/screen-background'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
+import { toast } from '@shoma/ui/tokens/toast.stylex'
 import { create, props } from '@stylexjs/stylex'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
+import { screenFoot } from '@/components/layout/toast-feet'
 import { TopBar } from '@/components/layout/top-bar'
 import { useChangeRole } from '@/core/lcu/lcu-mutations'
 import { createLcuQueryOptions, type LobbySession, lobbySessionDescriptor } from '@/core/lcu/queries'
@@ -60,11 +62,14 @@ export function SelectPositionRouteComponent() {
       return save({
         asked,
         readKey: readRolesKey,
-        send: () => {
-          return changeRole.mutateAsync(preferences)
+        send: (writeAllowed) => {
+          return writeAllowed(() => {
+            return changeRole.mutateAsync(preferences)
+          })
         },
       })
     },
+    networkMode: 'always',
   })
   const [picked, setPicked] = useState<Pick<LobbyRolePreferences, 'first' | 'second'>>()
   const [slot, setSlot] = useState<RoleSlot>(search.slot)
@@ -158,7 +163,7 @@ export function SelectPositionRouteComponent() {
         </div>
       </main>
 
-      <footer {...props(styles.footer)}>
+      <footer ref={screenFoot} {...props(styles.footer)}>
         {savePreferences.isError ? (
           <p role="alert" {...props(text.body4, styles.error)}>
             {t('lobby.errors.changeRoleFailed')}
@@ -203,6 +208,11 @@ const styles = create({
     display: 'grid',
     gap: 16,
     gridTemplateColumns: '1fr 1fr',
+    // To scroll the last ones above a toast
+    marginBlockEnd: toast.room,
+    transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
+    transitionProperty: 'margin-block-end',
+    transitionTimingFunction: 'ease-out',
   },
   heading: {
     display: 'flex',

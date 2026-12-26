@@ -32,8 +32,9 @@ export function QuickPlayChampionScreen({ option, quickPlay }: QuickPlayPickerPr
     enabled: Boolean(transport && quickPlay.summonerId && quickPlay.queueId),
   })
   const slot = quickPlay.slots[option]
-  const [championId, setChampionId] = useState(slot?.championId ?? 0)
-  const [skinId, setSkinId] = useState(slot?.skinId ?? 0)
+  // None until picked here, for the option's own as it is by then
+  const [picked, setPicked] = useState<{ championId: number; skinId: number }>()
+  const { championId, skinId } = picked ?? { championId: slot?.championId ?? 0, skinId: slot?.skinId ?? 0 }
   const [tab, setTab] = useState<ChampionTab>('champion')
 
   function goToLobby() {
@@ -41,8 +42,8 @@ export function QuickPlayChampionScreen({ option, quickPlay }: QuickPlayPickerPr
   }
 
   // The skin the player last took the champion into a game with, or its base one
-  function getDefaultSkin(picked: number) {
-    return settings?.data.skins[String(picked)] || picked * 1000
+  function getDefaultSkin(id: number) {
+    return settings?.data.skins[String(id)] || id * 1000
   }
 
   function rememberSkin() {
@@ -51,14 +52,13 @@ export function QuickPlayChampionScreen({ option, quickPlay }: QuickPlayPickerPr
     }
   }
 
-  function handlePick(picked: number) {
+  function handlePick(id: number) {
     // A champion either option holds keeps its skin
     const holder = quickPlay.slots.find((each) => {
-      return each.championId === picked
+      return each.championId === id
     })
 
-    setChampionId(picked)
-    setSkinId(holder?.skinId || getDefaultSkin(picked))
+    setPicked({ championId: id, skinId: holder?.skinId || getDefaultSkin(id) })
   }
 
   return (
@@ -77,7 +77,7 @@ export function QuickPlayChampionScreen({ option, quickPlay }: QuickPlayPickerPr
           return
         }
 
-        void quickPlay.setChampion(option, { championId, skinId }, () => {
+        quickPlay.setChampion(option, { championId, skinId }, () => {
           rememberSkin()
           goToLobby()
         })
@@ -100,6 +100,7 @@ export function QuickPlayChampionScreen({ option, quickPlay }: QuickPlayPickerPr
 
         <TabsPanel style={styles.panel} value="champion">
           <ChampionGrid
+            suggests
             isLoaded={championsQuery.isSuccess}
             options={championsQuery.data ?? []}
             value={championId}
@@ -108,7 +109,14 @@ export function QuickPlayChampionScreen({ option, quickPlay }: QuickPlayPickerPr
         </TabsPanel>
 
         <TabsPanel style={styles.panel} value="cosmetics">
-          <QuickPlaySkinGrid championId={championId} skinId={skinId} summonerId={quickPlay.summonerId} onPick={setSkinId} />
+          <QuickPlaySkinGrid
+            championId={championId}
+            skinId={skinId}
+            summonerId={quickPlay.summonerId}
+            onPick={(id) => {
+              setPicked({ championId, skinId: id })
+            }}
+          />
         </TabsPanel>
       </Tabs>
     </QuickPlayScreen>
@@ -123,12 +131,14 @@ const styles = create({
     display: 'flex',
     flexDirection: 'column',
     flexGrow: 1,
-    gap: 32,
+    gap: { '@media (max-height: 500px)': 12, default: 32 },
     minHeight: 0,
   },
+  // Over an open keyboard there's no room for a grid that scrolls inside: it takes its own height, and the screen scrolls
   tabs: {
     flexGrow: 1,
-    gap: 32,
+    flexShrink: { '@media (max-height: 500px)': 0, default: 1 },
+    gap: { '@media (max-height: 500px)': 12, default: 32 },
     minHeight: 0,
   },
 })

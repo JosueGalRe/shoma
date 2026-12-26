@@ -10,6 +10,7 @@ import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { create, props } from '@stylexjs/stylex'
 import { useQuery } from '@tanstack/react-query'
+import { Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
@@ -22,10 +23,10 @@ import {
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { BRAVERY_CHAMPION_ID, BRAVERY_TILE_URL } from '@/features/champ-select/arena'
 import { ROLE_ICONS } from '@/features/lobby/role-icons'
-import { rankedSearch, rankName } from '@/lib/fuzzy-search-utils'
 
+import { ChampionSearchSheet } from './champion-search-sheet'
 import { ChampionSortSheet } from './champion-sort-sheet'
-import { sortChampions } from './picker-utils'
+import { searchChampions, sortChampions } from './picker-utils'
 
 import type { ChampionGridProps, ChampionSort } from './picker-types'
 
@@ -35,11 +36,12 @@ const ANY_POSITION = 'ANY'
 // Figma "Select Champion": a name search over the champions, and the client's orders beside it. A search ranks by match,
 // As the client's ignores the order. Not in the Figma: the client's position filter, by the lanes the LCU recommends
 // Each champion for (/lol-perks/v1/recommended-champion-positions)
-export function ChampionGrid({ bravery, disabledIds, isLoaded, onPick, options, value }: ChampionGridProps) {
+export function ChampionGrid({ bravery, disabledIds, isLoaded, onPick, options, suggests = false, value }: ChampionGridProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<ChampionSort>('name')
+  const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [isSortOpen, setIsSortOpen] = useState(false)
   const [position, setPosition] = useState<(typeof POSITIONS)[number] | null>(null)
   const mastery = useQuery(createLcuQueryOptions(championMasteryDescriptor, transport)).data
@@ -60,25 +62,32 @@ export function ChampionGrid({ bravery, disabledIds, isLoaded, onPick, options, 
     favorites: favorites ?? new Set(),
     mastery: mastery ?? new Map(),
   })
-  const shown = search.trim()
-    ? rankedSearch({
-        items: champions,
-        limit: champions.length,
-        query: search,
-        rankItem: (query, champion) => {
-          return rankName(query, champion.name)
-        },
-      })
-    : champions
+  const shown = searchChampions(champions, search)
 
   return (
     <>
-      <div {...props(styles.searchRow)}>
+      <div ref={keepOverKeyboard} {...props(styles.searchRow)}>
         <TextField
           aria-label={t('lobby.quickPlay.search')}
           clearLabel={t('lobby.quickPlay.clearSearch')}
-          placeholder={t('lobby.quickPlay.search')}
+          // A small phone has no room for the whole of it
+          placeholder={t('lobby.quickPlay.searchSheet')}
           enterKeyHint="search"
+          start={
+            suggests ? (
+              <IconButton
+                aria-haspopup="dialog"
+                aria-label={t('lobby.quickPlay.searchSuggestions')}
+                size="small"
+                style={styles.suggest}
+                onClick={() => {
+                  setIsSearchOpen(true)
+                }}
+              >
+                <Search aria-hidden size={20} strokeWidth={1.5} />
+              </IconButton>
+            ) : undefined
+          }
           style={styles.search}
           value={search}
           onValueChange={setSearch}
@@ -99,12 +108,17 @@ export function ChampionGrid({ bravery, disabledIds, isLoaded, onPick, options, 
         />
 
         <IconButton
-          aria-label={t('lobby.quickPlay.sortBy')}
+          aria-label={t(sort === 'name' ? 'lobby.quickPlay.sortBy' : `lobby.quickPlay.sortedBy.${sort}`)}
+          style={styles.sort}
           onClick={() => {
             setIsSortOpen(true)
           }}
         >
           <Icon name="sort" />
+
+          <span aria-hidden {...props(text.marcellus11, styles.sortBadge, sort === 'name' && styles.sortBadgeHidden)}>
+            1
+          </span>
         </IconButton>
       </div>
 
@@ -143,9 +157,47 @@ export function ChampionGrid({ bravery, disabledIds, isLoaded, onPick, options, 
         </TileGroup>
       </ScrollArea>
 
+      {suggests ? (
+        <ChampionSearchSheet
+          champions={champions}
+          isLoaded={isLoaded}
+          open={isSearchOpen}
+          search={search}
+          onOpenChange={setIsSearchOpen}
+          onSearch={setSearch}
+        />
+      ) : null}
+
       <ChampionSortSheet open={isSortOpen} sort={sort} onApply={setSort} onOpenChange={setIsSortOpen} />
     </>
   )
+}
+
+// The keyboard leaves room for little more than the field and what it finds: as it opens over it, and only then, the field
+// Goes to the top. What scrolls after that is up to the player
+function keepOverKeyboard(row: HTMLElement | null) {
+  let wasShort = isShortScreen()
+
+  function handleResize() {
+    const isShort = isShortScreen()
+
+    if (isShort && !wasShort && row?.querySelector('input') === document.activeElement) {
+      row?.scrollIntoView({ block: 'start' })
+    }
+
+    wasShort = isShort
+  }
+
+  globalThis.addEventListener('resize', handleResize)
+
+  return () => {
+    globalThis.removeEventListener('resize', handleResize)
+  }
+}
+
+// As the styles' `max-height: 500px`
+function isShortScreen(): boolean {
+  return globalThis.innerHeight <= 500
 }
 
 const styles = create({
@@ -180,5 +232,35 @@ const styles = create({
     display: 'flex',
     flexShrink: 0,
     gap: 8,
+    scrollMarginBlockStart: 8,
+  },
+  sort: {
+    position: 'relative',
+  },
+  // Figma (159:14118): how many orders are on, over the button's corner, while it isn't the default one
+  sortBadge: {
+    alignItems: 'center',
+    backgroundColor: color.accent,
+    borderRadius: '50%',
+    color: color.text,
+    display: 'flex',
+    height: 24,
+    justifyContent: 'center',
+    pointerEvents: 'none',
+    position: 'absolute',
+    right: -10,
+    top: -10,
+    transitionDuration: '150ms',
+    transitionProperty: 'opacity',
+    transitionTimingFunction: 'ease-out',
+    width: 24,
+  },
+  sortBadgeHidden: {
+    opacity: 0,
+  },
+  // Closer to the box's edge and to the text, which has little room left on a small phone
+  suggest: {
+    marginInlineEnd: -4,
+    marginInlineStart: -10,
   },
 })

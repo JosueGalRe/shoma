@@ -17,14 +17,19 @@ import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { replaceUnderSocial } from '@/features/social/hooks/use-social-history'
 
 import { canPick, type LobbyPick } from '../utils/lobby-selectors'
-import { writeToLobby } from '../utils/lobby-write'
+
+// Asks the client again and, if all it has said since the player's tap allows the change, writes at once
+type WriteAllowed = (write: () => Promise<unknown>) => Promise<void>
 
 interface PickSave {
   // The lobby it was picked in, whatever the screen has by the time it's sent
   asked: LobbySession | null
   // What it was picked over, which must still be the same
   readKey: (lobby: LobbySession | null) => string
-  send: () => Promise<unknown>
+  // Its writes, each in its own `writeAllowed`, which must send without waiting for anything else
+  send: (writeAllowed: WriteAllowed) => Promise<void>
+  // Aborted once the player leaves it: nothing else is asked for or sent
+  signal?: AbortSignal
 }
 
 // Whether the lobby offers what this screen picks, and its save, only while it does. Once it doesn't, as when the PC changes
@@ -57,10 +62,12 @@ export function useLobbySelector(pick: LobbyPick) {
     }
   }, [isGone])
 
-  async function save({ asked, readKey, send }: PickSave): Promise<void> {
+  // To call from the tap itself: from then on, whatever the client says counts
+  async function save({ asked, readKey, send, signal }: PickSave): Promise<void> {
+    const live = watchLcu(lobbySessionDescriptor, transport)
     const search = watchLcu(queueDescriptor, transport)
 
-    try {
+    async function writeAllowed(write: () => Promise<unknown>): Promise<void> {
       const [hasQueues] = await Promise.all([
         // Still on its way if the screen has just opened or the connection is just back
         queryClient.query(queuesOptions).then(
@@ -74,28 +81,41 @@ export function useLobbySelector(pick: LobbyPick) {
         search.refresh(),
       ])
 
-      await writeToLobby({ asked, queryClient, transport }, async (lobbies) => {
-        const now = {
-          isSearching: search.said.some((state) => {
-            return state?.isSearching
-          }),
-          queues: queryClient.getQueryData(queuesOptions.queryKey) ?? [],
-        }
+      signal?.throwIfAborted()
+      await live.refresh()
+      signal?.throwIfAborted()
 
-        if (
-          !lobbies.every((current) => {
-            // With no answer, not even that there's none, only the lobby's own word will do
-            const isKnown = hasQueues || current[pick.selector === 'isQuickPlay' ? 'showsSlots' : 'showsPositions'] !== null
+      const now = {
+        isSearching: search.said.some((state) => {
+          return state?.isSearching
+        }),
+        queues: queryClient.getQueryData(queuesOptions.queryKey) ?? [],
+      }
 
-            return isKnown && readKey(current) === readKey(asked) && canPick(pick, current, now)
-          })
-        ) {
-          throw new Error('The lobby is no longer the one it was picked for')
-        }
+      if (
+        !live.said.every((current) => {
+          // With no answer, not even that there's none, only the lobby's own word will do
+          const isKnown = hasQueues || current?.[pick.selector === 'isQuickPlay' ? 'showsSlots' : 'showsPositions'] !== null
 
-        await send()
-      })
+          return current !== null && isKnown && readKey(current) === readKey(asked) && canPick(pick, current, now)
+        })
+      ) {
+        throw new Error('The lobby is no longer the one it was picked for')
+      }
+
+      await write()
+    }
+
+    try {
+      await send(writeAllowed)
+    } catch (error) {
+      if (!signal?.aborted) {
+        void queryClient.invalidateQueries({ queryKey: lobbySessionDescriptor.queryKey })
+      }
+
+      throw error
     } finally {
+      live.stop()
       search.stop()
     }
   }

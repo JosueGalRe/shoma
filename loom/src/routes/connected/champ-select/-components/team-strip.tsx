@@ -6,6 +6,7 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { create, props } from '@stylexjs/stylex'
 import { useTranslation } from 'react-i18next'
 
+import { screenFoot } from '@/components/layout/toast-feet'
 import { readRole } from '@/core/lcu/parsers/lobby'
 import { ARENA_SUBTEAMS, arenaSubteamIconUrl, BRAVERY_CHAMPION_ID, championCircleUrl } from '@/features/champ-select/arena'
 
@@ -103,7 +104,7 @@ export function TeamStrip({ champSelect, onOpenChange, onTrade, open }: TeamStri
 
   return (
     <div {...props(styles.root)}>
-      <div {...props(styles.panel, open && styles.panelOpen)}>
+      <div ref={screenFoot} {...props(styles.panel, open && styles.panelOpen, open && subteams.length > 5 && styles.panelTall)}>
         <div aria-hidden={open} inert={open} {...props(styles.collapsed, open && styles.hidden)}>
           <span {...props(styles.stack)}>
             {champSelect.team.map((member) => {
@@ -114,7 +115,11 @@ export function TeamStrip({ champSelect, onOpenChange, onTrade, open }: TeamStri
           {subteams.length > 0 ? (
             <span {...props(styles.subteamIcons)}>
               {subteams.map(({ subteam }) => {
-                return <span key={subteam}>{renderSubteamIcon(subteam)}</span>
+                return (
+                  <span key={subteam} {...props(styles.collapsedSubteam)}>
+                    {renderSubteamIcon(subteam)}
+                  </span>
+                )
               })}
             </span>
           ) : (
@@ -238,6 +243,10 @@ const styles = create({
     transitionDuration: '150ms',
     transitionProperty: 'opacity',
   },
+  // Takes its icon's size until seven of them have to share the strip's half
+  collapsedSubteam: {
+    minWidth: 0,
+  },
   enemy: {
     borderColor: color.tileBorder,
   },
@@ -310,6 +319,10 @@ const styles = create({
     backgroundColor: color.teamsOverlay,
     height: OPEN_HEIGHT,
   },
+  // Arena 2v2's seven rival teams, every one in view where the screen has room; the list scrolls where it doesn't
+  panelTall: {
+    height: 'min(384px, 60dvh)',
+  },
   position: {
     textTransform: 'uppercase',
   },
@@ -334,15 +347,18 @@ const styles = create({
   },
   // Figma Arena: each rival team's icon at its row's start
   subteamIcon: {
+    aspectRatio: '1',
     flexShrink: 0,
-    height: 28,
+    height: 'auto',
+    maxWidth: '100%',
     width: 28,
   },
+  // Up to the arrow in the middle: its 20px half and 4 more
   subteamIcons: {
     display: 'flex',
-    gap: 4,
+    gap: 2,
+    maxWidth: 'calc(50% - 24px)',
   },
-  // Arena 2v2 has seven rival teams, more than the open strip fits
   subteams: {
     minHeight: 0,
     overflowY: 'auto',

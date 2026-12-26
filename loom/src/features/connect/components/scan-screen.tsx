@@ -110,8 +110,10 @@ const styles = create({
     borderColor: color.text,
     borderStyle: 'solid',
     borderWidth: 0,
-    // The Figma's white line has nothing to stand out from over a bright picture, as a QR on a white screen
-    filter: 'drop-shadow(0 0 1px rgb(0 0 0 / 80%))',
+    // The Figma's white line has nothing to stand out from over a bright picture, as a QR on a white screen: a black line
+    // All around it, soft at its edge
+    filter:
+      'drop-shadow(1px 0 0 #000) drop-shadow(-1px 0 0 #000) drop-shadow(0 1px 0 #000) drop-shadow(0 -1px 0 #000) drop-shadow(0 0 1px #000)',
     height: 52,
     pointerEvents: 'none',
     position: 'absolute',
