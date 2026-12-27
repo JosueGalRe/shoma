@@ -9,6 +9,8 @@ import { palette } from './palette.stylex'
 export const color = defineVars({
   accent: palette.shimmer500,
   accentPressed: palette.shimmer600,
+  // Behind text over the art, whose brightest leaves white over 4.5:1
+  artLabel: 'rgb(1 10 19 / 70%)',
   // Navy veil the Figma lays over the screen art
   artScrim: 'rgb(12 21 30 / 49%)',
   background: palette.navy500,

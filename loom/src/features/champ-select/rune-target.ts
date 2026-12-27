@@ -31,6 +31,25 @@ export interface LiveRuneTarget {
   stop: () => void
 }
 
+// The modes said of the session's queue, the best word first. More than one, and nobody can tell which it is
+export function readGameModes({
+  gameflow,
+  queue,
+  session,
+}: {
+  gameflow: GameflowSession | null
+  queue: GameQueue | undefined
+  session: ChampSelectSession | null
+}): string[] {
+  // Entering champ select, the last game's queue is still there for a moment
+  const gameflowQueue = gameflow?.queue?.id === session?.queueId ? gameflow?.queue : null
+  const modes = [session?.gameMode, queue?.gameMode, gameflowQueue?.gameMode].flatMap((gameMode) => {
+    return gameMode || []
+  })
+
+  return [...new Set(modes)]
+}
+
 // Whether the gameflow session is of this game: entering champ select it still brings the last one's for a moment. By
 // The game's id, else by its queue; null when neither says
 function isSameGame(session: ChampSelectSession | null, gameflow: GameflowSession | null): boolean | null {
@@ -61,7 +80,7 @@ export function resolveChampSelectMap({
   const map = gameflow?.map ?? null
   const mode = resolveGameMode({
     benchEnabled: session?.benchEnabled ?? (session?.benchChampions?.length ?? 0) > 0,
-    gameMode: session?.gameMode ?? queue?.gameMode,
+    gameMode: readGameModes({ gameflow, queue, session })[0],
     mapId: session?.mapId,
     queueId: session?.queueId,
   })
@@ -79,6 +98,13 @@ export function resolveChampSelectMap({
     mode,
     suppressesRunes: isCurrent === true && map?.suppressesRunes === true,
   }
+}
+
+// Partial sessions may omit the phase. Only an explicit lock ends a rune write.
+export function isRunePhaseLocked(session: ChampSelectSession | null | undefined): boolean {
+  const phase = session?.timer?.phase
+
+  return phase === 'GAME_STARTING' || (phase === 'BAN_PICK' && session?.allowSubsetChampionPicks === true)
 }
 
 export function readRuneTarget(session: ChampSelectSession | null, map: ChampSelectMap): RuneTarget {

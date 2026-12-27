@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { type ChampionSummary, useChampions } from '@/core/http/ddragon'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
@@ -38,19 +38,27 @@ import {
   postChampionSwap,
   swapBenchChampion,
 } from '@/features/champ-select/champ-select-mutations'
+import { canChangeLoadout, contradictsQueue, findLocalMember } from '@/features/champ-select/loadout-access'
 import {
+  isRunePhaseLocked,
   isSameRuneTarget,
   type LiveRuneTarget,
+  readGameModes,
   readRuneTarget,
   resolveChampSelectMap,
   type RuneTarget,
 } from '@/features/champ-select/rune-target'
+import { isLocalPlayer } from '@/features/champ-select/save-context'
 import { type GameMode } from '@/features/modes/mode-engine'
 import { MULTITEAM_LOBBY_CONFIG } from '@/features/modes/multiteam-lobby'
 import { useCountdown } from '@/hooks/use-countdown'
 
+import { type ChampSelectContextIds, useChampSelectContext } from './use-champ-select-context'
+
 import type { ChampSelectTrade, WardSkin } from '@/core/lcu/parsers/champ-select'
 import type { CellId, ChampionId as ChampionIdType, SpellId } from '@/core/types/branded'
+
+const SESSION_QUERY_HASH = hashKey(champSelectSessionDescriptor.queryKey)
 
 export interface ChampSelectAramState {
   bench: ChampionIdType[]
@@ -78,6 +86,7 @@ export interface UseChampSelectResult {
   banChampion: (championId: ChampionIdType) => Promise<boolean>
   bannableChampionIds: ChampionIdType[]
   bannedChampions: ChampionIdType[]
+  beginRuneWrite: () => () => boolean
   benchChampionIds: ChampionIdType[]
   champions: ChampionSummary[]
   // Skin, spells and ward, shown at once and taken back if the client refuses them
@@ -86,11 +95,14 @@ export interface UseChampSelectResult {
   dataError: string | null
   enemyTeam: ChampSelectMember[]
   error: string | null
-  // The LCU's game mode (CLASSIC, ARAM, CHERRY…), from the queue since the session has none
-  gameMode: string
+  // The LCU's game mode (CLASSIC, ARAM, CHERRY…), from the queue or the game since the session has none. Undefined while
+  // Nothing says it
+  gameMode: string | undefined
   isAram: boolean
   isArena: boolean
   isLoading: boolean
+  // Whether all that say the mode say the same one, and one the queue may be of
+  isModeClear: boolean
   isMyTurn: boolean
   localPlayerCellId: CellId | null
   lockInChampion: () => Promise<boolean>
@@ -121,7 +133,7 @@ interface SelectionOverride {
   wardSkinId?: number
 }
 
-export function useChampSelect(): UseChampSelectResult {
+export function useChampSelect(): UseChampSelectResult & { context: ChampSelectContextIds } {
   const transport = useSharedLCUTransport()
   const queryClient = useQueryClient()
 
@@ -154,6 +166,9 @@ export function useChampSelect(): UseChampSelectResult {
     session,
   })
   const { mode } = map
+  const gameModes = readGameModes({ gameflow: gameflowQuery.data ?? null, queue, session })
+  const game = { gameMode: gameModes[0], isAram: mode === 'aram', isArena: mode === 'arena', session }
+  const context = useChampSelectContext(game)
   // The client's teams of 2, or of 3 in the queues it lists, which match its multiteam lobby's table
   const subteamSize = mode === 'arena' ? (MULTITEAM_LOBBY_CONFIG[queueId ?? 0]?.playerSlotCount ?? 2) : 0
   // Memoized so React Compiler sees it frozen: reading it further down keeps the hook's memoization
@@ -176,6 +191,9 @@ export function useChampSelect(): UseChampSelectResult {
   // Local overrides: instant feedback for selections that the session confirms later.
   const [previewOverride, setPreviewOverride] = useState<ChampionIdType | null>(null)
   const [selectionOverride, setSelectionOverride] = useState<SelectionOverride>({})
+  const { spell1Id, spell2Id, ...otherOverrides } = selectionOverride
+  const [selectionId, setSelectionId] = useState(context.id)
+  const activeId = useRef(context.id)
   const [error, setError] = useState<string | null>(null)
   const [aramError, setAramError] = useState<string | null>(null)
   const [isMutating, setIsMutating] = useState(false)
@@ -188,11 +206,24 @@ export function useChampSelect(): UseChampSelectResult {
     setPreviewOverride(null)
   }
 
-  // Champ select ended: the next one starts without this one's overrides
-  if (!session && (previewOverride !== null || Object.keys(selectionOverride).length > 0)) {
+  // Reconnecting can replace the player or game without an empty session in between.
+  if (selectionId !== context.id) {
+    setSelectionId(context.id)
     setPreviewOverride(null)
     setSelectionOverride({})
+  } else if (
+    spell1Id !== undefined &&
+    spell2Id !== undefined &&
+    localMember?.spell1Id === spell1Id &&
+    localMember.spell2Id === spell2Id
+  ) {
+    // Once the client echoes both spells, its next pair takes precedence.
+    setSelectionOverride(otherOverrides)
   }
+
+  useLayoutEffect(() => {
+    activeId.current = context.id
+  }, [context.id])
 
   // A ban starts empty: the champion the player declared is no ban
   const sessionSelectedChampion =
@@ -207,8 +238,8 @@ export function useChampSelect(): UseChampSelectResult {
   const selection: ChampSelectSelectionState = {
     championId: selectedChampion,
     skinId: selectionOverride.skinId ?? localMember?.selectedSkinId ?? null,
-    spell1Id: selectionOverride.spell1Id ?? localMember?.spell1Id ?? null,
-    spell2Id: selectionOverride.spell2Id ?? localMember?.spell2Id ?? null,
+    spell1Id: context.isChecking ? null : (spell1Id ?? localMember?.spell1Id ?? null),
+    spell2Id: context.isChecking ? null : (spell2Id ?? localMember?.spell2Id ?? null),
     wardSkinId: selectionOverride.wardSkinId ?? loadoutQuery.data?.wardSkinId ?? wardSkinsQuery.data?.[0]?.id ?? null,
   }
 
@@ -333,7 +364,7 @@ export function useChampSelect(): UseChampSelectResult {
 
   const changeSelection = useCallback(
     async (patch: ChampSelectSelectionPatch): Promise<boolean> => {
-      if (!transport) {
+      if (!transport || activeId.current !== context.id) {
         return false
       }
 
@@ -366,6 +397,10 @@ export function useChampSelect(): UseChampSelectResult {
       )
 
       function takeBack() {
+        if (activeId.current !== context.id) {
+          return
+        }
+
         setSelectionOverride((current) => {
           return Object.fromEntries(
             Object.entries(current).filter(([key]) => {
@@ -399,7 +434,7 @@ export function useChampSelect(): UseChampSelectResult {
         return false
       }
     },
-    [loadoutId, queryClient, transport],
+    [context.id, loadoutId, queryClient, transport],
   )
 
   const swapChampion = useCallback(
@@ -421,11 +456,75 @@ export function useChampSelect(): UseChampSelectResult {
     [invalidateSession, transport],
   )
 
+  // Keep the last lock across tabs. A new phase can allow the next tap, never resume an interrupted write.
+  const runePhase = useRef<{ locked: boolean; pending?: Promise<unknown> }>({ locked: false })
+  const runeUpdates = useRef(0)
+  const noteRunePhase = useCallback(
+    (next: ChampSelectSession | null) => {
+      if (isRunePhaseLocked(next)) {
+        const query = queryClient.getQueryCache().find({ queryKey: champSelectSessionDescriptor.queryKey })
+
+        runePhase.current = { locked: true, pending: query?.state.fetchStatus === 'fetching' ? query.promise : undefined }
+      } else if (runePhase.current.locked && canChangeLoadout(next)) {
+        runePhase.current.locked = false
+        runePhase.current.pending = undefined
+      }
+    },
+    [queryClient],
+  )
+
+  useEffect(() => {
+    // The initial snapshot also reaches the cache as a manual success. Only an update can reopen it that way.
+    const updates = transport?.observe(
+      champSelectSessionDescriptor.path,
+      ({ content, status }) => {
+        const next = status >= 200 && status < 300 ? champSelectSessionDescriptor.parse(content) : null
+
+        if (canChangeLoadout(next)) {
+          runeUpdates.current += 1
+          noteRunePhase(next)
+        }
+      },
+      { isUpdatesOnly: true },
+    )
+    const stop = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.query.queryHash !== SESSION_QUERY_HASH || event.action.type !== 'success') {
+        return
+      }
+
+      const { pending } = runePhase.current
+      const next = queryClient.getQueryData<ChampSelectSession>(champSelectSessionDescriptor.queryKey) ?? null
+
+      if (event.action.manual ? isRunePhaseLocked(next) : !pending || pending !== event.query.promise) {
+        noteRunePhase(next)
+      }
+    })
+
+    return () => {
+      stop()
+
+      void updates
+        ?.then((unsubscribe) => {
+          unsubscribe()
+        })
+        .catch(() => {})
+    }
+  }, [noteRunePhase, queryClient, transport])
+
+  function beginRuneWrite() {
+    const phase = runePhase.current
+
+    return () => {
+      return phase === runePhase.current && !phase.locked && activeId.current === context.id
+    }
+  }
+
   function watchRuneTarget(): LiveRuneTarget {
+    const phase = runePhase.current
     const liveSession = watchLcu(champSelectSessionDescriptor, transport)
     const liveGameflow = watchLcu(gameflowSessionDescriptor, transport)
 
-    return {
+    const live: LiveRuneTarget = {
       isStill: (target) => {
         // It only adds to the session: while it says nothing, what the screen has stays good
         const gameflows = liveGameflow.said.length > 0 ? liveGameflow.said : [null]
@@ -433,6 +532,7 @@ export function useChampSelect(): UseChampSelectResult {
         return liveSession.said.every((said) => {
           return (
             said !== null &&
+            !isRunePhaseLocked(said) &&
             gameflows.every((gameflow) => {
               const saidMap = resolveChampSelectMap({
                 gameflow: gameflow ?? gameflowQuery.data ?? null,
@@ -451,17 +551,40 @@ export function useChampSelect(): UseChampSelectResult {
       refreshMap: () => {
         return liveGameflow.refresh().catch(() => {})
       },
-      refreshSession: liveSession.refresh,
+      refreshSession: async () => {
+        const updates = runeUpdates.current
+
+        await liveSession.refresh()
+
+        // A superseded answer still vetoes this attempt in isStill, but cannot block the next tap.
+        if (phase !== runePhase.current || updates !== runeUpdates.current || activeId.current !== context.id) {
+          return
+        }
+
+        const latest = liveSession.said.at(-1) ?? null
+
+        if (
+          isRunePhaseLocked(latest) ||
+          (phase.locked &&
+            isLocalPlayer(latest, session && findLocalMember(session)) &&
+            live.isStill(readRuneTarget(session, map)))
+        ) {
+          noteRunePhase(latest)
+        }
+      },
       stop: () => {
         liveSession.stop()
         liveGameflow.stop()
       },
     }
+
+    return live
   }
 
   const dataError = championsQuery.error || spellsQuery.error || sessionQuery.error ? 'errors.generic' : null
 
   return {
+    ...game,
     actions: derived.actions,
     aram: {
       bench: derived.benchChampionIds,
@@ -474,17 +597,21 @@ export function useChampSelect(): UseChampSelectResult {
     banChampion,
     bannableChampionIds: bannableChampionIdsQuery.data ?? [],
     bannedChampions: derived.bannedChampions,
+    beginRuneWrite,
     benchChampionIds: derived.benchChampionIds,
     champions: championsQuery.data ?? [],
     changeSelection,
+    context,
     currentAction: derived.currentAction,
     dataError,
     enemyTeam: derived.enemyTeam,
     error,
-    gameMode: session?.gameMode ?? queue?.gameMode ?? 'CLASSIC',
-    isAram: mode === 'aram',
-    isArena: mode === 'arena',
     isLoading: sessionQuery.isLoading || championsQuery.isLoading,
+    isModeClear:
+      gameModes.length < 2 &&
+      !gameModes.some((gameMode) => {
+        return contradictsQueue(queueId, gameMode)
+      }),
     isMyTurn: derived.isMyTurn,
     localPlayerCellId: derived.localPlayerCellId,
     lockInChampion,
@@ -495,7 +622,6 @@ export function useChampSelect(): UseChampSelectResult {
     selectChampionForTurn,
     selectedChampion,
     selection,
-    session,
     subteamSize,
     summonerSpells: spellsQuery.data ?? [],
     swapChampion,

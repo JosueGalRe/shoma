@@ -1,3 +1,5 @@
+import type { MouseEvent } from 'react'
+
 import { create, props } from '@stylexjs/stylex'
 import { Info } from 'lucide-react'
 
@@ -6,10 +8,20 @@ import { color } from '../tokens/color.stylex'
 import type { StyleXStyles } from '@stylexjs/stylex'
 
 // The optional info badge of Tile and RoundTile: both take either both props or neither
-export type TileInfoProps = { infoLabel: string; onInfoClick: () => void } | { infoLabel?: never; onInfoClick?: never }
+export type TileInfoProps =
+  | { infoLabel: string; onInfoClick: (event: MouseEvent<HTMLButtonElement>) => void }
+  | { infoLabel?: never; onInfoClick?: never }
 
 // Figma "info": a shimmer-500 dot with a mana-50 outline and "i", a button of its own beside the tile's toggle
-export function TileInfo({ label, onClick, style }: { label: string; onClick: () => void; style: StyleXStyles }) {
+export function TileInfo({
+  label,
+  onClick,
+  style,
+}: {
+  label: string
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void
+  style: StyleXStyles
+}) {
   return (
     <button aria-label={label} type="button" onClick={onClick} {...props(styles.info, style)}>
       <Info size={22} strokeWidth={1.5} {...props(styles.icon)} />

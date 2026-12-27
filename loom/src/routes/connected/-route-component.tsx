@@ -99,7 +99,7 @@ const styles = create({
   },
   // As `toasts`, in the overlays' own box, which already ends over the safe area
   dockedToasts: {
-    bottom: 'max(24px, var(--toast-screen-foot, 0px) + 16px, var(--toast-sheet-foot, 0px) + 16px)',
+    bottom: 'max(24px, var(--toast-screen-foot, 0px) * var(--toast-screen, 1) + 16px, var(--toast-sheet-foot, 0px) + 16px)',
   },
   // Native scroll, not ScrollArea: Radix's display:table viewport breaks the screens that fill the height and center.
   // It keeps the screens not rewritten yet scrollable, as the old layout did
@@ -139,10 +139,11 @@ const styles = create({
     minWidth: 0,
     position: 'relative',
   },
-  // Figma Swift Play lobby: the snackbar sits just over the screens' bottom action, whatever it holds, or a sheet's
+  // Figma Swift Play lobby: the snackbar sits just over the screens' bottom action, whatever it holds, or a sheet's,
+  // Alone if it's a full-height one
   toasts: {
     bottom:
-      'max(24px + env(safe-area-inset-bottom), var(--toast-screen-foot, 0px) + 16px + env(safe-area-inset-bottom), var(--toast-sheet-foot, 0px) + 16px)',
+      'max(24px + env(safe-area-inset-bottom), var(--toast-screen-foot, 0px) * var(--toast-screen, 1) + 16px + env(safe-area-inset-bottom), var(--toast-sheet-foot, 0px) + 16px)',
   },
   toastsOverSocial: {
     bottom:

@@ -34,6 +34,7 @@ export interface ChampSelectMember {
   championPickIntent?: ChampionIdType
   displayName?: string
   gameName?: string
+  puuid?: string
   selectedSkinId?: number
   spell1Id?: SpellId
   spell2Id?: SpellId
@@ -53,11 +54,14 @@ export interface ChampSelectTimer {
 export interface ChampSelectSession {
   gameId?: number
   actions?: ChampSelectAction[][]
+  // ARAM's cards
+  allowSubsetChampionPicks?: boolean
   benchChampions?: ChampSelectBenchChampion[]
   benchEnabled?: boolean
   // Some queues forbid banning a champion an ally declared, which the client's ban button then refuses
   disallowBanningTeammateHoveredChampions?: boolean
   gameMode?: string
+  isSpectating?: boolean
   localPlayerCellId?: CellId
   mapId?: number
   myTeam?: ChampSelectMember[]

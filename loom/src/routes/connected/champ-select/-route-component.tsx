@@ -6,16 +6,22 @@ import { ScreenBackground } from '@shoma/ui/screen-background'
 import { Tabs, TabsPanel } from '@shoma/ui/tabs'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { create, props } from '@stylexjs/stylex'
+import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import { screenFoot } from '@/components/layout/toast-feet'
 import { useChampSelect } from '@/features/champ-select'
+import { useCompanionEditor } from '@/features/champ-select/hooks/use-companion-editor'
+import { useEmoteEditor } from '@/features/champ-select/hooks/use-emote-editor'
+import { focusSectionTab } from '@/features/champ-select/hooks/use-return-focus'
 
 import { AssignedPositions } from './-components/assigned-positions'
 import { ChampSelectHeader } from './-components/champ-select-header'
 import { isBanStage, readChampSelectStage, STAGE_TITLES } from './-components/champ-select-screen-utils'
 import { ChampionPanel } from './-components/champion-panel'
 import { ChampionTradeModal } from './-components/champion-trade-modal'
+import { CompanionsPanel } from './-components/companions-panel'
+import { EmotesPanel } from './-components/emotes-panel'
 import { PicksPanel } from './-components/picks-panel'
 import { RunesPanel } from './-components/runes-panel'
 import { SpellsPanel } from './-components/spells-panel'
@@ -33,20 +39,48 @@ const INTRO_MS = 3000
 export function ChampSelectRouteComponent() {
   const { t } = useTranslation()
   const champSelect = useChampSelect()
-  const { session } = champSelect
+  const { context, session } = champSelect
   const stage = readChampSelectStage(session)
   const mapUrl = useChampSelectMap(session)
-  const [tab, setTab] = useState<ChampSelectTab>('champion')
+  // Here, so what isn't saved yet stays through the other sections
+  const emotes = useEmoteEditor(champSelect, context)
+  const companions = useCompanionEditor(champSelect, context)
+  // The loadout waits for the end of the deal, even after the player picks a card.
+  const isPickingCards = session?.allowSubsetChampionPicks === true && session.timer?.phase === 'BAN_PICK'
+  // Arena has no runes or wards; ARAM has no wards.
+  const hasWards = !isPickingCards && !champSelect.isArena && !champSelect.isAram
+  const hasRunes = !isPickingCards && !champSelect.isArena
+  const [chosenTab, setChosenTab] = useState<ChampSelectTab>('champion')
+  // A section this queue turned out not to have
+  const isGone =
+    (chosenTab === 'ward' && !hasWards) ||
+    (chosenTab === 'emote' && !emotes.isEnabled) ||
+    (chosenTab === 'companion' && !companions.isEnabled)
+  const tab = isGone ? 'picks' : chosenTab
   const [isTeamsOpen, setIsTeamsOpen] = useState(false)
   const [actionSlot, setActionSlot] = useState<HTMLDivElement | null>(null)
   const [isIntroShown, setIsIntroShown] = useState(stage === 'planning')
   const [askedTradeId, setAskedTradeId] = useState<number | null>(null)
   // Figma "prepare for battle": once the game is starting nothing can change, so only the picks stay
   const isStarting = session?.timer?.phase === 'GAME_STARTING'
-  const isLoadout = !isStarting && (tab === 'spell' || tab === 'rune' || tab === 'ward')
+  const isLoadout = !isStarting && tab !== 'champion' && tab !== 'picks'
   const hasPositions = champSelect.team.some((member) => {
     return Boolean(member.assignedPosition)
   })
+
+  // A loadout tab from before the cards must not reopen when the deal ends.
+  if (isPickingCards && chosenTab !== 'champion' && chosenTab !== 'picks') {
+    setChosenTab('picks')
+  }
+
+  // From Picks, whose tapped button goes away with it
+  function openTab(next: ChampSelectTab) {
+    flushSync(() => {
+      setChosenTab(next)
+    })
+
+    focusSectionTab()
+  }
 
   // External system sync: the intro fades away on its own, as the client's does
   useEffect(() => {
@@ -66,7 +100,7 @@ export function ChampSelectRouteComponent() {
       style={styles.screen}
       value={isStarting ? 'picks' : tab}
       onValueChange={(value: ChampSelectTab) => {
-        setTab(value)
+        setChosenTab(value)
         setIsTeamsOpen(false)
       }}
     >
@@ -80,29 +114,58 @@ export function ChampSelectRouteComponent() {
       />
 
       <TabsPanel style={[styles.panel, styles.championPanel]} value="champion">
-        <ChampionPanel actionSlot={actionSlot} champSelect={champSelect} stage={stage} />
+        <ChampionPanel actionSlot={actionSlot} champSelect={champSelect} contextId={context.id} stage={stage} />
       </TabsPanel>
 
-      <TabsPanel style={styles.panel} value="spell">
-        <SpellsPanel actionSlot={actionSlot} champSelect={champSelect} />
-      </TabsPanel>
+      {isPickingCards ? null : (
+        <TabsPanel style={styles.panel} value="spell">
+          <SpellsPanel key={context.id} actionSlot={actionSlot} champSelect={champSelect} isChecking={context.isChecking} />
+        </TabsPanel>
+      )}
 
       <TabsPanel style={styles.panel} value="picks">
-        <PicksPanel actionSlot={actionSlot} champSelect={champSelect} onOpenTab={setTab} />
+        <PicksPanel
+          actionSlot={actionSlot}
+          champSelect={champSelect}
+          companions={companions}
+          contextId={context.id}
+          emotes={emotes}
+          hasWards={hasWards}
+          isPickingCards={isPickingCards}
+          isStarting={isStarting}
+          onOpenTab={openTab}
+        />
       </TabsPanel>
 
-      {/* Arena has no runes and no wards, as the Figma's Arena tabs leave them out */}
-      {champSelect.isArena ? null : (
-        <>
-          <TabsPanel style={styles.panel} value="rune">
-            <RunesPanel actionSlot={actionSlot} champSelect={champSelect} />
-          </TabsPanel>
+      {hasRunes ? (
+        <TabsPanel style={styles.panel} value="rune">
+          <RunesPanel actionSlot={actionSlot} champSelect={champSelect} />
+        </TabsPanel>
+      ) : null}
 
-          <TabsPanel style={styles.panel} value="ward">
-            <WardsPanel actionSlot={actionSlot} champSelect={champSelect} />
-          </TabsPanel>
-        </>
-      )}
+      {hasWards ? (
+        <TabsPanel style={styles.panel} value="ward">
+          <WardsPanel actionSlot={actionSlot} champSelect={champSelect} />
+        </TabsPanel>
+      ) : null}
+
+      {companions.isEnabled ? (
+        <TabsPanel style={styles.panel} value="companion">
+          <CompanionsPanel key={context.id} actionSlot={actionSlot} contextId={context.id} editor={companions} />
+        </TabsPanel>
+      ) : null}
+
+      {emotes.isEnabled ? (
+        <TabsPanel style={styles.panel} value="emote">
+          <EmotesPanel
+            key={context.id}
+            actionSlot={actionSlot}
+            champSelect={champSelect}
+            contextId={context.id}
+            editor={emotes}
+          />
+        </TabsPanel>
+      ) : null}
 
       <TeamStrip
         champSelect={champSelect}
@@ -123,30 +186,48 @@ export function ChampSelectRouteComponent() {
         <div ref={screenFoot} {...props(styles.foot)}>
           <div ref={setActionSlot} {...props(styles.action)} />
 
-          <BottomNav aria-label={t('champSelect.sections')}>
+          <BottomNav
+            data-sections
+            aria-label={t('champSelect.sections')}
+            dense={!champSelect.isArena && companions.isEnabled && emotes.isEnabled}
+          >
             <BottomNavTab icon={<Icon name="champion" />} value="champion">
               {t('champSelect.champion')}
             </BottomNavTab>
 
-            <BottomNavTab icon={<Icon name="spell" />} value="spell">
-              {t('champSelect.spell')}
-            </BottomNavTab>
+            {isPickingCards ? null : (
+              <BottomNavTab icon={<Icon name="spell" />} value="spell">
+                {t('champSelect.spell')}
+              </BottomNavTab>
+            )}
 
             <BottomNavTab icon={<Icon name="dashboard" />} value="picks">
               {t('champSelect.picks')}
             </BottomNavTab>
 
-            {champSelect.isArena ? null : (
-              <>
-                <BottomNavTab icon={<Icon name="rune" />} value="rune">
-                  {t('champSelect.rune')}
-                </BottomNavTab>
+            {hasRunes ? (
+              <BottomNavTab icon={<Icon name="rune" />} value="rune">
+                {t('champSelect.rune')}
+              </BottomNavTab>
+            ) : null}
 
-                <BottomNavTab icon={<Icon name="sentinel" />} value="ward">
-                  {t('champSelect.wards')}
-                </BottomNavTab>
-              </>
-            )}
+            {hasWards ? (
+              <BottomNavTab icon={<Icon name="sentinel" />} value="ward">
+                {t('champSelect.wards')}
+              </BottomNavTab>
+            ) : null}
+
+            {companions.isEnabled ? (
+              <BottomNavTab icon={<Icon name="tacticians" />} value="companion">
+                {t('champSelect.companions.tab')}
+              </BottomNavTab>
+            ) : null}
+
+            {emotes.isEnabled ? (
+              <BottomNavTab icon={<Icon name="emote" />} value="emote">
+                {t('champSelect.emotes.title')}
+              </BottomNavTab>
+            ) : null}
           </BottomNav>
         </div>
       )}

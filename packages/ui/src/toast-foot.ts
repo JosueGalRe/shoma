@@ -71,6 +71,23 @@ export function createToastFoot(property: `--${string}`, { slidesIn = false } = 
   }
 }
 
+let covers = 0
+
+// While a full-height sheet is up, the screens' bottom action is under it: a 0 for the app to multiply its height by, so the
+// Toasts go down to the sheet's own foot. Until it's called back
+export function coverScreenFoot(): () => void {
+  covers += 1
+  document.documentElement.style.setProperty('--toast-screen', '0')
+
+  return () => {
+    covers -= 1
+
+    if (covers === 0) {
+      document.documentElement.style.removeProperty('--toast-screen')
+    }
+  }
+}
+
 // A bottom sheet's footer
 export const sheetFoot = createToastFoot('--toast-sheet-foot', { slidesIn: true })
 // The toast itself, for what scrolls under it to end above it

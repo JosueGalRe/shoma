@@ -13,6 +13,7 @@ import { createLcuQueryOptions, currentSummonerDescriptor } from '@/core/lcu/que
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { SpellId } from '@/core/types/branded'
 import { InfoSheet } from '@/features/champ-select/components/info-sheet'
+import { useReturnFocus } from '@/features/champ-select/hooks/use-return-focus'
 import { resolveSpellIcon } from '@/lib/asset-resolver'
 
 import { ChampSelectAction } from './champ-select-action'
@@ -23,7 +24,7 @@ import type { SummonerSpell } from '@/core/lcu/queries/summoner'
 
 // Figma "Spells Selection": the mode's summoner spells, two picked, D then F. Spells above the player's level are locked,
 // As the client locks them. CONFIRM takes both into the game
-export function SpellsPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
+export function SpellsPanel({ actionSlot, champSelect, isChecking }: ChampSelectPanelProps & { isChecking: boolean }) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
   const toast = useToast()
@@ -33,12 +34,21 @@ export function SpellsPanel({ actionSlot, champSelect }: ChampSelectPanelProps) 
   // Kept after closing, so the sheet keeps its text while it slides away
   const [info, setInfo] = useState<SummonerSpell>()
   const [isInfoOpen, setIsInfoOpen] = useState(false)
+  const { finalFocus, keepOpener } = useReturnFocus()
   const spells = champSelect.summonerSpells.filter((spell) => {
-    return spell.gameModes?.includes(champSelect.gameMode)
+    return spell.gameModes?.includes(champSelect.gameMode ?? 'CLASSIC')
   })
   const { spell1Id, spell2Id } = champSelect.selection
   const saved: [number, number] = [spell1Id ?? 0, spell2Id ?? 0]
-  const picked = draft ?? saved
+  // The mode may come after some were picked, and leave them out
+  const [first = 0, second = 0] = (draft ?? saved).map((id) => {
+    return spells.some((spell) => {
+      return spell.id === id && !isLocked(spell)
+    })
+      ? id
+      : 0
+  })
+  const picked: [number, number] = [first, second]
   const pickedValues = picked.flatMap((id) => {
     return id > 0 ? [String(id)] : []
   })
@@ -81,7 +91,8 @@ export function SpellsPanel({ actionSlot, champSelect }: ChampSelectPanelProps) 
                 label={spell.name}
                 style={styles.tile}
                 value={String(spell.id)}
-                onInfoClick={() => {
+                onInfoClick={({ currentTarget }) => {
+                  keepOpener(currentTarget)
                   setInfo(spell)
                   setIsInfoOpen(true)
                 }}
@@ -100,16 +111,23 @@ export function SpellsPanel({ actionSlot, champSelect }: ChampSelectPanelProps) 
         ]
           .filter(Boolean)
           .join('\n\n')}
+        finalFocus={finalFocus}
         open={isInfoOpen}
         title={info?.name ?? ''}
         onOpenChange={setIsInfoOpen}
       />
 
       <ChampSelectAction
-        disabled={isSending || picked.includes(0) || (picked[0] === saved[0] && picked[1] === saved[1])}
+        disabled={
+          isChecking ||
+          !champSelect.isModeClear ||
+          isSending ||
+          picked.includes(0) ||
+          (picked[0] === saved[0] && picked[1] === saved[1])
+        }
         label={t('createLobby.confirm')}
         slot={actionSlot}
-        onClick={() => {
+        onClick={(button) => {
           setIsSending(true)
 
           void champSelect.changeSelection({ spell1Id: SpellId(picked[0]), spell2Id: SpellId(picked[1]) }).then((ok) => {
@@ -121,7 +139,9 @@ export function SpellsPanel({ actionSlot, champSelect }: ChampSelectPanelProps) 
               return
             }
 
-            toast.add({ title: t('errors.generic'), type: 'error' })
+            if (button.isConnected) {
+              toast.add({ title: t('errors.generic'), type: 'error' })
+            }
           })
         }}
       />

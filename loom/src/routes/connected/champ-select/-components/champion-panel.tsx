@@ -13,7 +13,7 @@ import type { ChampionPanelProps } from './champ-select-screen-types'
 // The champion tab: the grid until the champion is locked (between the player's turns a tap declares the intent, as in
 // Planning), then the skins. While the client reveals the bans they cover the grid, which fades back with its search
 // Kept. ARAM has its cards and bench instead
-export function ChampionPanel({ actionSlot, champSelect, stage }: ChampionPanelProps) {
+export function ChampionPanel({ actionSlot, champSelect, contextId, stage }: ChampionPanelProps) {
   if (champSelect.isAram) {
     return <AramPanel champSelect={champSelect} />
   }
@@ -31,7 +31,7 @@ export function ChampionPanel({ actionSlot, champSelect, stage }: ChampionPanelP
   return (
     <div {...props(styles.stack)}>
       <div inert={isRevealing} {...props(styles.layer, isRevealing && styles.hidden)}>
-        <ChampionPickPanel actionSlot={actionSlot} champSelect={champSelect} stage={stage} />
+        <ChampionPickPanel actionSlot={actionSlot} champSelect={champSelect} contextId={contextId} stage={stage} />
       </div>
 
       <div inert={!isRevealing} {...props(styles.layer, !isRevealing && styles.hidden)}>

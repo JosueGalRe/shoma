@@ -1,5 +1,6 @@
 import { act } from 'react'
 
+import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { ToastProvider } from '@shoma/ui/toast'
 import { createToastFoot, sheetFoot } from '@shoma/ui/toast-foot'
 import { useToast } from '@shoma/ui/use-toast'
@@ -213,4 +214,46 @@ test('tells the height of the toast that shows, not of the one it replaced, and 
   act(() => {
     root.unmount()
   })
+})
+
+test('goes down to the foot of a full-height sheet from when it opens to when it closes, and no other', async () => {
+  const root = createRoot(document.body.appendChild(document.createElement('div')))
+  const render = async (tall: boolean, short: boolean, over = false) => {
+    await act(async () => {
+      root.render(
+        <>
+          <BottomSheet fullHeight open={tall} title="Tall" onOpenChange={() => {}}>
+            <p />
+          </BottomSheet>
+
+          <BottomSheet fullHeight open={over} title="Over" onOpenChange={() => {}}>
+            <p />
+          </BottomSheet>
+
+          <BottomSheet open={short} title="Short" onOpenChange={() => {}}>
+            <p />
+          </BottomSheet>
+        </>,
+      )
+    })
+
+    return document.documentElement.style.getPropertyValue('--toast-screen')
+  }
+
+  HTMLElement.prototype.getAnimations = () => {
+    return []
+  }
+
+  expect(await render(false, false)).toBe('')
+  expect(await render(false, true)).toBe('')
+  expect(await render(true, false)).toBe('0')
+  expect(await render(true, false, true)).toBe('0')
+  expect(await render(true, false)).toBe('0')
+  expect(await render(false, false)).toBe('')
+  expect(await render(true, false)).toBe('0')
+  await act(async () => {
+    root.unmount()
+  })
+  expect(document.documentElement.style.getPropertyValue('--toast-screen')).toBe('')
+  Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
 })

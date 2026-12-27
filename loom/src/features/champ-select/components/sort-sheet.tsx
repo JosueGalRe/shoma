@@ -6,12 +6,10 @@ import { Radio, RadioGroup } from '@shoma/ui/radio-group'
 import { create, props } from '@stylexjs/stylex'
 import { useTranslation } from 'react-i18next'
 
-import type { ChampionSort, ChampionSortSheetProps } from './picker-types'
+import type { SortSheetProps } from './picker-types'
 
-const SORTS = ['name', 'mastery', 'favorite'] as const satisfies readonly ChampionSort[]
-
-// Figma "Sort by" (159:16771): the client's three champion orders, applied on APPLY. CLEAR goes back to by name
-export function ChampionSortSheet({ onApply, onOpenChange, open, sort }: ChampionSortSheetProps) {
+// Figma "Sort by" (159:16771, 345:28907): the client's orders, applied on APPLY. CLEAR goes back to the first one
+export function SortSheet<Sort extends string>({ finalFocus, onApply, onOpenChange, open, sort, sorts }: SortSheetProps<Sort>) {
   const { t } = useTranslation()
   const [draft, setDraft] = useState(sort)
   const [wasOpen, setWasOpen] = useState(open)
@@ -25,7 +23,7 @@ export function ChampionSortSheet({ onApply, onOpenChange, open, sort }: Champio
     }
   }
 
-  function apply(next: ChampionSort) {
+  function apply(next: Sort) {
     onApply(next)
     onOpenChange(false)
   }
@@ -34,6 +32,7 @@ export function ChampionSortSheet({ onApply, onOpenChange, open, sort }: Champio
     <BottomSheet
       fullHeight
       closeLabel={t('common.back')}
+      finalFocus={finalFocus}
       footer={
         <div {...props(styles.actions)}>
           <Button
@@ -47,7 +46,9 @@ export function ChampionSortSheet({ onApply, onOpenChange, open, sort }: Champio
           <Button
             variant="secondary"
             onClick={() => {
-              apply('name')
+              const [first] = sorts
+
+              apply(first.value)
             }}
           >
             {t('lobby.quickPlay.clear')}
@@ -62,12 +63,12 @@ export function ChampionSortSheet({ onApply, onOpenChange, open, sort }: Champio
         aria-label={t('lobby.quickPlay.sortBy')}
         style={styles.list}
         value={draft}
-        onValueChange={(value: ChampionSort) => {
+        onValueChange={(value: Sort) => {
           setDraft(value)
         }}
       >
-        {SORTS.map((each) => {
-          return <Radio key={each} label={t(`lobby.quickPlay.sorts.${each}`)} value={each} />
+        {sorts.map(({ label, value }) => {
+          return <Radio key={value} label={label} value={value} />
         })}
       </RadioGroup>
     </BottomSheet>

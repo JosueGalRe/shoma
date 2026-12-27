@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { useRelayStore } from '@/core/state/relay-store'
 import { isRecord } from '@/lib/type-guards'
 
+import { SIM_COSMETICS } from './sim-cosmetics'
 import { SimPanel } from './sim-panel'
 import { installSimRelay, SimRelay } from './sim-relay'
 import { createInitialSimState, SimWorld } from './sim-world'
@@ -96,7 +97,7 @@ export async function installSim(): Promise<void> {
     console.warn('[sim] loom/.sim/captures.json is missing: run pnpm run sim:capture. Game data answers 404 until then')
   }
 
-  const world = new SimWorld({ captures: parseCaptures(captures), state: readSavedState() })
+  const world = new SimWorld({ captures: { ...SIM_COSMETICS, ...parseCaptures(captures) }, state: readSavedState() })
   const relay = new SimRelay(world)
 
   world.onChange(() => {

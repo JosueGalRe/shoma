@@ -2,8 +2,10 @@ import type { ChampSelectStage } from './champ-select-screen-utils'
 import type { ChampSelectTrade } from '@/core/lcu/parsers/champ-select'
 import type { ChampionSkin } from '@/core/lcu/parsers/skins'
 import type { ChampSelectMember, UseChampSelectResult } from '@/features/champ-select'
+import type { CompanionEditor } from '@/features/champ-select/hooks/use-companion-editor'
+import type { EmoteEditor } from '@/features/champ-select/hooks/use-emote-editor'
 
-export type ChampSelectTab = 'champion' | 'picks' | 'rune' | 'spell' | 'ward'
+export type ChampSelectTab = 'champion' | 'companion' | 'emote' | 'picks' | 'rune' | 'spell' | 'ward'
 
 export interface ChampSelectPanelProps {
   // The "Bottom Action" between the teams and the tabs, where the panel puts its button
@@ -11,15 +13,20 @@ export interface ChampSelectPanelProps {
   champSelect: UseChampSelectResult
 }
 
+// What's open in one closes in another (`useOpenIn`)
+interface ContextProps {
+  contextId: number
+}
+
 export interface AramPanelProps {
   champSelect: UseChampSelectResult
 }
 
-export interface ChampionPanelProps extends ChampSelectPanelProps {
+export interface ChampionPanelProps extends ChampSelectPanelProps, ContextProps {
   stage: ChampSelectStage
 }
 
-export interface ChampionPickPanelProps extends ChampSelectPanelProps {
+export interface ChampionPickPanelProps extends ChampSelectPanelProps, ContextProps {
   stage: ChampSelectStage
 }
 
@@ -46,14 +53,31 @@ export interface BannedChampionProps {
   name: string
 }
 
-export interface PicksPanelProps extends ChampSelectPanelProps {
+export interface EmotesPanelProps extends ChampSelectPanelProps, ContextProps {
+  editor: EmoteEditor
+}
+
+export interface CompanionsPanelProps extends ContextProps {
+  actionSlot: HTMLElement | null
+  editor: CompanionEditor
+}
+
+export interface PicksPanelProps extends ChampSelectPanelProps, ContextProps {
+  companions: CompanionEditor
+  emotes: EmoteEditor
+  hasWards: boolean
+  isPickingCards: boolean
+  isStarting: boolean
   onOpenTab: (tab: ChampSelectTab) => void
 }
 
 export interface ChampSelectActionProps {
   disabled: boolean
   label: string
-  onClick: () => void
+  // Over the buttons, with a second one
+  note?: { isError?: boolean; text: string }
+  onClick: (button: HTMLElement) => void
+  secondary?: { disabled?: boolean; label: string; onClick: (button: HTMLElement) => void }
   slot: HTMLElement | null
 }
 

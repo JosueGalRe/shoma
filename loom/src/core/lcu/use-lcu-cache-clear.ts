@@ -2,7 +2,14 @@ import { useEffect, useRef } from 'react'
 
 import { hashKey, useQueryClient } from '@tanstack/react-query'
 
-import { conversationsDescriptor, currentSummonerDescriptor } from '@/core/lcu/queries'
+import {
+  accountLoadoutDescriptor,
+  champSelectSessionDescriptor,
+  companionInventoryDescriptor,
+  conversationsDescriptor,
+  currentSummonerDescriptor,
+  emoteCatalogDescriptor,
+} from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useAccountStore } from '@/core/state/account-store'
 import { relayStoreSelectors, useRelayStore } from '@/core/state/relay-store'
@@ -21,7 +28,7 @@ export function useLcuCacheClear(): void {
   const transport = useSharedLCUTransport()
   const status = useRelayStore(relayStoreSelectors.status)
   const previousStatus = useRef(status)
-  const hadAccount = useRef(false)
+  const needsAccountReset = useRef(false)
 
   // Outside React, so no screen renders the next account over the last one's chats
   useEffect(() => {
@@ -38,11 +45,16 @@ export function useLcuCacheClear(): void {
       }
 
       if (puuid !== undefined) {
-        if (hadAccount.current) {
+        if (needsAccountReset.current) {
           void queryClient.resetQueries({ queryKey: conversationsDescriptor.queryKey })
+
+          // These paths have no account id. Drop the old values and pending reads before showing the next owner.
+          for (const { queryKey } of [accountLoadoutDescriptor, companionInventoryDescriptor, emoteCatalogDescriptor]) {
+            void queryClient.resetQueries({ exact: true, queryKey })
+          }
         }
 
-        hadAccount.current = true
+        needsAccountReset.current = true
       }
 
       useAccountStore.setState({ puuid })
@@ -61,7 +73,14 @@ export function useLcuCacheClear(): void {
       }
     })
     const stopRelay = useRelayStore.subscribe((state) => {
+      // Collections can arrive before the first successful current-summoner read.
+      if (state.status === 'lost') {
+        needsAccountReset.current = true
+        void queryClient.cancelQueries({ exact: true, queryKey: champSelectSessionDescriptor.queryKey })
+      }
+
       if (state.status !== 'connected') {
+        void queryClient.cancelQueries({ exact: true, queryKey: currentSummonerDescriptor.queryKey })
         setAccount(undefined)
       }
     })

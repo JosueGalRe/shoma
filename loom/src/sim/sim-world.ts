@@ -1,5 +1,6 @@
 import { LcuHttpMethod, LcuPaths } from '@shoma/protocol-contract'
 
+import { companionInventoryDescriptor } from '@/core/lcu/queries'
 import { MULTITEAM_LOBBY_CONFIG } from '@/features/modes/multiteam-lobby'
 import { isRecord } from '@/lib/type-guards'
 
@@ -19,6 +20,7 @@ import {
   SIM_PICK_LANES,
   swapLocalWithBench,
 } from './sim-champ-select'
+import { simAbilitiesDto, withSimCompanion } from './sim-cosmetics'
 import {
   appendMessage,
   CHAT_SETTINGS,
@@ -1374,6 +1376,18 @@ export class SimWorld {
     })
   }
 
+  #selectCompanion(itemId: unknown): SimResponse {
+    const inventory = withSimCompanion(itemId)
+
+    if (!inventory) {
+      return { content: { message: 'Not owned' }, status: 400 }
+    }
+
+    this.#update({ overrides: { ...this.#state.overrides, [companionInventoryDescriptor.path]: inventory } })
+
+    return NO_CONTENT
+  }
+
   // Champions in the queue's inventory; pickable keeps the owned and free ones
   #championIds(queueId: number, isPickable: boolean): number[] {
     const champions = this.#readCapture(LcuPaths.champions.queueChampionsMinimal(this.#local.summonerId, queueId)).content
@@ -1806,6 +1820,24 @@ export class SimWorld {
         })
 
         return NO_CONTENT
+      }),
+      route(PUT, /^\/lol-cosmetics\/v1\/selection\/companion$/, (_groups, body) => {
+        return this.#selectCompanion(body)
+      }),
+      route(DELETE, /^\/lol-cosmetics\/v1\/selection\/companion$/, () => {
+        return this.#selectCompanion(0)
+      }),
+      route(GET, /^\/lol-game-data\/assets\/v1\/champions\/(?<id>\d+)\.json$/, ({ id }) => {
+        const path = `/lol-game-data/assets/v1/champions/${id}.json`
+
+        return path in this.#captures
+          ? this.#readCapture(path)
+          : ok(
+              simAbilitiesDto(
+                Number(id),
+                this.#readCapture(LcuPaths.champions.queueChampionsMinimal(this.#local.summonerId, ARAM_QUEUE_ID)).content,
+              ),
+            )
       }),
       route(GET, /^\/liveclientdata\/gamestats$/, () => {
         const { game, lobby } = this.#state

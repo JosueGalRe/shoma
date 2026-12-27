@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { create, defaultMarker, props, when } from '@stylexjs/stylex'
@@ -20,9 +22,15 @@ export function TileGroup({ style, ...rest }: TileGroupProps) {
 
 export type TileProps = TileInfoProps & {
   disabled?: boolean
+  // Treat an image that fails to load like an empty image
+  fallbackToLabel?: boolean
   image: string
-  // Names the tile and shows over the image while selected
+  // Only for screen readers, where something beside the tile already names it
+  labelHidden?: boolean
+  // Names the tile and shows over the image while selected, or always in place of one that's ''
   label: string
+  // `lazy` in long lists
+  loading?: 'lazy'
   size?: 'default' | 'large'
   // Other sizes the screens use (40, 56, 173): set width and height here
   style?: StyleXStyles
@@ -31,10 +39,34 @@ export type TileProps = TileInfoProps & {
 
 // Figma "Champions" (Slots/Square/Filled): champion, spell and skin art with a shimmer-300 edge.
 // Selected: a shimmer ring past a background-colored gap, bracket corners and the name over a fade at the bottom.
-export function Tile({ disabled = false, image, infoLabel, label, onInfoClick, size = 'default', style, value }: TileProps) {
+export function Tile({
+  disabled = false,
+  fallbackToLabel = false,
+  image: src,
+  infoLabel,
+  label,
+  labelHidden = false,
+  loading,
+  onInfoClick,
+  size = 'default',
+  style,
+  value,
+}: TileProps) {
+  const [failedSrc, setFailedSrc] = useState<string>()
+  const image = fallbackToLabel && failedSrc === src ? '' : src
+
+  if (failedSrc !== undefined && failedSrc !== src) {
+    setFailedSrc(undefined)
+  }
+
+  function showLabel() {
+    setFailedSrc(src)
+  }
+
   return (
     <div {...props(styles.root, sizes[size], style)}>
       <Toggle
+        aria-label={labelHidden || !image ? label : undefined}
         disabled={disabled}
         value={value}
         className={(state) => {
@@ -42,7 +74,9 @@ export function Tile({ disabled = false, image, infoLabel, label, onInfoClick, s
             .className
         }}
       >
-        <FadeImage src={image} style={styles.image} />
+        {image ? (
+          <FadeImage loading={loading} src={image} style={styles.image} onError={fallbackToLabel ? showLabel : undefined} />
+        ) : null}
 
         <span aria-hidden {...props(styles.corner, styles.topLeft)} />
 
@@ -52,7 +86,9 @@ export function Tile({ disabled = false, image, infoLabel, label, onInfoClick, s
 
         <span aria-hidden {...props(styles.corner, styles.bottomRight)} />
 
-        <span {...props(text.marcellus13, styles.name)}>{label}</span>
+        {labelHidden && image ? null : (
+          <span {...props(text.marcellus13, styles.name, !image && styles.nameAlone)}>{label}</span>
+        )}
       </Toggle>
 
       {infoLabel !== undefined && onInfoClick ? <TileInfo label={infoLabel} style={styles.info} onClick={onInfoClick} /> : null}
@@ -93,8 +129,10 @@ const styles = create({
     objectFit: 'cover',
     width: '100%',
   },
-  // The badge on the top-right corner, a separate button
+  // The badge on the top-right corner, a separate button. Its target takes the 12px and 16px the grids leave around the
+  // Tile, up to the next ones, and a corner of its own
   info: {
+    '::before': { inset: '-6px -2px -12px -12px' },
     right: -10,
     top: -10,
   },
@@ -112,6 +150,19 @@ const styles = create({
     transitionDuration: '150ms',
     transitionProperty: 'opacity',
     whiteSpace: 'nowrap',
+  },
+  nameAlone: {
+    WebkitBoxOrient: 'vertical',
+    WebkitLineClamp: 2,
+    backgroundImage: 'none',
+    display: '-webkit-box',
+    height: 'fit-content',
+    insetBlock: 0,
+    marginBlock: 'auto',
+    maxHeight: '100%',
+    opacity: 1,
+    overflowWrap: 'anywhere',
+    whiteSpace: 'normal',
   },
   pressed: {
     '::after': { borderColor: 'transparent' },

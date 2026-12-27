@@ -159,10 +159,11 @@ describe('lcu champ-select parsers', () => {
   describe('parseAccountLoadout', () => {
     test('reads the ward skin slot of the first loadout', () => {
       expect(parseAccountLoadout([{ id: 'a', loadout: { WARD_SKIN_SLOT: { itemId: 249 } } }])).toEqual({
+        emotes: null,
         id: 'a',
         wardSkinId: 249,
       })
-      expect(parseAccountLoadout([{ id: 'a', loadout: {} }])).toEqual({ id: 'a', wardSkinId: null })
+      expect(parseAccountLoadout([{ id: 'a', loadout: {} }])).toEqual({ emotes: null, id: 'a', wardSkinId: null })
       expect(parseAccountLoadout([])).toBeNull()
     })
   })

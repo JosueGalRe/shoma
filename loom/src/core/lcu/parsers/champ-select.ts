@@ -16,7 +16,8 @@ import {
 
 import { CellId, ChampionId, QueueId, SpellId, SummonerId } from '@/core/types/branded'
 
-import { finiteNumber, parseObjectOrNull, parseOrNull, unknownArray } from './base'
+import { finiteNumber, parseObjectOrNull, parseOrNull, unknownArray, unknownRecord } from './base'
+import { type EmoteLoadout, parseEmoteLoadout } from './cosmetics'
 
 import type { AssertSchemaContract, SchemaContractViolations } from './schema-contract'
 import type { LCUTypes } from '@shoma/protocol-contract'
@@ -198,22 +199,29 @@ export function parseWardSkins(content: unknown): WardSkin[] {
   })
 }
 
-const AccountLoadoutSchema = object({
-  id: string(),
-  loadout: object({ WARD_SKIN_SLOT: fallback(optional(object({ itemId: finiteNumber })), undefined) }),
-})
+const AccountLoadoutSchema = object({ id: string(), loadout: unknownRecord })
+const WardSkinSlotSchema = object({ itemId: finiteNumber })
 
 export interface AccountLoadout {
+  // Null when any of them didn't come, or can't be read
+  emotes: EmoteLoadout | null
   id: string
   // Null when the account never picked one, which the client reads as its first ward skin
   wardSkinId: number | null
 }
 
-// The account's loadout, where the client keeps the ward skin taken into games; champ select's own wardSkinId stays -1
+// The account's loadout, where the client keeps the ward skin and the emotes taken into games; champ select's own
+// WardSkinId stays -1
 export function parseAccountLoadout(content: unknown): AccountLoadout | null {
   const parsed = parseObjectOrNull(AccountLoadoutSchema, parseOrNull(unknownArray, content)?.[0])
 
-  return parsed ? { id: parsed.id, wardSkinId: parsed.loadout.WARD_SKIN_SLOT?.itemId || null } : null
+  return parsed
+    ? {
+        emotes: parseEmoteLoadout(parsed.loadout),
+        id: parsed.id,
+        wardSkinId: parseObjectOrNull(WardSkinSlotSchema, parsed.loadout.WARD_SKIN_SLOT)?.itemId || null,
+      }
+    : null
 }
 
 export function parsePickableSkinIds(content: unknown): number[] {

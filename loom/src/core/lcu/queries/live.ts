@@ -45,3 +45,104 @@ export function watchLcu<TDomain>(descriptor: LcuQueryDescriptor<TDomain>, trans
     },
   }
 }
+
+// What the client last told of a resource, kept for as long as something may be decided over it: a read that says otherwise
+// May be an old one, even if it was asked for after or once the connection came back. Only an update settles it, or a read
+// That says the same
+export interface FollowedLcu<TDomain> {
+  // How many updates came
+  readonly count: number
+  readonly descriptor: LcuQueryDescriptor<TDomain>
+  // Whether an update that couldn't be read came after the last one
+  readonly isUnread: boolean
+  // The last one that could be read
+  readonly last: TDomain | undefined
+  // What it'd be with what was sent, whose update may not come
+  readonly sent: TDomain | undefined
+  // Until it stops for everyone who follows it
+  follow: () => () => void
+  // It's this by a read nothing speaks against
+  learn: (content: TDomain) => void
+  // It may be this from now on
+  send: (content: TDomain) => void
+}
+
+export function followLcu<TDomain>(descriptor: LcuQueryDescriptor<TDomain>, transport: LcuTransport): FollowedLcu<TDomain> {
+  let count = 0
+  let isUnread = false
+  let last: TDomain | undefined
+  let sent: TDomain | undefined
+  let followers = 0
+  let stop: (() => void) | undefined
+
+  function start() {
+    const observing = transport.observe(
+      descriptor.path,
+      ({ content, status }) => {
+        const parsed = status >= 200 && status < 300 ? descriptor.parse(content) : null
+
+        count += 1
+        isUnread = parsed === null
+        last = parsed ?? last
+        sent = parsed === null ? sent : undefined
+      },
+      { isUpdatesOnly: true },
+    )
+
+    return () => {
+      observing
+        .then((stopObserving) => {
+          stopObserving()
+        })
+        .catch(() => {
+          // It never got to observe
+        })
+    }
+  }
+
+  return {
+    get count() {
+      return count
+    },
+    descriptor,
+    follow: () => {
+      let isFollowing = true
+
+      if (followers === 0) {
+        stop = start()
+      }
+
+      followers += 1
+
+      return () => {
+        if (!isFollowing) {
+          return
+        }
+
+        isFollowing = false
+        followers -= 1
+
+        if (followers === 0) {
+          stop?.()
+        }
+      }
+    },
+    get isUnread() {
+      return isUnread
+    },
+    get last() {
+      return last
+    },
+    learn: (content) => {
+      isUnread = false
+      last = content
+      sent = undefined
+    },
+    send: (content) => {
+      sent = content
+    },
+    get sent() {
+      return sent
+    },
+  }
+}

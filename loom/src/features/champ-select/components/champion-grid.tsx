@@ -25,10 +25,11 @@ import { BRAVERY_CHAMPION_ID, BRAVERY_TILE_URL } from '@/features/champ-select/a
 import { ROLE_ICONS } from '@/features/lobby/role-icons'
 
 import { ChampionSearchSheet } from './champion-search-sheet'
-import { ChampionSortSheet } from './champion-sort-sheet'
 import { searchChampions, sortChampions } from './picker-utils'
+import { SortSheet } from './sort-sheet'
 
-import type { ChampionGridProps, ChampionSort } from './picker-types'
+import type { ChampionGridProps, ChampionOption, ChampionSort } from './picker-types'
+import type { TileInfoProps } from '@shoma/ui/tile-info'
 
 const POSITIONS = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
 const ANY_POSITION = 'ANY'
@@ -36,7 +37,16 @@ const ANY_POSITION = 'ANY'
 // Figma "Select Champion": a name search over the champions, and the client's orders beside it. A search ranks by match,
 // As the client's ignores the order. Not in the Figma: the client's position filter, by the lanes the LCU recommends
 // Each champion for (/lol-perks/v1/recommended-champion-positions)
-export function ChampionGrid({ bravery, disabledIds, isLoaded, onPick, options, suggests = false, value }: ChampionGridProps) {
+export function ChampionGrid({
+  bravery,
+  disabledIds,
+  isLoaded,
+  onInfo,
+  onPick,
+  options,
+  suggests = false,
+  value,
+}: ChampionGridProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
   const [search, setSearch] = useState('')
@@ -63,6 +73,17 @@ export function ChampionGrid({ bravery, disabledIds, isLoaded, onPick, options, 
     mastery: mastery ?? new Map(),
   })
   const shown = searchChampions(champions, search)
+
+  function readInfo({ id, name }: ChampionOption): TileInfoProps {
+    return onInfo
+      ? {
+          infoLabel: t('champSelect.abilities.about', { name }),
+          onInfoClick: ({ currentTarget }) => {
+            onInfo(id, currentTarget)
+          },
+        }
+      : {}
+  }
 
   return (
     <>
@@ -122,7 +143,7 @@ export function ChampionGrid({ bravery, disabledIds, isLoaded, onPick, options, 
         </IconButton>
       </div>
 
-      <ScrollArea contentStyle={styles.content} style={styles.scroll}>
+      <ScrollArea contentStyle={[styles.content, onInfo && styles.contentWithInfo]} style={styles.scroll}>
         {isLoaded && shown.length === 0 ? <p {...props(text.body3, styles.empty)}>{t('lobby.quickPlay.noChampions')}</p> : null}
 
         <TileGroup
@@ -151,6 +172,7 @@ export function ChampionGrid({ bravery, disabledIds, isLoaded, onPick, options, 
                 image={communityDragonGameDataUrl(`/lol-game-data/assets/v1/champion-icons/${champion.id}.png`)}
                 label={champion.name}
                 value={String(champion.id)}
+                {...readInfo(champion)}
               />
             )
           })}
@@ -168,7 +190,17 @@ export function ChampionGrid({ bravery, disabledIds, isLoaded, onPick, options, 
         />
       ) : null}
 
-      <ChampionSortSheet open={isSortOpen} sort={sort} onApply={setSort} onOpenChange={setIsSortOpen} />
+      <SortSheet
+        open={isSortOpen}
+        sort={sort}
+        sorts={[
+          { label: t('lobby.quickPlay.sorts.name'), value: 'name' },
+          { label: t('lobby.quickPlay.sorts.mastery'), value: 'mastery' },
+          { label: t('lobby.quickPlay.sorts.favorite'), value: 'favorite' },
+        ]}
+        onApply={setSort}
+        onOpenChange={setIsSortOpen}
+      />
     </>
   )
 }
@@ -204,6 +236,10 @@ const styles = create({
   // Room for the picked tile's ring, which reaches past the tile
   content: {
     paddingBlock: 6,
+  },
+  // And for the info badges, which reach further
+  contentWithInfo: {
+    paddingBlock: 16,
   },
   empty: {
     color: color.textSecondary,

@@ -10,7 +10,12 @@ describe('parseGameflowSession', () => {
         map: { gameMode: 'KIWI', id: 12, properties: { suppressRunesMasteriesPerks: true } },
         phase: 'ChampSelect',
       }),
-    ).toEqual({ gameId: 1, map: { id: 12, suppressesRunes: true }, queue: { gameMode: 'KIWI', id: 2400, mapId: 12 } })
+    ).toEqual({
+      gameId: 1,
+      map: { id: 12, suppressesRunes: true },
+      phase: 'ChampSelect',
+      queue: { gameMode: 'KIWI', id: 2400, mapId: 12 },
+    })
   })
 
   it.each([undefined, {}, { suppressRunesMasteriesPerks: false }, { suppressRunesMasteriesPerks: 'true' }])(
@@ -20,8 +25,12 @@ describe('parseGameflowSession', () => {
     },
   )
 
+  it.each([{}, { phase: null }, { phase: 3 }])('does not say a phase it does not have: %o', (session) => {
+    expect(parseGameflowSession(session)?.phase).toBeNull()
+  })
+
   it('has neither when the session does not', () => {
-    expect(parseGameflowSession({ phase: 'None' })).toEqual({ gameId: null, map: null, queue: null })
+    expect(parseGameflowSession({ phase: 'None' })).toEqual({ gameId: null, map: null, phase: 'None', queue: null })
     expect(parseGameflowSession(null)).toBeNull()
   })
 })

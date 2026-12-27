@@ -337,13 +337,14 @@ const styles = create({
     display: 'flex',
     gap: 4,
   },
-  // Figma: the circles overlap by 12; the stack makes room for the first one's pull
+  // Figma: the circles overlap by 12; the stack makes room for the first one's pull. By 16 where five of them would reach
+  // The arrow in the middle
   stack: {
     display: 'flex',
-    paddingInlineStart: 12,
+    paddingInlineStart: { '@media (max-width: 351px)': 16, default: 12 },
   },
   stacked: {
-    marginInlineStart: -12,
+    marginInlineStart: { '@media (max-width: 351px)': -16, default: -12 },
   },
   // Figma Arena: each rival team's icon at its row's start
   subteamIcon: {

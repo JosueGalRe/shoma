@@ -21,6 +21,9 @@ import { useChampSelect } from '@/features/champ-select'
 import { ChampionGrid } from '@/features/champ-select/components/champion-grid'
 import { ChatInviteButton } from '@/features/social/components/chat-invite-button'
 import { RuneRecommender } from '@/features/champ-select/components/rune-recommender'
+import { useChampSelectContext } from '@/features/champ-select/hooks/use-champ-select-context'
+import { useCompanionEditor } from '@/features/champ-select/hooks/use-companion-editor'
+import { useEmoteEditor } from '@/features/champ-select/hooks/use-emote-editor'
 import { useStickyLobbyStore } from '@/features/lobby/lobby-store'
 import { i18n } from '@/i18n/config'
 import { PicksPanel } from '@/routes/connected/champ-select/-components/picks-panel'
@@ -826,6 +829,9 @@ describe('the rune recommender in ARAM', () => {
       const [tab, setTab] = useState<'picks' | 'runes' | undefined>('runes')
       const [slot, setSlot] = useState<HTMLElement | null>(null)
       const champSelect = useChampSelect()
+      const context = useChampSelectContext(champSelect)
+      const companions = useCompanionEditor(champSelect, context)
+      const emotes = useEmoteEditor(champSelect, context)
 
       show = (isShown, other) => {
         setTab(isShown ? 'runes' : other)
@@ -834,7 +840,19 @@ describe('the rune recommender in ARAM', () => {
       return (
         <>
           {tab === 'runes' ? <RunesPanel actionSlot={slot} champSelect={champSelect} /> : null}
-          {tab === 'picks' ? <PicksPanel actionSlot={slot} champSelect={champSelect} onOpenTab={() => {}} /> : null}
+          {tab === 'picks' ? (
+            <PicksPanel
+              hasWards
+              actionSlot={slot}
+              champSelect={champSelect}
+              companions={companions}
+              contextId={context.id}
+              emotes={emotes}
+              isPickingCards={false}
+              isStarting={false}
+              onOpenTab={() => {}}
+            />
+          ) : null}
           <div ref={setSlot} />
         </>
       )

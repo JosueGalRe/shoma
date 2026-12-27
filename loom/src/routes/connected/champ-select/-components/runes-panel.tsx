@@ -10,6 +10,7 @@ import { useToast } from '@shoma/ui/use-toast'
 import { create, props } from '@stylexjs/stylex'
 import {
   type FetchStatus,
+  type QueryClient,
   type QueryStatus,
   useIsMutating,
   useMutationState,
@@ -26,6 +27,7 @@ import {
   useSetCurrentPerkPage,
 } from '@/core/lcu/lcu-mutations'
 import {
+  champSelectSessionDescriptor,
   createLcuQueryOptions,
   perksCurrentPageDescriptor,
   perksPagesDescriptor,
@@ -36,14 +38,19 @@ import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { RuneId, SpellId } from '@/core/types/branded'
 import { RunePageEditor } from '@/features/champ-select/components/rune-page-editor'
 import { RuneRecommender } from '@/features/champ-select/components/rune-recommender'
+import { isRunePhaseLocked, type LiveRuneTarget } from '@/features/champ-select/rune-target'
 
 import { ChampSelectAction } from './champ-select-action'
 
 import type { ChampSelectPanelProps } from './champ-select-screen-types'
 import type { PerkPage, RecommendedPage } from '@/core/lcu/parsers/perks'
-import type { LiveRuneTarget } from '@/features/champ-select/rune-target'
+import type { ChampSelectSession } from '@/features/champ-select/champ-select-actions'
 
 type RuneSheet = 'editor' | 'recommender'
+
+function isSessionLocked(queryClient: QueryClient) {
+  return isRunePhaseLocked(queryClient.getQueryData<ChampSelectSession | null>(champSelectSessionDescriptor.queryKey))
+}
 
 // The pages, and which is in use, stay shown while they're asked for again, and when that fails, but only as the client's
 // Last word do they open an editor, get saved or become the current one
@@ -75,14 +82,20 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
   const currentOptions = createLcuQueryOptions(perksCurrentPageDescriptor, transport)
   const currentQuery = useQuery(currentOptions)
   const reads = [pagesQuery, currentQuery]
-  const setCurrentPage = useSetCurrentPerkPage()
-  const savePage = useSavePerkPage()
-  // The editor's own, to forget as it closes
-  const setSavedPage = useSetCurrentPerkPage()
-  // The recommender's, whose spells don't wait for the list
-  const saveRecommended = useSavePerkPage({ skipsReads: true })
-  const setRecommended = useSetCurrentPerkPage({ skipsReads: true })
   const queryClient = useQueryClient()
+  const write = useRef<() => boolean>(undefined)
+
+  function isWanted() {
+    return write.current?.() === true && !isSessionLocked(queryClient)
+  }
+
+  const setCurrentPage = useSetCurrentPerkPage({ isWanted })
+  const savePage = useSavePerkPage({ isWanted })
+  // The editor's own, to forget as it closes
+  const setSavedPage = useSetCurrentPerkPage({ isWanted })
+  // The recommender's, whose spells don't wait for the list
+  const saveRecommended = useSavePerkPage({ isWanted, skipsReads: true })
+  const setRecommended = useSetCurrentPerkPage({ isWanted, skipsReads: true })
   // Also what a closed sheet, or this panel before another tab, left on its way
   const isWriting = useIsMutating({ mutationKey: perkPageWritesKey }) > 0
   const isSettingCurrent = useIsMutating({ mutationKey: currentPerkPageWritesKey }) > 0
@@ -141,6 +154,18 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
     toast.add({ title: t('errors.generic'), type: 'error' })
   }
 
+  function beginWrite() {
+    write.current = champSelect.beginRuneWrite()
+
+    if (!isWanted()) {
+      showError()
+
+      return false
+    }
+
+    return true
+  }
+
   useEffect(() => {
     return () => {
       applying.current?.abort()
@@ -178,7 +203,7 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
 
   function saveEdited(page: PerkPage) {
     // Two taps may come before the button is disabled
-    if (queryClient.isMutating({ mutationKey: perkPageWritesKey }) > 0) {
+    if (queryClient.isMutating({ mutationKey: perkPageWritesKey }) > 0 || !beginWrite()) {
       return
     }
 
@@ -188,7 +213,7 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
         const told = queryClient.getQueryState(pagesOptions.queryKey)
         const current = queryClient.getQueryState(currentOptions.queryKey)
 
-        if (!told || !isLastWord(told) || !current || !isLastWord(current)) {
+        if (!isWanted() || !told || !isLastWord(told) || !current || !isLastWord(current)) {
           handleUnused()
 
           return
@@ -215,7 +240,7 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
 
   function makeCurrent(pageId: number) {
     // Two taps may come before the button is disabled
-    if (queryClient.isMutating({ mutationKey: currentPerkPageWritesKey }) > 0) {
+    if (queryClient.isMutating({ mutationKey: currentPerkPageWritesKey }) > 0 || !beginWrite()) {
       return
     }
 
@@ -286,7 +311,7 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
       await live.refreshSession()
       signal.throwIfAborted()
 
-      if (!live.isStill(runeTarget)) {
+      if (!isWanted() || !live.isStill(runeTarget)) {
         throw new Error('Champ select moved on from what the page is for')
       }
 
@@ -358,7 +383,7 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
     if (spell1 && spell2) {
       await assertSameTarget()
 
-      if (!(await champSelect.changeSelection({ spell1Id: SpellId(spell1), spell2Id: SpellId(spell2) }))) {
+      if (!isWanted() || !(await champSelect.changeSelection({ spell1Id: SpellId(spell1), spell2Id: SpellId(spell2) }))) {
         throw new Error('The client did not take the spells')
       }
     }
@@ -366,9 +391,12 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
 
   async function applyRecommended(recommended: RecommendedPage) {
     // Two taps may come before the button is disabled
-    if (applying.current || queryClient.isMutating({ mutationKey: perkPageWritesKey }) > 0) {
+    if (applying.current || queryClient.isMutating({ mutationKey: perkPageWritesKey }) > 0 || isSessionLocked(queryClient)) {
       return
     }
+
+    // The recommender asks for the session itself before writing, so a new attempt can prove the lock has ended.
+    write.current = champSelect.beginRuneWrite()
 
     const live = champSelect.watchRuneTarget()
     const attempt = new AbortController()

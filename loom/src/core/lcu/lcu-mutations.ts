@@ -363,13 +363,19 @@ export function useCreateFriendGroup() {
 export const perkPageWritesKey = ['perk-page-writes'] as const
 export const currentPerkPageWritesKey = [...perkPageWritesKey, 'current'] as const
 
-export function useSavePerkPage({ skipsReads }: { skipsReads?: boolean } = {}) {
+interface PerkPageWriteOptions {
+  isWanted?: () => boolean
+  skipsReads?: boolean
+}
+
+export function useSavePerkPage({ isWanted, skipsReads }: PerkPageWriteOptions = {}) {
   return useLcuMutation<PerkPage>({
     bodyFactory: (page) => {
       return page
     },
     invalidateKeys: [perksPagesDescriptor.queryKey],
     invalidatesOnError: true,
+    isWanted,
     kind: 'variables-to-path',
     method: LcuHttpMethod.PUT,
     mutationKey: perkPageWritesKey,
@@ -400,13 +406,14 @@ export function findFailedPerkPageUses(queryClient: QueryClient, use: PerkPageUs
 }
 
 // The page champ select takes into the game
-export function useSetCurrentPerkPage({ skipsReads }: { skipsReads?: boolean } = {}) {
+export function useSetCurrentPerkPage({ isWanted, skipsReads }: PerkPageWriteOptions = {}) {
   return useLcuMutation<PerkPageUse>({
     bodyFactory: ({ pageId }) => {
       return pageId
     },
     invalidateKeys: [perksCurrentPageDescriptor.queryKey, perksPagesDescriptor.queryKey],
     invalidatesOnError: true,
+    isWanted,
     kind: 'variables-to-body',
     method: LcuHttpMethod.PUT,
     mutationKey: currentPerkPageWritesKey,

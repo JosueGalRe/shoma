@@ -9,7 +9,10 @@ import { createLcuQueryOptions, queueChampionsDescriptor } from '@/core/lcu/quer
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { ChampionId } from '@/core/types/branded'
 import { BRAVERY_CHAMPION_ID } from '@/features/champ-select/arena'
+import { AbilitiesSheet } from '@/features/champ-select/components/abilities-sheet'
 import { ChampionGrid } from '@/features/champ-select/components/champion-grid'
+import { useOpenIn } from '@/features/champ-select/hooks/use-champ-select-context'
+import { useReturnFocus } from '@/features/champ-select/hooks/use-return-focus'
 
 import { BanIntentModal } from './ban-intent-modal'
 import { BanRow } from './ban-row'
@@ -21,12 +24,16 @@ import type { ChampionPickPanelProps } from './champ-select-screen-types'
 // Figma "Champion Selection": the grid in each turn. A tap hovers the champion, as the client does: in the player's
 // Ban or pick it's the turn's choice, before it the declared intent the team sees. CONFIRM bans and LOCK IN picks,
 // Only in the player's turn, and a ban of a champion someone on the team declared asks first, as the client does
-export function ChampionPickPanel({ actionSlot, champSelect, stage }: ChampionPickPanelProps) {
+export function ChampionPickPanel({ actionSlot, champSelect, contextId, stage }: ChampionPickPanelProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
   const toast = useToast()
   const [isSending, setIsSending] = useState(false)
   const [isBanIntentOpen, setIsBanIntentOpen] = useState(false)
+  // The champion the sheet was opened for, whatever is hovered or whoever's turn it is after
+  const [consultedId, setConsultedId] = useState(0)
+  const [isAbilitiesOpen, setIsAbilitiesOpen] = useOpenIn(contextId)
+  const { finalFocus, keepOpener } = useReturnFocus()
   const { session } = champSelect
   const local = champSelect.team.find((member) => {
     return member.cellId === champSelect.localPlayerCellId
@@ -61,6 +68,12 @@ export function ChampionPickPanel({ actionSlot, champSelect, stage }: ChampionPi
       return taken.has(option.id) || (allowed.size > 0 && !allowed.has(option.id)) ? [option.id] : []
     }),
   )
+
+  function consult(championId: number, opener: HTMLElement) {
+    keepOpener(opener)
+    setConsultedId(championId)
+    setIsAbilitiesOpen(true)
+  }
 
   async function send(action: () => Promise<boolean>, onDone?: () => void) {
     setIsSending(true)
@@ -112,6 +125,7 @@ export function ChampionPickPanel({ actionSlot, champSelect, stage }: ChampionPi
         isLoaded={isBan ? champSelect.champions.length > 0 : queueChampions.isSuccess}
         options={options}
         value={value}
+        onInfo={champSelect.isArena ? consult : undefined}
         onPick={(championId) => {
           void champSelect.selectChampionForTurn(ChampionId(championId))
 
@@ -132,8 +146,26 @@ export function ChampionPickPanel({ actionSlot, champSelect, stage }: ChampionPi
           banIntent?.isForbidden === true
         }
         label={t(isBan ? 'createLobby.confirm' : 'champSelect.lockIn')}
+        secondary={
+          champSelect.isArena
+            ? {
+                disabled: value <= 0,
+                label: t('champSelect.abilities.title'),
+                onClick: (button) => {
+                  consult(value, button)
+                },
+              }
+            : undefined
+        }
         slot={actionSlot}
         onClick={handleAction}
+      />
+
+      <AbilitiesSheet
+        championId={consultedId}
+        finalFocus={finalFocus}
+        open={isAbilitiesOpen}
+        onOpenChange={setIsAbilitiesOpen}
       />
 
       <BanIntentModal

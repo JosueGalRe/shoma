@@ -1,11 +1,11 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useLayoutEffect } from 'react'
 
 import { Drawer } from '@base-ui/react/drawer'
 import { create, props } from '@stylexjs/stylex'
 
 import { useCountedOverlay, useOverlayContainer } from '../overlay-container'
 import { text } from '../text'
-import { sheetFoot } from '../toast-foot'
+import { coverScreenFoot, sheetFoot } from '../toast-foot'
 import { color } from '../tokens/color.stylex'
 import { toast } from '../tokens/toast.stylex'
 
@@ -51,6 +51,10 @@ export function BottomSheet({
   const container = useOverlayContainer()
 
   useCountedOverlay(open)
+
+  useLayoutEffect(() => {
+    return open && fullHeight ? coverScreenFoot() : undefined
+  }, [fullHeight, open])
 
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange}>

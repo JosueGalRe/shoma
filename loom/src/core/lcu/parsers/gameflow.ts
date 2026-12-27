@@ -24,6 +24,7 @@ const GameflowMapSchema = object({
 const GameflowSessionSchema = object({
   gameData: fallback(optional(GameflowGameDataSchema), undefined),
   map: fallback(optional(GameflowMapSchema), undefined),
+  phase: fallback(optional(string()), undefined),
 })
 
 export interface GameflowSession {
@@ -31,6 +32,8 @@ export interface GameflowSession {
   gameId: number | null
   // `suppressesRunes`: the client hides its rune tools there, as in Mayhem
   map: { id: number; suppressesRunes: boolean } | null
+  // Null when it doesn't say
+  phase: string | null
   // The game's; the lobby that had it is gone once the game starts
   queue: InferOutput<typeof GameflowQueueSchema> | null
 }
@@ -42,11 +45,12 @@ export function parseGameflowSession(content: unknown): GameflowSession | null {
     return null
   }
 
-  const { gameData, map } = session
+  const { gameData, map, phase = null } = session
 
   return {
     gameId: gameData?.gameId ?? null,
     map: map ? { id: map.id, suppressesRunes: map.properties?.suppressRunesMasteriesPerks === true } : null,
+    phase,
     queue: gameData?.queue ?? null,
   }
 }

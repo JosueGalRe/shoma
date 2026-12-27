@@ -1,3 +1,4 @@
+export * from './cosmetics'
 export * from './descriptor'
 export type * from './descriptor-types'
 export * from './descriptor-utils'
