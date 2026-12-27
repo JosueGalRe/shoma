@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@shoma/ui/button'
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
+import { Loader } from '@shoma/ui/loader'
 import { ScreenBackground } from '@shoma/ui/screen-background'
 import { Switch } from '@shoma/ui/switch'
 import { text } from '@shoma/ui/text'
@@ -20,6 +21,7 @@ import { createLcuQueryOptions, lobbySessionDescriptor } from '@/core/lcu/querie
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { uiStoreSelectors, useUiStore } from '@/core/state/ui-store'
 import { translateLcuError } from '@/features/diagnostics/eligibility-errors'
+import { isMatchInProgress } from '@/features/gameflow/lib/resolve-gameflow-navigation'
 import { useLobby } from '@/features/lobby'
 import { LeaveLobbyModal } from '@/features/lobby/components/leave-lobby-modal'
 import { useLobbyQueueArt } from '@/features/lobby/hooks/use-lobby-queue-art'
@@ -50,7 +52,7 @@ export function LobbyRouteComponent() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { actionError, actions, isActionPending, isSettingPartyType, viewModel } = useLobby()
-  const { estimatedTime, gameflowPhase, isLowPriorityQueue, timer } = useQueue()
+  const { estimatedTime, gameflowPhase, isGameflowLoading, isLowPriorityQueue, retryGameflowPhase, timer } = useQueue()
   const isInviteSheetOpen = useUiStore(uiStoreSelectors.isLobbyInviteOverlayOpen)
   const setLobbyInviteOverlayOpen = useUiStore(uiStoreSelectors.setLobbyInviteOverlayOpen)
   const { backgroundUrl, description, iconUrl } = useLobbyQueueArt(viewModel.queueId)
@@ -79,8 +81,28 @@ export function LobbyRouteComponent() {
     }
   }, [partyId, setLobbyInviteOverlayOpen])
 
-  // Reconnect: the game runs but the client lost it, which the client also shows as a game in progress
-  if (gameflowPhase === 'InProgress' || gameflowPhase === 'Reconnect') {
+  // The party can arrive before the phase that makes it read-only. Keep a known phase during refetches.
+  if (!gameflowPhase?.trim()) {
+    return (
+      <main {...props(styles.screen, styles.phaseStatus)}>
+        {isGameflowLoading ? (
+          <Loader aria-label={t('common.loading')} />
+        ) : (
+          <>
+            <p role="alert" {...props(text.body2)}>
+              {t('errors.generic')}
+            </p>
+
+            <Button size="medium" variant="tertiary" onClick={retryGameflowPhase}>
+              {t('common.retry')}
+            </Button>
+          </>
+        )}
+      </main>
+    )
+  }
+
+  if (isMatchInProgress(gameflowPhase)) {
     return <MatchStatusScreen message={t('lobby.matchInProgress')} />
   }
 
@@ -533,6 +555,11 @@ const styles = create({
     paddingInlineStart: 6,
     textTransform: 'uppercase',
     width: 'fit-content',
+  },
+  phaseStatus: {
+    alignItems: 'center',
+    color: color.text,
+    justifyContent: 'center',
   },
   screen: {
     display: 'flex',

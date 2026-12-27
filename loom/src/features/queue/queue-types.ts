@@ -19,9 +19,11 @@ export interface UseQueueResult {
   // The client's estimate in seconds, null while it has none
   estimatedTime: number | null
   gameflowPhase: string | null
+  isGameflowLoading: boolean
   isInQueue: boolean
   isLoading: boolean
   isLowPriorityQueue: boolean
   queueType: string
+  retryGameflowPhase: () => void
   timer: number
 }

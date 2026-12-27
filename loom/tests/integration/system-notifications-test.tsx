@@ -1,21 +1,30 @@
 import { act } from 'react'
 
-import { LcuPaths } from '@shoma/protocol-contract'
+import { LcuHttpMethod, LcuPaths, MobileOpcode } from '@shoma/protocol-contract'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, createRouter, Outlet, RouterProvider } from '@tanstack/react-router'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { createLcuQueryOptions, gameflowPhaseDescriptor } from '@/core/lcu/queries'
+import { createLcuQueryOptions, gameflowPhaseDescriptor, lobbySessionDescriptor } from '@/core/lcu/queries'
+import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
+import { LcuTransport } from '@/core/relay/lcu-transport'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { RelayClientContext } from '@/core/relay/relay-client-context'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { useRelayStore } from '@/core/state/relay-store'
+import { useSessionStore } from '@/core/state/session-store'
 import { TurnNotifications } from '@/features/champ-select/components/turn-notifications'
 import { useQueuePopFeedback } from '@/features/feedback/queue-pop-feedback'
+import { useStickyLobbyStore } from '@/features/lobby/lobby-store'
 import { requestNotificationPermission } from '@/features/notifications/notification-manager'
 import { useQueue } from '@/features/queue/use-queue'
 import { i18n } from '@/i18n/config'
+import { routeTree } from '@/routeTree.gen'
 import { createMockLcuTransport, type MockLcuTransport } from '@/testing/lcu-mock'
 import { useQuery } from '@tanstack/react-query'
+
+import { MockRelayClient } from '../helpers/mock-relay-client'
 
 const play = vi.fn(async () => {})
 const vibrate = vi.fn(() => {
@@ -27,7 +36,27 @@ let permission: NotificationPermission
 let tray: { close: () => void; data: unknown; tag: string | undefined }[] = []
 let shown: (string | undefined)[] = []
 let transport: MockLcuTransport
+let realTransport: LcuTransport | undefined
 let root: Root | null = null
+let lobbyRead: Promise<void> | undefined
+
+vi.mock('@/routes/__root/-route-component', () => {
+  return {
+    RootRouteComponent() {
+      useLcuCacheClear()
+
+      return <Outlet />
+    },
+  }
+})
+
+vi.mock('@/core/relay/route-loader', () => {
+  return {
+    ensureLcuRouteData() {
+      return lobbyRead
+    },
+  }
+})
 
 // Each notification has a tag of its own, after its kind
 function readKind(tag: string | undefined): string | undefined {
@@ -88,15 +117,15 @@ function Screens() {
 vi.mock('@/core/relay/use-relay-state', () => {
   return {
     useSharedLCUTransport: () => {
-      return transport
+      return realTransport ?? transport
     },
   }
 })
 
-async function settle(): Promise<void> {
+async function settle(ms = 20): Promise<void> {
   await act(async () => {
     await new Promise((resolve) => {
-      setTimeout(resolve, 20)
+      setTimeout(resolve, ms)
     })
   })
 }
@@ -144,23 +173,33 @@ beforeEach(async () => {
 
   document.body.append(container)
   root = createRoot(container)
+})
+
+async function render(screen: React.ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   await act(async () => {
     root?.render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider client={client}>
         <RelayClientContext value={{ client: null, state: RelayClientState.CONNECTED, transport: null }}>
-          <Screens />
+          {screen}
         </RelayClientContext>
       </QueryClientProvider>,
     )
   })
   await settle()
-})
+}
 
 afterEach(async () => {
   act(() => {
     root?.unmount()
   })
   await settle()
+
+  if (realTransport) {
+    realTransport.close()
+    realTransport = undefined
+    useStickyLobbyStore.getState().clearStickyLobby()
+  }
+
   document.body.replaceChildren()
   Reflect.deleteProperty(navigator, 'vibrate')
   Reflect.deleteProperty(navigator, 'serviceWorker')
@@ -178,7 +217,485 @@ async function findMatch(): Promise<void> {
   await emit(LcuPaths.gameflow.phase, 'ReadyCheck')
 }
 
+describe('match status and notifications', () => {
+  const gameData = { gameId: 10, queue: { gameMode: 'CHERRY', id: 1700 } }
+  const invite = { fromSummonerName: 'Pilot', gameConfig: { gameMode: 'Arena' }, invitationId: 'first' }
+  const slot = { championId: 103, perks: '', positionPreference: 'MIDDLE', skinId: 0, spell1: 4, spell2: 14 }
+  const leader = {
+    allowedInviteOthers: true,
+    gameName: 'Me',
+    isLeader: true,
+    playerSlots: [slot, slot],
+    puuid: 'me',
+    summonerId: 9,
+  }
+  const friend = { gameName: 'Ahri', isLeader: false, memberData: { isPlayerReady: 'true' }, puuid: 'friend', summonerId: 1 }
+
+  // Keep the first Vite transform of the lazy screens out of the timed transition.
+  beforeAll(async () => {
+    await Promise.all([
+      import('@/routes/connected/-route-component'),
+      import('@/routes/connected/champ-select/-route-component'),
+      import('@/routes/connected/lobby/-route-component'),
+    ])
+  })
+
+  afterEach(() => {
+    lobbyRead = undefined
+
+    act(() => {
+      useSessionStore.getState().setConnectionCode('')
+      useRelayStore.setState(useRelayStore.getInitialState())
+    })
+  })
+
+  async function openPendingLobby(phase: string | null, kind: 'custom' | 'missing' | 'swift' = 'swift') {
+    const client = new MockRelayClient()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const history = createMemoryHistory({ initialEntries: ['/connected/lobby'] })
+    const router = createRouter({ context: { queryClient }, history, routeTree })
+    const writes: string[] = []
+    const gameConfig =
+      kind === 'custom'
+        ? {
+            customLobbyName: 'My game',
+            customTeam100: [leader],
+            customTeam200: [friend],
+            gameMode: 'CLASSIC',
+            isCustom: true,
+            queueId: 3100,
+          }
+        : { gameMode: 'SWIFTPLAY', queueId: 480, showQuickPlaySlotSelection: true }
+    let pending = Promise.withResolvers<void>()
+    let reads = 0
+
+    vi.stubGlobal('scrollTo', () => {})
+    useSessionStore.getState().setConnectionCode('111111')
+    useRelayStore.setState({ status: 'connected' })
+    transport.setState(LcuPaths.gameflow.phase, phase, phase === null ? 404 : 200)
+
+    if (kind !== 'missing') {
+      transport.setState(LcuPaths.lobby.lobby, {
+        canStartActivity: true,
+        gameConfig: { ...gameConfig, mapId: 11, maxTeamSize: 5 },
+        localMember: leader,
+        members: [leader, friend],
+        partyId: 'A',
+        partyType: 'closed',
+      })
+    }
+
+    client.send = async (payload) => {
+      const frame: unknown[] = JSON.parse(payload)
+      const [opcode, id, path, method] = frame
+
+      if (opcode !== MobileOpcode.REQUEST || typeof path !== 'string') {
+        return
+      }
+
+      if (method !== LcuHttpMethod.GET) {
+        writes.push(`${String(method)} ${path}`)
+        client.emitData([MobileOpcode.RESPONSE, id, 200, null])
+
+        return
+      }
+
+      // Hold every initial GET with its original answer. Live updates can still overtake it.
+      const { content, status } = await transport.request(path)
+
+      if (path === LcuPaths.gameflow.phase) {
+        reads += 1
+
+        await pending.promise
+      }
+
+      client.emitData([MobileOpcode.RESPONSE, id, status, content])
+    }
+
+    realTransport = new LcuTransport(client)
+
+    await router.load()
+    await render(<RouterProvider router={router} />, queryClient)
+    await settle(200)
+
+    expect(reads).toBeGreaterThan(0)
+    expect(queryClient.getQueryState(gameflowPhaseDescriptor.queryKey)).toMatchObject({ data: undefined, status: 'pending' })
+
+    expect(queryClient.getQueryData(lobbySessionDescriptor.queryKey)).toMatchObject(
+      kind === 'missing' ? lobbySessionDescriptor.notFoundValue : { localSummonerId: 9, partyId: 'A' },
+    )
+
+    expect(history.location.pathname).toBe('/connected/lobby')
+
+    return {
+      readAgain: async (action: 'refetch' | 'retry') => {
+        const previous = reads
+
+        pending = Promise.withResolvers<void>()
+
+        await act(async () => {
+          if (action === 'refetch') {
+            void queryClient.refetchQueries({ queryKey: gameflowPhaseDescriptor.queryKey })
+          } else {
+            const retry = [...document.querySelectorAll('button')].find((button) => {
+              return button.textContent === 'Retry'
+            })
+
+            retry?.click()
+          }
+        })
+
+        await settle()
+        expect(reads).toBe(previous + 1)
+      },
+      release: async (error?: Error) => {
+        await act(async () => {
+          if (error) {
+            pending.reject(error)
+          } else {
+            pending.resolve()
+          }
+        })
+
+        await settle(60)
+
+        if (error) {
+          expect(queryClient.getQueryState(gameflowPhaseDescriptor.queryKey)?.status).toBe('error')
+        }
+      },
+      update: async (path: string, content: unknown) => {
+        await act(async () => {
+          transport.setState(path, content)
+          client.emitData([MobileOpcode.UPDATE, path, 200, content])
+        })
+
+        await settle(60)
+      },
+      writes,
+    }
+  }
+
+  test.each(['GameStart', 'Reconnect'])('direct lobby keeps controls hidden until %s arrives', async (phase) => {
+    const { release, writes } = await openPendingLobby(phase)
+    const privacy = document.querySelector<HTMLElement>('[role="switch"]')
+
+    expect.soft(privacy).toBeNull()
+
+    await act(async () => {
+      privacy?.click()
+    })
+
+    await settle()
+    expect.soft(writes).toEqual([])
+
+    await release()
+    expect(document.body.textContent).toContain('The match is still in progress...')
+    expect(document.querySelector('[role="switch"]')).toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  test('the leader can change privacy once Lobby arrives', async () => {
+    const { release, writes } = await openPendingLobby('Lobby')
+
+    expect.soft(document.querySelector('[role="switch"]')).toBeNull()
+
+    await release()
+
+    await act(async () => {
+      document.querySelector<HTMLElement>('[role="switch"]')?.click()
+    })
+
+    await settle()
+    expect(writes).toEqual([`PUT ${LcuPaths.lobby.partyType}`])
+  })
+
+  test('a live GameStart takes precedence over a late Lobby read', async () => {
+    const { release, update, writes } = await openPendingLobby('Lobby')
+
+    await update(LcuPaths.gameflow.phase, 'GameStart')
+    expect(document.body.textContent).toContain('The match is still in progress...')
+
+    await release()
+    expect(document.body.textContent).toContain('The match is still in progress...')
+    expect(document.querySelector('[role="switch"]')).toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  test('a failed initial GameStart read cannot expose party privacy before an update', async () => {
+    const { release, update, writes } = await openPendingLobby('GameStart')
+
+    expect.soft(document.querySelector('[role="progressbar"][aria-label="Loading..."]')).not.toBeNull()
+
+    await release(new Error('Phase unavailable'))
+
+    const privacy = document.querySelector<HTMLElement>('[role="switch"]')
+
+    expect.soft(privacy).toBeNull()
+
+    await act(async () => {
+      privacy?.click()
+    })
+
+    await settle()
+    expect.soft(writes).toEqual([])
+    expect.soft(document.querySelector('[role="alert"]')?.textContent).toBe('Something went wrong.')
+    expect.soft(document.body.textContent).toContain('Retry')
+
+    await update(LcuPaths.gameflow.phase, 'Reconnect')
+    expect(document.body.textContent).toContain('The match is still in progress...')
+    expect(document.querySelector('[role="switch"]')).toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  test('retrying a failed read keeps the lobby closed until GameStart is known', async () => {
+    const { readAgain, release, writes } = await openPendingLobby('GameStart')
+
+    await release(new Error('Phase unavailable'))
+    await readAgain('retry')
+    expect(document.querySelector('[role="progressbar"]')).not.toBeNull()
+    expect(document.querySelector('[role="switch"]')).toBeNull()
+
+    await release()
+    expect(document.body.textContent).toContain('The match is still in progress...')
+    expect(document.querySelector('[role="switch"]')).toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  test.each([
+    ['GameStart', 'Lobby'],
+    ['Lobby', 'GameStart'],
+  ])('a live %s beats a stale %s retry after an error', async (live, stale) => {
+    const { readAgain, release, update, writes } = await openPendingLobby(stale)
+
+    await release(new Error('Phase unavailable'))
+    await readAgain('retry')
+    await update(LcuPaths.gameflow.phase, live)
+
+    function expectLivePhase() {
+      expect(Boolean(document.querySelector('[role="switch"]'))).toBe(live === 'Lobby')
+      expect(document.body.textContent?.includes('The match is still in progress...')).toBe(live === 'GameStart')
+      expect(document.querySelector('[role="alert"], [role="progressbar"]')).toBeNull()
+      expect(writes).toEqual([])
+    }
+
+    expectLivePhase()
+
+    await release()
+    expectLivePhase()
+  })
+
+  test.each(['GameStart', 'Lobby'])('a failed background read keeps the known %s screen', async (phase) => {
+    const { readAgain, release, writes } = await openPendingLobby(phase)
+
+    await release()
+
+    const selector = phase === 'Lobby' ? '[role="switch"]' : 'h1'
+    const control = document.querySelector(selector)
+
+    expect(control).not.toBeNull()
+
+    await readAgain('refetch')
+    expect(document.querySelector(selector)).toBe(control)
+
+    await release(new Error('Phase unavailable'))
+    expect(document.querySelector(selector)).toBe(control)
+    expect(document.querySelector('[role="alert"], [role="progressbar"]')).toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  test.each(['None', 'Lobby'])('a missing party with a valid %s phase opens the dashboard', async (phase) => {
+    const { release, writes } = await openPendingLobby(phase, 'missing')
+
+    await release()
+    expect(document.body.textContent).toContain('Create new lobby')
+    expect(document.querySelector('[role="switch"], [role="alert"]')).toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  test('a missing phase is not None and a live Lobby restores the leader controls', async () => {
+    const { release, update, writes } = await openPendingLobby(null)
+
+    await release()
+    expect.soft(document.querySelector('[role="switch"]')).toBeNull()
+    expect.soft(document.body.textContent).toContain('Retry')
+
+    await update(LcuPaths.gameflow.phase, 'Lobby')
+    expect(document.querySelector('[role="switch"]')).not.toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  test('a live Lobby opens a custom game before the old phase read returns', async () => {
+    const { release, update, writes } = await openPendingLobby('GameStart', 'custom')
+
+    expect.soft(document.body.textContent).not.toContain('Start game')
+
+    await update(LcuPaths.gameflow.phase, 'Lobby')
+    expect(document.body.textContent).toContain('Start game')
+
+    await release()
+    expect(document.body.textContent).toContain('Start game')
+    expect(writes).toEqual([])
+  })
+
+  test('ReadyCheck remains actionable while the first phase read is outstanding', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+
+    const { release, update, writes } = await openPendingLobby('Lobby')
+
+    await update(LcuPaths.matchmaking.readyCheck, { playerResponse: 'None', state: 'InProgress', timer: 1 })
+    await update(LcuPaths.gameflow.phase, 'ReadyCheck')
+
+    const answers = [...document.querySelectorAll('[role="alertdialog"] button:enabled')].map((button) => {
+      return button.textContent
+    })
+
+    expect(answers).toEqual(['Accept', 'Decline'])
+
+    await release()
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  test.each([
+    ['ChampSelect', '/connected/champ-select', false],
+    ['ChampSelect', '/connected/champ-select', true],
+    ['GameStart', '/connected/champ-select', false],
+    ['GameStart', '/connected/lobby', false],
+    ['Reconnect', '/connected/champ-select', false],
+  ] as const)('%s at %s (docked: %s) keeps the match status until Lobby', async (phase, path, docked) => {
+    vi.stubGlobal('scrollTo', () => {})
+
+    vi.stubGlobal('matchMedia', (query: string) => {
+      return { addEventListener() {}, matches: docked && query.includes('min-width'), media: query, removeEventListener() {} }
+    })
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const history = createMemoryHistory({ initialEntries: [path] })
+    const router = createRouter({ context: { queryClient }, history, routeTree })
+    const writes: string[] = []
+    const request = transport.request.bind(transport)
+
+    transport.request = (url, method, body) => {
+      if (method && method !== LcuHttpMethod.GET) {
+        writes.push(url)
+      }
+
+      return request(url, method, body)
+    }
+
+    useSessionStore.getState().setConnectionCode('111111')
+    useRelayStore.setState({ status: 'connected' })
+    transport.mockGameflowPhase(phase)
+    transport.setState(LcuPaths.gameflow.session, { gameData, phase })
+    transport.mockChampSelectSession(null)
+
+    if (phase === 'ChampSelect') {
+      transport.mockChampSelectSession({
+        ...createSession(null),
+        gameId: 10,
+        queueId: 1700,
+        timer: { adjustedTimeLeftInPhase: 1000, phase: 'GAME_STARTING', totalTimeInPhase: 3000 },
+      })
+    }
+
+    const pending = Promise.withResolvers<void>()
+
+    // The destination must not keep an expired picker mounted while it waits for lobby data.
+    if (path === '/connected/champ-select') {
+      lobbyRead = pending.promise
+    }
+
+    await router.load()
+    await render(<RouterProvider router={router} />, queryClient)
+    await settle(60)
+
+    if (phase === 'ChampSelect') {
+      expect(document.body.textContent).toContain('Prepare for battle')
+
+      if (docked) {
+        await emit(LcuPaths.gameflow.phase, 'GameStart')
+      }
+
+      await act(async () => {
+        transport.emitUpdate(LcuPaths.champSelect.session, null, 404)
+        transport.emitUpdate(LcuPaths.gameflow.session, { gameData, phase: 'GameStart' })
+
+        if (!docked) {
+          transport.emitUpdate(LcuPaths.gameflow.phase, 'GameStart')
+        }
+      })
+
+      await settle(60)
+    }
+
+    function expectMatch() {
+      const buttons = [...document.querySelectorAll('button')].map((button) => {
+        const label = button.getAttribute('aria-label') ?? button.textContent
+
+        return button.disabled ? `${label} (disabled)` : label
+      })
+
+      const screen = {
+        buttons,
+        champions: document.querySelector('[aria-label="Champion"]')?.childElementCount,
+        path: history.location.pathname,
+        time: document.querySelector('[role="timer"]')?.textContent,
+        title: document.querySelector('h1')?.textContent,
+      }
+
+      expect.soft(screen).toEqual({
+        buttons: docked ? ['Add Folder', 'Add Friend', 'Options'] : ['Open social'],
+        champions: undefined,
+        path: '/connected/lobby',
+        time: undefined,
+        title: 'The match is still in progress...',
+      })
+
+      expect.soft(document.querySelector('[role="tab"], [role="alertdialog"]')).toBeNull()
+      expect(document.body.textContent).not.toContain('Pilot')
+      expect(readTray()).toEqual([])
+      expect(shown).toEqual([])
+      expect(writes).toEqual([])
+    }
+
+    await emit(LcuPaths.lobby.receivedInvitations, [invite])
+    expectMatch()
+
+    if (phase === 'ChampSelect' && !docked) {
+      await settle(3100)
+      expectMatch()
+    }
+
+    await act(async () => {
+      pending.resolve()
+    })
+
+    await settle()
+    expectMatch()
+
+    for (const next of ['InProgress', 'Reconnect']) {
+      await emit(LcuPaths.gameflow.phase, next)
+      await emit(LcuPaths.gameflow.session, { gameData, phase: next })
+      expectMatch()
+    }
+
+    await emit(LcuPaths.gameflow.phase, 'Lobby')
+    await emit(LcuPaths.gameflow.session, { phase: 'Lobby' })
+    await settle(60)
+
+    expect(history.location.pathname).toBe('/connected/lobby')
+    expect(document.body.textContent).toContain('Create new lobby')
+    expect(document.body.textContent).toContain('Pilot invited')
+    expect(writes).toEqual([])
+    history.destroy()
+  })
+})
+
 describe('system notifications on Chrome for Android', () => {
+  beforeEach(async () => {
+    await render(<Screens />)
+  })
+
   test('starting the search only vibrates', async () => {
     await emit(LcuPaths.matchmaking.search, { isCurrentlyInQueue: true, searchState: 'Searching', timeInQueue: 0 })
 
@@ -273,6 +790,10 @@ describe('system notifications on Chrome for Android', () => {
 })
 
 describe('tapping a notification', () => {
+  beforeEach(async () => {
+    await render(<Screens />)
+  })
+
   const focus = vi.fn(async () => {})
   const openWindow = vi.fn(async () => {})
 

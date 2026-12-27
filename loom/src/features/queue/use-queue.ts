@@ -89,10 +89,14 @@ export function useQueue(): UseQueueResult {
     dodgePenalty,
     estimatedTime: queueState?.estimatedQueueTime ?? null,
     gameflowPhase: nextPhase,
+    isGameflowLoading: gameflowQuery.isPending || gameflowQuery.isFetching,
     isInQueue,
     isLoading: queueQuery.isLoading,
     isLowPriorityQueue,
     queueType,
+    retryGameflowPhase: () => {
+      void gameflowQuery.refetch()
+    },
     timer,
   }
 }
