@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
@@ -16,8 +16,7 @@ import { useInvites } from '../use-invites'
 import type { InvitationId } from '@/core/types/branded'
 
 // Figma "Invitation received" (440:28790): each pending invite as the snackbar, with the mode's icon and ✓ / ✕, over
-// Any connected screen. They're the layout's toasts that only go once answered, so one shows at a time and a passing
-// Toast covers one until it's gone. Draws nothing of its own
+// The connected screens outside a match. A passing toast covers one until it's gone
 export function ReceivedInvites() {
   const { t } = useTranslation()
   const toast = useToast()
@@ -34,13 +33,13 @@ export function ReceivedInvites() {
     latestRef.current = { acceptInvite, declineInvite, toast }
   })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const shown = shownRef.current
     const answer = async (id: InvitationId, call: 'accept' | 'decline') => {
       const { acceptInvite: accept, declineInvite: decline, toast: toasts } = latestRef.current
       const ok = await (call === 'accept' ? accept(id) : decline(id))
 
-      if (!ok) {
+      if (ok === false && shown.has(id)) {
         toasts.add({ title: t('errors.generic'), type: 'error' })
       }
     }
@@ -81,7 +80,7 @@ export function ReceivedInvites() {
               </IconButton>
             </>
           ),
-          id: invite.id,
+          id: `invite:${invite.id}`,
           image,
           title,
           type: 'info',
@@ -89,14 +88,14 @@ export function ReceivedInvites() {
       }
     }
 
-    // Answered here or on the desktop client, or expired
+    // Answered, expired or no longer available in this phase
     for (const id of shown.keys()) {
       if (
         !invites.some((invite) => {
           return invite.id === id
         })
       ) {
-        latestRef.current.toast.close(id)
+        latestRef.current.toast.close(`invite:${id}`)
         shown.delete(id)
       }
     }

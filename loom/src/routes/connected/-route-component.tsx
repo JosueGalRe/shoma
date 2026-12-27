@@ -46,7 +46,13 @@ export function ConnectedRouteComponent() {
 
   return (
     <OverlayContainer value={docked ? overlays : null}>
-      <ToastProvider closeLabel={t('common.close')} style={isSocialOver ? styles.toastsOverSocial : screenToasts}>
+      <ToastProvider
+        closeLabel={t('common.close')}
+        hideOnExit={(id) => {
+          return id.startsWith('invite:')
+        }}
+        style={isSocialOver ? styles.toastsOverSocial : screenToasts}
+      >
         <div {...props(styles.columns)}>
           <OverlayCounter value={countOverlay}>
             <div {...props(styles.screen, docked && styles.dockedScreen)}>

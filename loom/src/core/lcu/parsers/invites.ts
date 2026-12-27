@@ -1,4 +1,15 @@
-import { fallback, type InferInput, type InferOutput, nullable, object, optional, pipe, string, transform } from 'valibot'
+import {
+  boolean,
+  fallback,
+  type InferInput,
+  type InferOutput,
+  nullable,
+  object,
+  optional,
+  pipe,
+  string,
+  transform,
+} from 'valibot'
 
 import { InvitationId } from '@/core/types/branded'
 
@@ -23,6 +34,7 @@ const GameConfigSchema = object({
 })
 
 const InviteRecordSchema = object({
+  canAcceptInvitation: optional(boolean()),
   fromDisplayName: OptionalStringSchema,
   fromName: OptionalStringSchema,
   fromSummonerName: OptionalStringSchema,
@@ -34,6 +46,7 @@ const InviteRecordSchema = object({
   inviterName: OptionalStringSchema,
   mapId: OptionalNumberSchema,
   queueId: OptionalNumberSchema,
+  state: optional(string()),
 })
 
 const InviteSchema = object({
@@ -98,7 +111,7 @@ function readInviteId(record: InviteRecord): string | null {
 function toInvite(value: unknown): Invite | null {
   const record = parseObjectOrNull(InviteRecordSchema, value)
 
-  if (!record) {
+  if (!record || record.canAcceptInvitation === false || (record.state !== undefined && record.state !== 'Pending')) {
     return null
   }
 

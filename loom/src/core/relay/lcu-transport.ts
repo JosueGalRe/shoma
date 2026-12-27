@@ -178,10 +178,12 @@ export class LcuTransport {
     }
   }
 
+  // eslint-disable-next-line max-params -- The local send guard must stay separate from the request body.
   async request<TContent = unknown>(
     path: string = LcuPaths.gameflow.session,
     method: LcuHttpMethodValue = LcuHttpMethod.GET,
     body?: unknown,
+    shouldSend?: () => boolean,
   ): Promise<LcuResult<TContent>> {
     if (!this.#client.isConnected) {
       throw new RelayClientDisconnectedError()
@@ -218,6 +220,11 @@ export class LcuTransport {
       debugLog('[Mimic] LCU frame:', { frame: JSON.stringify(frame), id })
 
       const isWanted = () => {
+        if (shouldSend?.() === false && this.#pendingRequests.delete(id)) {
+          clearTimeout(timeout)
+          reject(new LcuTransportError('LCU request no longer wanted.'))
+        }
+
         return this.#pendingRequests.has(id)
       }
 

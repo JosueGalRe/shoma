@@ -1,119 +1,140 @@
-import { useCallback, useRef } from 'react'
+import { useRef } from 'react'
 
 import { LcuHttpMethod, LcuPaths } from '@shoma/protocol-contract'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
-import { createLcuQueryOptions, invitesDescriptor } from '@/core/lcu/queries'
+import { createLcuQueryOptions, gameflowPhaseDescriptor, invitesDescriptor, watchLcu } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { relayStoreSelectors, useRelayStore } from '@/core/state/relay-store'
 
-import type { UseInvitesResult } from './invites-types'
-import type { LcuTransport } from '@/core/relay/lcu-transport'
+import type { Invite, UseInvitesResult } from './invites-types'
 import type { InvitationId } from '@/core/types/branded'
 
 export type { UseInvitesResult } from './invites-types'
 
-async function mutateReceivedInvite(
-  transport: NonNullable<LcuTransport>,
-  invitationId: InvitationId,
-  pathFactory: (inviteId: InvitationId) => string,
-) {
-  const result = await transport.request(pathFactory(invitationId), LcuHttpMethod.POST)
+// The lobby also observes this path, but parses it into a different shape.
+const pendingInvites = {
+  ...invitesDescriptor,
+  isUpdatesOnly: true,
+  queryKey: [...invitesDescriptor.queryKey, 'pending'],
+  staleTime: 0,
+  supersedesReads: true,
+}
 
-  if (result.status < 200 || result.status >= 300) {
-    throw new Error(`LCU request failed (${result.status}): ${pathFactory(invitationId)}`)
-  }
+const outsideMatch = new Set(['None', 'Lobby', 'Matchmaking', 'ReadyCheck', 'WaitingForStats', 'PreEndOfGame', 'EndOfGame'])
 
-  return result
+function canReceive(phase: string | null | undefined): boolean {
+  return outsideMatch.has(phase ?? '')
 }
 
 export function useInvites(): UseInvitesResult {
   const transport = useSharedLCUTransport()
   const queryClient = useQueryClient()
 
-  const invitesQuery = useQuery(createLcuQueryOptions(invitesDescriptor, transport))
+  const connected = useRelayStore(relayStoreSelectors.status) === 'connected'
+  // The layout observes the raw phase even while navigation waits for the champ select session.
+  const phase = useQuery(createLcuQueryOptions(gameflowPhaseDescriptor, transport))
+  const available = connected && !phase.isFetching && phase.isSuccess && canReceive(phase.data) ? transport : null
+  const invitesQuery = useQuery(createLcuQueryOptions(pendingInvites, available))
+  const answering = useRef(false)
 
-  useLcuObserverSync(invitesDescriptor, transport)
+  useLcuObserverSync(pendingInvites, available)
 
-  const acceptInviteMutation = useMutation({
-    mutationFn: async (invitationId: InvitationId) => {
-      if (!transport) {
-        throw new Error('No transport')
+  async function answer(id: InvitationId, path: string): Promise<boolean | 'cancelled'> {
+    function includesInvite(list: Invite[] | null | undefined) {
+      return (
+        list?.some((invite) => {
+          return invite.id === id
+        }) === true
+      )
+    }
+
+    function current() {
+      return (
+        onlineManager.isOnline() &&
+        useRelayStore.getState().status === 'connected' &&
+        canReceive(queryClient.getQueryData(gameflowPhaseDescriptor.queryKey)) &&
+        includesInvite(queryClient.getQueryData(pendingInvites.queryKey))
+      )
+    }
+
+    if (!available || answering.current || !current()) {
+      return 'cancelled'
+    }
+
+    answering.current = true
+
+    const phases = watchLcu(gameflowPhaseDescriptor, available)
+    const invitations = watchLcu(pendingInvites, available)
+    const { queryKey } = gameflowPhaseDescriptor
+    const cache = queryClient.getQueryCache()
+    const phaseQuery = cache.find({ exact: true, queryKey })
+    const listQuery = cache.find({ exact: true, queryKey: pendingInvites.queryKey })
+    const version = phaseQuery?.state.dataUpdateCount
+    let cancelled = false
+    const stop = cache.subscribe((event) => {
+      if (
+        event.type === 'updated' &&
+        event.action.type === 'success' &&
+        (event.query === phaseQuery || event.query === listQuery) &&
+        !current()
+      ) {
+        cancelled = true
+      }
+    })
+
+    // A transition invalidates this tap even if we are already back in the lobby by the time the reads finish.
+    function isWanted() {
+      return !cancelled && current() && phases.said.every(canReceive) && invitations.said.every(includesInvite)
+    }
+
+    async function refreshPhase() {
+      await phases.refresh()
+
+      const latest = phases.said.at(-1)
+
+      // Publish a private veto even when the other GET fails, unless the screen has fresher news.
+      if (!canReceive(latest) && queryClient.getQueryState(queryKey)?.dataUpdateCount === version) {
+        queryClient.setQueryData(queryKey, latest)
+        void queryClient.cancelQueries({ exact: true, queryKey })
+      }
+    }
+
+    try {
+      const [phaseRead, listRead] = await Promise.allSettled([refreshPhase(), invitations.refresh()])
+
+      if (!isWanted()) {
+        return 'cancelled'
       }
 
-      return mutateReceivedInvite(transport, invitationId, (inviteId) => {
-        return LcuPaths.lobby.receivedInvitationAccept(inviteId)
-      })
-    },
-    onSuccess: async () => {
+      if (phaseRead.status === 'rejected' || listRead.status === 'rejected') {
+        return false
+      }
+
+      const result = await available.request(path, LcuHttpMethod.POST, undefined, isWanted)
+
+      return result.status >= 200 && result.status < 300
+    } catch {
+      return isWanted() ? false : 'cancelled'
+    } finally {
+      stop()
+      phases.stop()
+      invitations.stop()
       await queryClient.invalidateQueries({ queryKey: invitesDescriptor.queryKey })
-    },
-  })
-  const declineInviteMutation = useMutation({
-    mutationFn: async (invitationId: InvitationId) => {
-      if (!transport) {
-        throw new Error('No transport')
-      }
-
-      return mutateReceivedInvite(transport, invitationId, (inviteId) => {
-        return LcuPaths.lobby.receivedInvitationDecline(inviteId)
-      })
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: invitesDescriptor.queryKey })
-    },
-  })
-  const invites = invitesQuery.data ?? []
-  const isAcceptingInviteRef = useRef(false)
-  const isDecliningInviteRef = useRef(false)
-
-  const acceptInvite = useCallback(
-    async (id: InvitationId) => {
-      if (!transport || isAcceptingInviteRef.current) {
-        return false
-      }
-
-      isAcceptingInviteRef.current = true
-
-      try {
-        await acceptInviteMutation.mutateAsync(id)
-
-        return true
-      } catch {
-        return false
-      } finally {
-        isAcceptingInviteRef.current = false
-      }
-    },
-    [acceptInviteMutation, transport],
-  )
-
-  const declineInvite = useCallback(
-    async (id: InvitationId) => {
-      if (!transport || isDecliningInviteRef.current) {
-        return false
-      }
-
-      isDecliningInviteRef.current = true
-
-      try {
-        await declineInviteMutation.mutateAsync(id)
-
-        return true
-      } catch {
-        return false
-      } finally {
-        isDecliningInviteRef.current = false
-      }
-    },
-    [declineInviteMutation, transport],
-  )
+      answering.current = false
+    }
+  }
 
   return {
-    acceptInvite,
-    declineInvite,
+    acceptInvite: (id) => {
+      return answer(id, LcuPaths.lobby.receivedInvitationAccept(id))
+    },
+    declineInvite: (id) => {
+      return answer(id, LcuPaths.lobby.receivedInvitationDecline(id))
+    },
     error: invitesQuery.error,
-    invites,
+    invites: available && invitesQuery.isSuccess && !invitesQuery.isFetching ? (invitesQuery.data ?? []) : [],
     isLoading: invitesQuery.isLoading,
   }
 }

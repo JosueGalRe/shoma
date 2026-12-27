@@ -14,4 +14,6 @@ export interface LcuQueryDescriptor<TDomain> {
   dropsUnused?: boolean
   // Observed, it drops the read on its way, asked for before it, instead of being replaced by its answer
   supersedesReads?: boolean
+  // The query owns the initial read. An observer snapshot might arrive after a newer query result.
+  isUpdatesOnly?: boolean
 }

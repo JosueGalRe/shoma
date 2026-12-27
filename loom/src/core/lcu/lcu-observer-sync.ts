@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import type { LcuTransport } from '@/core/relay/lcu-transport'
+import type { LcuResult } from '@shoma/protocol-contract'
 
 interface LcuObserverSyncDescriptor<TDomain> {
   path: string
@@ -11,6 +12,7 @@ interface LcuObserverSyncDescriptor<TDomain> {
   notFoundValue?: TDomain | null
   strict?: boolean
   supersedesReads?: boolean
+  isUpdatesOnly?: boolean
 }
 
 export function useLcuObserverSync<TDomain>(
@@ -26,13 +28,14 @@ export function useLcuObserverSync<TDomain>(
   const { notFoundValue } = descriptor
   const { strict } = descriptor
   const { supersedesReads } = descriptor
+  const { isUpdatesOnly } = descriptor
 
   useEffect(() => {
     if (!transport) {
       return undefined
     }
 
-    const unsubscribe = transport.observe(path, (result) => {
+    function sync(result: LcuResult) {
       const isMissing = strict && result.status === 404 && notFoundValue !== undefined
       const parsed = isMissing ? null : parse(result.content)
 
@@ -48,7 +51,9 @@ export function useLcuObserverSync<TDomain>(
       if (supersedesReads) {
         void queryClient.cancelQueries({ exact: true, queryKey })
       }
-    })
+    }
+
+    const unsubscribe = transport.observe(path, sync, { isUpdatesOnly })
 
     return () => {
       unsubscribe
@@ -59,5 +64,5 @@ export function useLcuObserverSync<TDomain>(
           // Cleanup errors are safe to ignore.
         })
     }
-  }, [path, parse, queryKey, notFoundValue, strict, supersedesReads, queryClient, transport])
+  }, [path, parse, queryKey, notFoundValue, strict, supersedesReads, isUpdatesOnly, queryClient, transport])
 }

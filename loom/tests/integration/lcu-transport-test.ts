@@ -86,6 +86,40 @@ describe('LcuTransport', () => {
     transport.close()
   })
 
+  test('withdraws a pending invitation answer right before send without cancelling another request', async () => {
+    const { client, transport } = createTransport()
+    let wanted = true
+    const send = client.send.bind(client)
+
+    client.send = async (payload: string, isWanted?: () => boolean) => {
+      await waitForMicrotasks()
+
+      if (isWanted?.() !== false) {
+        await send(payload)
+      }
+    }
+
+    const other = transport.request(LcuPaths.gameflow.phase)
+    const answer = transport.request(
+      `${LcuPaths.lobby.receivedInvitations}/first/accept`,
+      LcuHttpMethod.POST,
+      undefined,
+      () => {
+        return wanted
+      },
+    )
+
+    const rejected = expectRejectsWithMessage(answer, 'LCU request no longer wanted.')
+
+    wanted = false
+    await waitForMicrotasks()
+    client.emitData([MobileOpcode.RESPONSE, 0, 200, 'ChampSelect'])
+    expect(await other).toEqual({ content: 'ChampSelect', status: 200 })
+    transport.close()
+    await rejected
+    expect(client.sentPayloads.map(parsePayload)).toEqual([[MobileOpcode.REQUEST, 0, LcuPaths.gameflow.phase, 'GET']])
+  })
+
   test('rejects timed out requests', async () => {
     const { client, transport } = createTransport({ requestTimeoutMs: 5 })
 

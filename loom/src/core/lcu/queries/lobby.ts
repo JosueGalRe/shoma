@@ -133,11 +133,13 @@ export const queueSearchDescriptor = {
 } satisfies LcuQueryDescriptor<QueueSearchState>
 
 export const gameflowPhaseDescriptor = {
+  isUpdatesOnly: true,
   parse: (content: unknown) => {
     return parseOrNull(string(), content)
   },
   path: LcuPaths.gameflow.phase,
   queryKey: lcuQueryKey(LcuPaths.gameflow.phase),
+  supersedesReads: true,
 } satisfies LcuQueryDescriptor<string>
 
 export const gameflowSessionDescriptor = {

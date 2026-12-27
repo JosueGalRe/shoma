@@ -16,7 +16,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { useTranslation } from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { readyCheckDescriptor } from '@/core/lcu/queries'
+import { gameflowPhaseDescriptor, readyCheckDescriptor } from '@/core/lcu/queries'
 import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { RelayClientContext } from '@/core/relay/relay-client-context'
@@ -381,6 +381,343 @@ afterEach(() => {
   root = null
   document.body.replaceChildren()
   vi.unstubAllGlobals()
+})
+
+describe('received lobby invitations', () => {
+  const path = LcuPaths.lobby.receivedInvitations
+  const invite = { fromSummonerName: 'Pilot', gameConfig: { gameMode: 'Swiftplay' }, invitationId: 'first' }
+  const next = { ...invite, fromSummonerName: 'Scout', invitationId: 'second' }
+  const answers = 'button[aria-label="Accept"], button[aria-label="Decline"]'
+
+  beforeEach(() => {
+    const request = transport.request.bind(transport)
+
+    transport.setState(path, [invite])
+
+    transport.request = (url, method, body) => {
+      if (url.startsWith(`${path}/`) && method === LcuHttpMethod.POST) {
+        writes.push(`${method} ${url}`)
+        transport.setState(path, [])
+
+        return Promise.resolve({ content: null, status: 204 })
+      }
+
+      return request(url, method, body)
+    }
+  })
+
+  function expectHidden() {
+    expect(document.body.textContent).not.toContain('invited you to')
+    expect(document.querySelectorAll(answers)).toHaveLength(0)
+    expect(writes).toEqual([])
+  }
+
+  test('a cache read of champ select invalidates the tap even if ReadyCheck returns before dispatch', async () => {
+    await openAt('/connected/lobby', { phase: 'ReadyCheck' })
+
+    const pending = Promise.withResolvers<LcuResult>()
+    const request = transport.request.bind(transport)
+    const { queryKey } = gameflowPhaseDescriptor
+    let held = false
+
+    transport.request = (url, method, body) => {
+      if (url === path) {
+        held = true
+        transport.request = request
+
+        return pending.promise
+      }
+
+      return request(url, method, body)
+    }
+
+    act(() => {
+      document.querySelector<HTMLButtonElement>(answers)?.click()
+    })
+
+    await settle()
+    expect(held).toBe(true)
+    transport.mockGameflowPhase('ChampSelect')
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ exact: true, queryKey })
+    })
+
+    expect(queryClient.getQueryData(queryKey)).toBe('ChampSelect')
+    transport.mockGameflowPhase('ReadyCheck')
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ exact: true, queryKey })
+    })
+
+    expect(queryClient.getQueryData(queryKey)).toBe('ReadyCheck')
+    pending.resolve({ content: [invite], status: 200 })
+    await settle(100)
+    expect(writes).toEqual([])
+    expect(document.querySelectorAll(answers)).toHaveLength(2)
+  })
+
+  test.each([true, false])('private phase still closes the invite, list GET fails first: %s', async (first) => {
+    await openAt('/connected/lobby', { phase: 'Lobby' })
+
+    const phase = Promise.withResolvers<LcuResult>()
+    const list = Promise.withResolvers<LcuResult>()
+    const request = transport.request.bind(transport)
+    const { queryKey } = gameflowPhaseDescriptor
+    const held = new Map<string, Promise<LcuResult>>([
+      [LcuPaths.gameflow.phase, phase.promise],
+      [path, list.promise],
+    ])
+
+    transport.request = (url, method, body) => {
+      const answer = held.get(url)
+
+      held.delete(url)
+
+      return answer ?? request(url, method, body)
+    }
+
+    act(() => {
+      document.querySelector<HTMLButtonElement>(answers)?.click()
+    })
+
+    expect(held.size).toBe(0)
+    transport.mockGameflowPhase('ChampSelect')
+
+    const block = () => {
+      phase.resolve({ content: 'ChampSelect', status: 200 })
+    }
+    const fail = () => {
+      list.reject(new Error('invitation read failed'))
+    }
+
+    if (first) {
+      fail()
+      await settle()
+      block()
+    } else {
+      block()
+      await settle()
+      fail()
+    }
+
+    await settle(260)
+    expect(queryClient.getQueryData(queryKey)).toBe('ChampSelect')
+    expectHidden()
+    await emit(LcuPaths.gameflow.phase, 'Lobby')
+    await settle()
+    expect(document.querySelectorAll(answers)).toHaveLength(2)
+  })
+
+  test('champ select removes the focused invitation before its exit animation finishes', async () => {
+    await openAt('/connected/lobby', { phase: 'Lobby' })
+
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>(answers)]
+    const [button] = buttons
+
+    expect(buttons).toHaveLength(2)
+    button?.focus()
+    expect(document.activeElement).toBe(button)
+
+    const exit = Promise.withResolvers<void>()
+    const toast = button?.closest('[data-type="info"]')
+
+    expect(toast?.textContent).toContain('Pilot invited')
+
+    // Keep the 200ms CSS exit pending in jsdom.
+    Object.defineProperty(toast, 'getAnimations', {
+      value: () => {
+        return [{ finished: exit.promise, playState: 'running' }]
+      },
+    })
+
+    try {
+      await act(async () => {
+        transport.emitUpdate(LcuPaths.gameflow.phase, 'ChampSelect')
+      })
+
+      await settle(0)
+      expect(queryClient.getQueryData(gameflowPhaseDescriptor.queryKey)).toBe('ChampSelect')
+
+      for (const element of buttons) {
+        expect(element.isConnected).toBe(false)
+      }
+
+      button?.focus()
+      button?.click()
+      expect(document.activeElement).not.toBe(button)
+      expectHidden()
+    } finally {
+      exit.resolve()
+    }
+
+    await emit(LcuPaths.gameflow.phase, 'Lobby')
+    await settle()
+    expect(document.querySelectorAll(answers)).toHaveLength(2)
+    expect(document.body.textContent).toContain('Pilot invited you to Swiftplay')
+    expect(writes).toEqual([])
+  })
+
+  test('no invitation or answers when opening directly in champ select', async () => {
+    transport.mockChampSelectSession({ ...SESSION, gameMode: 'CHERRY' })
+    await openAt('/connected/champ-select', { phase: 'ChampSelect' })
+
+    expect(readScreen()).toBe('champ-select')
+    expectHidden()
+  })
+
+  test.each(['GameStart', 'InProgress', 'Reconnect'])('ignores late invitations on the lobby route in %s', async (phase) => {
+    await openAt('/connected/lobby', { phase })
+    await emit(path, [next])
+    expect(readScreen()).toBe('lobby')
+    expectHidden()
+  })
+
+  test('the phase must be known, and an old lobby read cannot undo champ select', async () => {
+    delays.set(LcuPaths.gameflow.phase, 200)
+    await openAt('/connected/lobby', { phase: 'Lobby' })
+    expectHidden()
+    await emit(LcuPaths.gameflow.phase, 'ChampSelect')
+    await settle(250)
+    expectHidden()
+  })
+
+  test('withdraws both buttons before navigation and only restores current invitations once', async () => {
+    delays.set(LcuPaths.champSelect.session, 800)
+    await openAt('/connected/lobby', { phase: 'Lobby' })
+    expect(document.body.textContent).toContain('Pilot invited you to Swiftplay')
+    expect(document.querySelectorAll(answers)).toHaveLength(2)
+    await emit(LcuPaths.gameflow.phase, 'ChampSelect')
+    await settle(260)
+    expect(readScreen()).toBe('lobby')
+    expectHidden()
+    await emit(path, [invite, next])
+    await emit(LcuPaths.gameflow.phase, 'GameStart')
+    await emit(LcuPaths.gameflow.phase, 'InProgress')
+    await emit(LcuPaths.gameflow.phase, 'Reconnect')
+    expectHidden()
+    transport.setState(path, [{ ...invite, state: 'Expired' }, { ...invite, canAcceptInvitation: false }, next])
+    await emit(LcuPaths.gameflow.phase, 'Lobby')
+    await settle(80)
+    expect(document.body.textContent).not.toContain('Pilot invited')
+    expect(document.body.textContent).toContain('Scout invited you to Swiftplay')
+    expect(document.querySelectorAll(answers)).toHaveLength(2)
+    await emit(path, [next, next])
+    expect(document.querySelectorAll(answers)).toHaveLength(2)
+    expect(writes).toEqual([])
+  })
+
+  test('an expired invitation stays gone when a delayed read arrives', async () => {
+    delays.set(path, 200)
+    await openAt('/connected/lobby', { phase: 'Lobby' })
+    await emit(path, [])
+    await settle(250)
+    expectHidden()
+  })
+
+  test.each(['None', 'Matchmaking', 'ReadyCheck', 'WaitingForStats', 'PreEndOfGame', 'EndOfGame'])(
+    'keeps invitations outside the match in %s',
+    async (phase) => {
+      await openAt('/connected/lobby', { phase })
+      expect(document.body.textContent).toContain('Pilot invited you to Swiftplay')
+      expect(document.querySelectorAll(answers)).toHaveLength(2)
+    },
+  )
+
+  test('does not replay an offline click when back in the lobby', async () => {
+    await openAt('/connected/lobby', { phase: 'Lobby' })
+
+    const button = document.querySelector<HTMLButtonElement>(answers)
+
+    expect(button).not.toBeNull()
+
+    try {
+      act(() => {
+        onlineManager.setOnline(false)
+        button?.click()
+      })
+
+      await settle()
+      await emit(LcuPaths.gameflow.phase, 'ChampSelect')
+      await emit(LcuPaths.gameflow.phase, 'Lobby')
+    } finally {
+      act(() => {
+        onlineManager.setOnline(true)
+      })
+    }
+
+    await settle(100)
+    expect(writes).toEqual([])
+  })
+
+  test('waits for the phase again after losing the relay in a lobby', async () => {
+    await openAt('/connected/lobby', { phase: 'Lobby' })
+    expect(document.querySelectorAll(answers)).toHaveLength(2)
+    loseConnection()
+    await settle(260)
+    expectHidden()
+    transport.mockGameflowPhase('InProgress')
+    delays.set(LcuPaths.gameflow.phase, 200)
+    await reconnect()
+    expectHidden()
+    await settle(250)
+    expectHidden()
+  })
+
+  describe.each(['Accept', 'Decline'])('%s', (answer) => {
+    async function openInvite() {
+      await openAt('/connected/lobby', { phase: 'Lobby' })
+
+      const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${answer}"]`)
+
+      if (!button) {
+        throw new Error(`Missing ${answer}`)
+      }
+
+      return button
+    }
+
+    test('sends exactly one answer in a lobby', async () => {
+      const button = await openInvite()
+
+      act(() => {
+        button.click()
+        button.click()
+      })
+
+      await settle(100)
+      expect(writes).toEqual([`POST ${path}/first/${answer.toLowerCase()}`])
+    })
+
+    test('a click after the event but before React renders does nothing', async () => {
+      const button = await openInvite()
+
+      act(() => {
+        transport.emitUpdate(LcuPaths.gameflow.phase, 'ChampSelect')
+        button.click()
+      })
+
+      await settle(100)
+      expect(writes).toEqual([])
+    })
+
+    test('a pending answer cannot outlive a trip through champ select', async () => {
+      const button = await openInvite()
+
+      delays.set(LcuPaths.gameflow.phase, 200)
+
+      act(() => {
+        button.click()
+      })
+
+      await settle()
+      await emit(LcuPaths.gameflow.phase, 'ChampSelect')
+      await emit(LcuPaths.gameflow.phase, 'Lobby')
+      await settle(500)
+      expect(writes).toEqual([])
+      expect(document.querySelectorAll(answers)).toHaveLength(2)
+    })
+  })
 })
 
 describe('the match starts', () => {

@@ -20,11 +20,13 @@ import type { StyleXStyles } from '@stylexjs/stylex'
 export function ToastProvider({
   children,
   closeLabel,
+  hideOnExit,
   style,
 }: {
   children: ReactNode
   // Accessible name of every toast's close button
   closeLabel: string
+  hideOnExit?: (id: string) => boolean
   // The viewport sits 24px above the bottom, or 16 over a sheet's footer; screens with bottom actions lift it with this,
   // And it glides between lifts, unless what it's over is moving it (toast-foot.ts)
   style?: StyleXStyles
@@ -37,17 +39,22 @@ export function ToastProvider({
 
       <Toast.Portal container={container ?? undefined}>
         <Toast.Viewport {...props(styles.viewport, style)}>
-          <ToastList closeLabel={closeLabel} />
+          <ToastList closeLabel={closeLabel} hideOnExit={hideOnExit} />
         </Toast.Viewport>
       </Toast.Portal>
     </Toast.Provider>
   )
 }
 
-function ToastList({ closeLabel }: { closeLabel: string }) {
+function ToastList({ closeLabel, hideOnExit }: { closeLabel: string; hideOnExit?: (id: string) => boolean }) {
   const { toasts } = Toast.useToastManager<ToastData>()
 
   return toasts.map((toast) => {
+    // Leave the root to finish closing, without keeping expired actions mounted.
+    if (toast.transitionStatus === 'ending' && hideOnExit?.(toast.id)) {
+      return <Toast.Root key={toast.id} toast={toast} {...props(styles.removed)} />
+    }
+
     const type = isToastType(toast.type) ? toast.type : 'info'
     const buttons = toast.data?.buttons
     const image = toast.data?.image
@@ -109,6 +116,9 @@ const styles = create({
     height: 24,
     objectFit: 'contain',
     width: 24,
+  },
+  removed: {
+    display: 'none',
   },
   title: {
     color: color.text,

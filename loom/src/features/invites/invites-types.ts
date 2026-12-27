@@ -8,8 +8,8 @@ export interface Invite {
 }
 
 export interface UseInvitesResult {
-  acceptInvite: (id: InvitationId) => Promise<boolean>
-  declineInvite: (id: InvitationId) => Promise<boolean>
+  acceptInvite: (id: InvitationId) => Promise<boolean | 'cancelled'>
+  declineInvite: (id: InvitationId) => Promise<boolean | 'cancelled'>
   error: Error | null
   invites: Invite[]
   isLoading: boolean
