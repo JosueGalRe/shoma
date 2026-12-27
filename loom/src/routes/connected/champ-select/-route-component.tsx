@@ -49,7 +49,7 @@ export function ChampSelectRouteComponent() {
   const isPickingCards = session?.allowSubsetChampionPicks === true && session.timer?.phase === 'BAN_PICK'
   // Arena has no runes or wards; ARAM has no wards.
   const hasWards = !isPickingCards && !champSelect.isArena && !champSelect.isAram
-  const hasRunes = !isPickingCards && !champSelect.isArena
+  const hasRunes = !isPickingCards && !champSelect.runeTarget.suppressesRunes
   const [chosenTab, setChosenTab] = useState<ChampSelectTab>('champion')
   // A section this queue turned out not to have
   const isGone =
@@ -68,8 +68,8 @@ export function ChampSelectRouteComponent() {
     return Boolean(member.assignedPosition)
   })
 
-  // A loadout tab from before the cards must not reopen when the deal ends.
-  if (isPickingCards && chosenTab !== 'champion' && chosenTab !== 'picks') {
+  // A closed loadout tab must not reopen when the deal ends or runes return.
+  if ((isPickingCards && chosenTab !== 'champion' && chosenTab !== 'picks') || (chosenTab === 'rune' && !hasRunes)) {
     setChosenTab('picks')
   }
 
@@ -189,7 +189,7 @@ export function ChampSelectRouteComponent() {
           <BottomNav
             data-sections
             aria-label={t('champSelect.sections')}
-            dense={!champSelect.isArena && companions.isEnabled && emotes.isEnabled}
+            dense={hasRunes && companions.isEnabled && emotes.isEnabled}
           >
             <BottomNavTab icon={<Icon name="champion" />} value="champion">
               {t('champSelect.champion')}

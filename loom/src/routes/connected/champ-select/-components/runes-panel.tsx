@@ -383,7 +383,9 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
     if (spell1 && spell2) {
       await assertSameTarget()
 
-      if (!isWanted() || !(await champSelect.changeSelection({ spell1Id: SpellId(spell1), spell2Id: SpellId(spell2) }))) {
+      const spells = { spell1Id: SpellId(spell1), spell2Id: SpellId(spell2) }
+
+      if (!isWanted() || !(await champSelect.changeSelection(spells, isWanted))) {
         throw new Error('The client did not take the spells')
       }
     }
@@ -430,6 +432,10 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
     }
   }
 
+  if (runeTarget.suppressesRunes) {
+    return null
+  }
+
   return (
     <div {...props(styles.root)}>
       <h2 {...props(text.heading2, styles.subtitle)}>{t('champSelect.selectRunes')}</h2>
@@ -448,18 +454,16 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
                   inert={!isPicked || !page.isEditable}
                   {...props(styles.actions, (!isPicked || !page.isEditable) && styles.hidden)}
                 >
-                  {runeTarget.suppressesRunes ? null : (
-                    <IconButton
-                      aria-label={t('lobby.quickPlay.recommender')}
-                      disabled={runeTarget.championId === 0}
-                      variant="filled"
-                      onClick={() => {
-                        openSheet('recommender')
-                      }}
-                    >
-                      <Icon name="rune" />
-                    </IconButton>
-                  )}
+                  <IconButton
+                    aria-label={t('lobby.quickPlay.recommender')}
+                    disabled={runeTarget.championId === 0}
+                    variant="filled"
+                    onClick={() => {
+                      openSheet('recommender')
+                    }}
+                  >
+                    <Icon name="rune" />
+                  </IconButton>
 
                   <IconButton
                     aria-label={t('lobby.quickPlay.editPage', { name: page.name })}
@@ -507,7 +511,7 @@ export function RunesPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
         championId={runeTarget.championId}
         isApplying={isWriting || isApplying}
         mapId={runeTarget.mapId}
-        open={isSheetOpen && sheet === 'recommender' && !runeTarget.suppressesRunes}
+        open={isSheetOpen && sheet === 'recommender'}
         position={runeTarget.position}
         onApply={(page) => {
           void applyRecommended(page)

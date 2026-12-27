@@ -81,7 +81,7 @@ export function useGameflowNavigation(): GameflowNavigationState {
   const champSelectQuery = useQuery(createLcuQueryOptions(champSelectSessionDescriptor, transport))
 
   useLcuObserverSync(gameflowPhaseDescriptor, transport)
-  useLcuObserverSync(champSelectSessionDescriptor, transport)
+  useLcuObserverSync({ ...champSelectSessionDescriptor, isUpdatesOnly: champSelectQuery.isSuccess }, transport)
 
   const phase = gameflowQuery.data ?? null
   // Loading or reconnecting straight into the phase, it waits for the session on its way: it says whether the client skips

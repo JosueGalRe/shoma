@@ -16,10 +16,10 @@ const LOW_TIMER_SECONDS = 10
 // Only so its countdown doesn't render the layout every second
 export function TurnNotifications() {
   const transport = useSharedLCUTransport()
-  const { data: session, dataUpdatedAt } = useQuery(createLcuQueryOptions(champSelectSessionDescriptor, transport))
+  const { data: session, dataUpdatedAt, isSuccess } = useQuery(createLcuQueryOptions(champSelectSessionDescriptor, transport))
   const isLost = useRelayStore(relayStoreSelectors.status) === 'lost'
 
-  useLcuObserverSync(champSelectSessionDescriptor, transport)
+  useLcuObserverSync({ ...champSelectSessionDescriptor, isUpdatesOnly: isSuccess }, transport)
 
   const { remaining } = useCountdown(normalizeTimer(session), undefined, readClockKey(session))
   const action = readCurrentAction(session?.actions ?? [], session?.localPlayerCellId ?? null, session?.timer?.phase)

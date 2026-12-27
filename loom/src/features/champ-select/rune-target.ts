@@ -9,7 +9,7 @@ export interface ChampSelectMap {
   // Null until the client says
   id: number | null
   mode: GameMode
-  // The client hides its rune tools on this game's map
+  // The client has no rune tools for this selection
   suppressesRunes: boolean
 }
 
@@ -65,14 +65,41 @@ function isSameGame(session: ChampSelectSession | null, gameflow: GameflowSessio
   return queueId !== null && gameflowQueueId !== null ? queueId === gameflowQueueId : null
 }
 
+function isMayhem(queue: GameflowSession['queue'] | undefined): boolean {
+  return queue?.id === 2400 || queue?.gameMode === 'KIWI'
+}
+
+export function isMayhemSession(session: ChampSelectSession): boolean {
+  return session.queueId === 2400 || session.gameMode === 'KIWI'
+}
+
+export function hasRuneMap(session: ChampSelectSession | null, gameflow: GameflowSession | null): boolean {
+  return isSameGame(session, gameflow) === true && (Boolean(gameflow?.map) || isMayhem(gameflow?.queue))
+}
+
+// A different game's map cannot revoke what the client told us about this one.
+export function runeSuppression(
+  session: ChampSelectSession | null,
+  gameflow: GameflowSession | null,
+  previous: GameflowSession | null = null,
+): GameflowSession | null {
+  if (hasRuneMap(session, gameflow)) {
+    return gameflow?.map?.suppressesRunes || isMayhem(gameflow?.queue) ? gameflow : null
+  }
+
+  return isSameGame(session, previous) ? previous : null
+}
+
 export function resolveChampSelectMap({
   gameflow,
   isLoading,
+  previous,
   queue,
   session,
 }: {
   gameflow: GameflowSession | null
   isLoading: boolean
+  previous?: GameflowSession | null
   queue: GameQueue | undefined
   session: ChampSelectSession | null
 }): ChampSelectMap {
@@ -96,7 +123,13 @@ export function resolveChampSelectMap({
       (isCurrent === null ? map?.id : undefined) ??
       lastId,
     mode,
-    suppressesRunes: isCurrent === true && map?.suppressesRunes === true,
+    // Both ARAM queues resolve to 'aram'. Mayhem can be known before the map properties arrive.
+    suppressesRunes:
+      !session ||
+      mode === 'arena' ||
+      isMayhemSession(session) ||
+      queue?.gameMode === 'KIWI' ||
+      runeSuppression(session, gameflow, previous) !== null,
   }
 }
 

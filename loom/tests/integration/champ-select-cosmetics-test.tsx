@@ -97,6 +97,8 @@ function createScreen() {
   }
 }
 
+let leaveSelection: () => void
+
 async function open(target: 'ban' | 'finalization' | 'pick', queueId: number): Promise<void> {
   world.jumpToChampSelect(target, queueId)
 
@@ -108,10 +110,25 @@ async function open(target: 'ban' | 'finalization' | 'pick', queueId: number): P
     },
     path: '/connected/champ-select',
   })
-  const router = createRouter({
-    history: createMemoryHistory({ initialEntries: ['/connected/champ-select'] }),
-    routeTree: rootRoute.addChildren([route]),
+  const lobby = createRoute({
+    component: () => {
+      return <main>Lobby</main>
+    },
+    getParentRoute: () => {
+      return rootRoute
+    },
+    path: '/connected/lobby',
   })
+  const history = createMemoryHistory({ initialEntries: ['/connected/champ-select'] })
+  const router = createRouter({
+    history,
+    routeTree: rootRoute.addChildren([route, lobby]),
+  })
+
+  leaveSelection = () => {
+    history.push('/connected/lobby')
+  }
+
   const container = document.createElement('div')
 
   document.body.append(container)
@@ -323,12 +340,23 @@ beforeEach(async () => {
         reconnectListeners.delete(listener)
       }
     },
-    request: async (path: string, method = 'GET', body?: unknown): Promise<LcuResult> => {
+    request: async (...args: Parameters<LcuTransport['request']>): Promise<LcuResult> => {
+      const [path = LcuPaths.gameflow.session, method = 'GET', body, shouldSend] = args
       const key = `${method} ${path}`
 
       if (method === 'GET') {
         reads.set(path, (reads.get(path) ?? 0) + 1)
       } else {
+        const pending = holds.get(`SEND ${key}`)
+
+        if (pending) {
+          await pending
+
+          if (shouldSend?.() === false) {
+            throw new Error('LCU request no longer wanted.')
+          }
+        }
+
         writes.push({ body, path: key })
       }
 
@@ -354,6 +382,50 @@ afterEach(() => {
 })
 
 describe('the sections of each mode', () => {
+  test('Mayhem never offers runes while the map is pending, including from Picks', async () => {
+    const map = Promise.withResolvers<void>()
+    const seen: string[] = []
+    const observer = new MutationObserver(() => {
+      if (readTabs().includes('Rune')) {
+        seen.push('Rune')
+      }
+    })
+
+    holds.set(`GET ${gameflowSessionDescriptor.path}`, map.promise)
+    observer.observe(document.body, { childList: true, subtree: true })
+
+    try {
+      await open('finalization', 2400)
+      expect(readSession()).toMatchObject({ queueId: 2400 })
+      expect(seen).toEqual([])
+      expect(readTabs()).toContain('Spell')
+
+      const session = readSession()
+      const team = Array.isArray(session.myTeam) ? session.myTeam : []
+
+      await say(LcuPaths.champSelect.session, {
+        ...session,
+        myTeam: team.map((member) => {
+          return member.cellId === session.localPlayerCellId ? { ...member, spell1Id: 7, spell2Id: 4 } : member
+        }),
+      })
+
+      await click('Picks', '[role="tab"]')
+      expect(pickButtons().map(pickLabel)).not.toContain('Rune')
+      expect(isDisabled('Next')).toBe(true)
+      await click('Spell 1')
+      expect(find('Spell', '[role="tab"]')?.getAttribute('aria-selected')).toBe('true')
+    } finally {
+      observer.disconnect()
+      holds.clear()
+      map.resolve()
+      await settle()
+    }
+
+    expect(readTabs()).not.toContain('Rune')
+    expect(writes).toEqual([])
+  })
+
   test("ARAM has companions where others have wards, and emotes, without asking for the store's catalog", async () => {
     await open('finalization', ARAM)
 
@@ -2513,13 +2585,117 @@ describe('rune writes across session updates', () => {
     return readSession()
   }
 
-  function deliverSession(content: unknown) {
+  function deliverSession(content: unknown, path: string = champSelect.session) {
     for (const observer of observers) {
-      if (observer.path === champSelect.session) {
+      if (observer.path === path) {
         observer.handler({ content, status: 200 })
       }
     }
   }
+
+  test.each([true, false])('Mayhem closes an open sheet and invalidates its tap before render (editor: %s)', async (editor) => {
+    const session = await openPage(editor)
+    const confirm = find('Confirm', `${SHEET} button`)
+
+    expect(confirm).toBeDefined()
+
+    act(() => {
+      deliverSession({ ...session, gameMode: 'KIWI' })
+      confirm?.click()
+    })
+
+    await settle()
+    expect(writes).toEqual([])
+    expect(readTabs()).not.toContain('Rune')
+    expect(find('Picks', '[role="tab"]')?.getAttribute('aria-selected')).toBe('true')
+    expect(find('Confirm', `${SHEET} button`)).toBeUndefined()
+    expect(readText()).not.toContain('Select runes')
+    await say(champSelect.session, session)
+    expect(readTabs()).toContain('Rune')
+    expect(find('Picks', '[role="tab"]')?.getAttribute('aria-selected')).toBe('true')
+    expect(writes).toEqual([])
+  })
+
+  test('Mayhem from gameflow counts only for this game, even before the map arrives', async () => {
+    const session = await openPage(true)
+    const queue = { gameMode: 'KIWI', id: ARAM }
+    const { path } = gameflowSessionDescriptor
+
+    await say(path, { gameData: { gameId: 99, queue } })
+    expect(find('Confirm', `${SHEET} button`)).toBeDefined()
+    await say(path, { gameData: { gameId: session.gameId, queue } })
+    expect(readTabs()).not.toContain('Rune')
+    expect(find('Edit Page 2')).toBeUndefined()
+    expect(writes).toEqual([])
+  })
+
+  test.each([true, false])('a temporary rune suppression stops pending actions (editor: %s)', async (editor) => {
+    const session = await openPage(editor)
+    const pages = Promise.withResolvers<void>()
+    const gameData = { gameId: session.gameId, queue: { id: ARAM } }
+    const map = { id: 12, properties: { suppressRunesMasteriesPerks: true } }
+    const sent = editor ? expected.slice(0, 1) : []
+
+    holds.set(`GET ${perks.pages}`, pages.promise)
+    await click('Confirm', `${SHEET} button`)
+    expect(writes).toEqual(sent)
+
+    await act(async () => {
+      deliverSession({ gameData, map }, gameflowSessionDescriptor.path)
+      deliverSession({ gameData, map: { id: 12 } }, gameflowSessionDescriptor.path)
+      holds.clear()
+      pages.resolve()
+    })
+
+    await settle()
+    expect(writes).toEqual(sent)
+    expect(readTabs()).toContain('Rune')
+  })
+
+  test.each([0, 1, 2])('Mayhem cancels the pending send after %s recommendation writes', async (sent) => {
+    const session = await openPage(false)
+    const pending = Promise.withResolvers<void>()
+    const key = `SEND ${expected[sent]?.path}`
+    const held = vi.spyOn(holds, 'get')
+
+    holds.set(key, pending.promise)
+    await click('Confirm', `${SHEET} button`)
+    expect(held).toHaveBeenCalledWith(key)
+    expect(writes).toEqual(expected.slice(0, sent))
+    await say(champSelect.session, { ...session, queueId: 2400 })
+    await say(champSelect.session, session)
+    holds.delete(key)
+    pending.resolve()
+    await settle()
+    expect(writes).toEqual(expected.slice(0, sent))
+    expect(readTabs()).toContain('Rune')
+  })
+
+  test('a late map read cannot restore the editor after rune suppression', async () => {
+    const session = await openPage(true)
+    const { path, queryKey: gameflowKey } = gameflowSessionDescriptor
+    const stale = Promise.withResolvers<void>()
+    const gameData = { gameId: session.gameId, queue: { id: ARAM } }
+    const map = { id: 12, properties: { suppressRunesMasteriesPerks: true } }
+
+    holds.set(`GET ${path}`, stale.promise)
+
+    const pending = queryClient.invalidateQueries({ exact: true, queryKey: gameflowKey })
+
+    await say(path, { gameData, map })
+    holds.clear()
+    stale.resolve()
+    await pending
+    await settle()
+    expect(readTabs()).not.toContain('Rune')
+    expect(find('Confirm', `${SHEET} button`)).toBeUndefined()
+    await say(path, { gameData, map: { id: 12 } })
+    await click('Rune', '[role="tab"]')
+    await click('Page 2')
+    expect(find('Edit Page 2')).toBeDefined()
+    expect(find('Recommender')).toBeDefined()
+    expect(writes).toEqual([])
+  })
 
   const windows = [
     ['save recommendation', 0],
@@ -2643,6 +2819,206 @@ describe('rune writes across session updates', () => {
 
     await settle()
     expect(writes).toEqual(editor ? expected.slice(0, 1) : [])
+  })
+
+  async function expectRunesUnavailable() {
+    expect(writes).toEqual([])
+
+    if (find('Back', `${SHEET} button`)) {
+      await click('Back', `${SHEET} button`)
+      await settle(400)
+    }
+
+    if (find(page.name, '[role="radio"]') && !isDisabled('Confirm')) {
+      await click('Confirm')
+    }
+
+    expect(writes).toEqual([])
+    expect(readTabs()).not.toContain('Rune')
+    expect(find('Edit Page 2')).toBeUndefined()
+    expect(find('Recommender')).toBeUndefined()
+    expect(find('Confirm', `${SHEET} button`)).toBeUndefined()
+    expect(readTabs()).toContain('Spell')
+  }
+
+  test.each([{ queueId: 2400 }, { gameMode: 'KIWI' }])('private Mayhem session blocks the list: %o', async (mode) => {
+    const session = await openPage(false)
+    const count = reads.get(champSelect.session) ?? 0
+
+    replies.set(champSelect.session, { content: { ...session, ...mode }, status: 200 })
+    await click('Confirm', `${SHEET} button`)
+    expect(reads.get(champSelect.session)).toBeGreaterThan(count)
+    await expectRunesUnavailable()
+    await say(gameflowSessionDescriptor.path, { gameData: { gameId: 99, queue: { id: ARAM } }, map: { id: 12 } })
+    expect(readTabs()).not.toContain('Rune')
+    await say(champSelect.session, session)
+    await click('Rune', '[role="tab"]')
+    await click('Page 2')
+    expect(find('Edit Page 2')).toBeDefined()
+    await click('Confirm')
+    expect(writes).toEqual([expected[1]])
+  })
+
+  test('private map suppression survives an unrelated gameflow during the read', async () => {
+    const session = await openPage(false)
+    const { path } = gameflowSessionDescriptor
+    const gameData = { gameId: session.gameId, queue: { id: ARAM } }
+    const map = { id: 12, properties: { suppressRunesMasteriesPerks: true } }
+    const pending = Promise.withResolvers<void>()
+    const count = reads.get(path) ?? 0
+
+    replies.set(path, { content: { gameData, map }, status: 200 })
+    holds.set(`GET ${path}`, pending.promise)
+    await click('Confirm', `${SHEET} button`)
+    expect(reads.get(path)).toBeGreaterThan(count)
+    await say(path, { gameData: { ...gameData, gameId: 99 }, map: { id: 12 } })
+    pending.resolve()
+    await settle()
+    await expectRunesUnavailable()
+    await say(champSelect.session, session)
+    expect(readTabs()).not.toContain('Rune')
+    await say(path, { gameData, map: { id: 12 } })
+    expect(readTabs()).toContain('Rune')
+  })
+
+  test.each(['map', 'session'])('a late private %s cannot disable runes in another selection', async (source) => {
+    const session = await openPage(false)
+    const path = source === 'map' ? gameflowSessionDescriptor.path : champSelect.session
+    const gameData = { gameId: session.gameId, queue: { id: ARAM } }
+    const map = { id: 12, properties: { suppressRunesMasteriesPerks: true } }
+    const content = source === 'map' ? { gameData, map } : { ...session, queueId: 2400 }
+    const pending = Promise.withResolvers<void>()
+    const count = reads.get(path) ?? 0
+
+    replies.set(path, { content, status: 200 })
+    holds.set(`GET ${path}`, pending.promise)
+    await click('Confirm', `${SHEET} button`)
+    expect(reads.get(path)).toBeGreaterThan(count)
+    await say(champSelect.session, { ...session, gameId: 99 })
+    pending.resolve()
+    await settle()
+    expect(writes).toEqual([])
+    expect(readTabs()).toContain('Rune')
+    expect(queryClient.getQueryData(queryKey)).toMatchObject({ gameId: 99, queueId: ARAM })
+  })
+
+  test('a newer session allows another tap after a stale private Mayhem reply', async () => {
+    const session = await openPage(false)
+    const pending = Promise.withResolvers<void>()
+    const count = reads.get(champSelect.session) ?? 0
+
+    replies.set(champSelect.session, { content: { ...session, queueId: 2400 }, status: 200 })
+    holds.set(`GET ${champSelect.session}`, pending.promise)
+    await click('Confirm', `${SHEET} button`)
+    expect(reads.get(champSelect.session)).toBeGreaterThan(count)
+    await say(champSelect.session, session)
+    pending.resolve()
+    await settle()
+    expect(writes).toEqual([])
+    expect(readTabs()).toContain('Rune')
+    await click('Back', `${SHEET} button`)
+    await settle(400)
+    await click('Confirm')
+    expect(writes).toEqual([expected[1]])
+  })
+
+  test('private map suppression also rules out manual activation from the list', async () => {
+    const session = await openPage(false)
+    const { path } = gameflowSessionDescriptor
+    const gameData = { gameId: session.gameId, queue: { id: ARAM } }
+    const map = { id: 12, properties: { suppressRunesMasteriesPerks: true } }
+    const count = reads.get(path) ?? 0
+
+    replies.set(path, { content: { gameData, map }, status: 200 })
+    await click('Confirm', `${SHEET} button`)
+    expect(reads.get(path)).toBeGreaterThan(count)
+    await expectRunesUnavailable()
+    await say(champSelect.session, session)
+    expect(readTabs()).not.toContain('Rune')
+    await say(path, { gameData: { ...gameData, gameId: 99 }, map: { id: 12 } })
+    expect(readTabs()).not.toContain('Rune')
+    await say(path, { gameData, map: { id: 12 } })
+    await click('Rune', '[role="tab"]')
+    await click('Page 2')
+    await click('Confirm')
+    expect(writes).toEqual([expected[1]])
+  })
+
+  test('an older private map cannot undo a newer update allowing runes', async () => {
+    const session = await openPage(false)
+    const { path } = gameflowSessionDescriptor
+    const gameData = { gameId: session.gameId, queue: { id: ARAM } }
+    const map = { id: 12, properties: { suppressRunesMasteriesPerks: true } }
+    const pending = Promise.withResolvers<void>()
+    const count = reads.get(path) ?? 0
+
+    replies.set(path, { content: { gameData, map }, status: 200 })
+    holds.set(`GET ${path}`, pending.promise)
+    await click('Confirm', `${SHEET} button`)
+    expect(reads.get(path)).toBeGreaterThan(count)
+    await say(path, { gameData, map: { id: 12 } })
+    pending.resolve()
+    await settle()
+    expect(writes).toEqual([])
+    expect(readTabs()).toContain('Rune')
+    await click('Back', `${SHEET} button`)
+    await settle(400)
+    await click('Confirm')
+    expect(writes).toEqual([expected[1]])
+  })
+
+  test.each([true, false])('a held page PUT belongs to the route, leaving for lobby: %s', async (leave) => {
+    const session = await openPage(true)
+    const pending = Promise.withResolvers<void>()
+    const key = `SEND PUT ${perks.page(2)}`
+    const held = vi.spyOn(holds, 'get')
+
+    holds.set(key, pending.promise)
+    await click('Confirm', `${SHEET} button`)
+    expect(held).toHaveBeenCalledWith(key)
+    expect(writes).toEqual([])
+
+    if (leave) {
+      act(leaveSelection)
+      await settle()
+      expect(readText()).toContain('Lobby')
+      expect(readTabs()).toEqual([])
+
+      const next = { ...session, gameId: 99, queueId: 2400, timer: { phase: 'FINALIZATION' } }
+
+      await say(champSelect.session, next)
+      queryClient.setQueryData(queryKey, champSelectSessionDescriptor.parse(next))
+    } else {
+      await click('Picks', '[role="tab"]')
+    }
+
+    pending.resolve()
+    await settle()
+    expect(writes).toEqual(leave ? [] : expected.slice(0, 1))
+  })
+
+  test('another game in queue 450 cannot lift current map suppression', async () => {
+    const session = await openPage(true)
+    const { path } = gameflowSessionDescriptor
+    const gameData = { gameId: session.gameId, queue: { id: ARAM } }
+    const map = { id: 12, properties: { suppressRunesMasteriesPerks: true } }
+
+    await say(path, { gameData, map })
+    expect(readTabs()).not.toContain('Rune')
+    await say(path, { gameData: { ...gameData, gameId: 99 }, map: { id: 12 } })
+    expect(readTabs()).not.toContain('Rune')
+    await say(champSelect.session, session)
+    expect(readTabs()).not.toContain('Rune')
+    await say(path, { gameData, map: { id: 12 } })
+    await click('Rune', '[role="tab"]')
+    await click('Page 2')
+    expect(find('Edit Page 2')).toBeDefined()
+    expect(find('Recommender')).toBeDefined()
+    await say(path, { gameData, map })
+    expect(readTabs()).not.toContain('Rune')
+    await say(champSelect.session, { ...session, gameId: 100 })
+    expect(readTabs()).toContain('Rune')
+    expect(writes).toEqual([])
   })
 
   test('the map can still suppress a recommendation during finalization', async () => {
@@ -3022,21 +3398,12 @@ describe('rune writes across session updates', () => {
 
         test(`${phase}: an initial snapshot cannot lift a later recommender lock`, async () => {
           const wire = await blockRecommendation(phase, 2)
-          const manual: unknown[] = []
-          const stop = queryClient.getQueryCache().subscribe((event) => {
-            if (
-              event.type === 'updated' &&
-              event.action.type === 'success' &&
-              event.action.manual &&
-              event.query.queryKey === queryKey
-            ) {
-              manual.push(event.query.state.data)
-            }
-          })
+          const version = queryClient.getQueryState(queryKey)?.dataUpdateCount
 
+          expect(queryClient.getQueryData(queryKey)).toMatchObject({ timer: { phase: 'FINALIZATION' } })
           await wire.release()
-          stop()
-          expect(manual).toMatchObject([{ timer: { phase: 'FINALIZATION' } }])
+          expect(queryClient.getQueryState(queryKey)?.dataUpdateCount).toBe(version)
+          expect(queryClient.getQueryData(queryKey)).toMatchObject({ timer: { phase: 'FINALIZATION' } })
           await confirmFromList(3)
           expect(writes).toEqual([])
           await wire.update()

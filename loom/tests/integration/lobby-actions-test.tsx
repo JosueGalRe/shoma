@@ -8,7 +8,13 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
-import { createLcuQueryOptions, lobbySessionDescriptor, perksCurrentPageDescriptor } from '@/core/lcu/queries'
+import {
+  champSelectSessionDescriptor,
+  createLcuQueryOptions,
+  gameflowSessionDescriptor,
+  lobbySessionDescriptor,
+  perksCurrentPageDescriptor,
+} from '@/core/lcu/queries'
 import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
 import { LcuTransport } from '@/core/relay/lcu-transport'
 import { RelayClientState } from '@/core/relay/relay-client'
@@ -21,9 +27,11 @@ import { useChampSelect } from '@/features/champ-select'
 import { ChampionGrid } from '@/features/champ-select/components/champion-grid'
 import { ChatInviteButton } from '@/features/social/components/chat-invite-button'
 import { RuneRecommender } from '@/features/champ-select/components/rune-recommender'
+import { TurnNotifications } from '@/features/champ-select/components/turn-notifications'
 import { useChampSelectContext } from '@/features/champ-select/hooks/use-champ-select-context'
 import { useCompanionEditor } from '@/features/champ-select/hooks/use-companion-editor'
 import { useEmoteEditor } from '@/features/champ-select/hooks/use-emote-editor'
+import { useGameflowNavigation } from '@/features/gameflow/hooks/use-gameflow-navigation'
 import { useStickyLobbyStore } from '@/features/lobby/lobby-store'
 import { i18n } from '@/i18n/config'
 import { PicksPanel } from '@/routes/connected/champ-select/-components/picks-panel'
@@ -635,11 +643,17 @@ describe('the rune recommender in ARAM', () => {
     await render(Panel)
   }
 
-  test('is gone where the client hides its runes, which leaves the editor', async () => {
-    await openPanel(2400, { id: 2400, suppressed: true })
+  test.each([
+    [2400, true],
+    [2400, undefined],
+    [450, true],
+  ] as const)('hides the whole rune panel in queue %s with suppression %s', async (id, suppressed) => {
+    await openPanel(id, { id, suppressed })
 
     expect(findButton('Recommender')).toBeUndefined()
-    expect(findButton('Edit Mine')).toBeDefined()
+    expect(findButton('Edit Mine')).toBeUndefined()
+    expect(document.querySelector('[role="radiogroup"]')).toBeNull()
+    expect(readCalls()).toEqual([])
   })
 
   test.each([
@@ -651,6 +665,7 @@ describe('the rune recommender in ARAM', () => {
     ['what hid them does not say which game it is', { mapId: 11, suppressed: true }],
   ])('stays when %s', async (_name, gameflow) => {
     await openPanel(450, gameflow)
+    expect(findButton('Edit Mine')).toBeDefined()
     await click('Recommender')
 
     expect(document.querySelectorAll('[role="dialog"] [role="radio"]')).toHaveLength(1)
@@ -4383,7 +4398,29 @@ describe('over the real transport, whose first read of what it observes comes la
     return { gameData: { gameId: 1, queue: { id: 450 } }, map: { id: 12, properties: { suppressRunesMasteriesPerks } } }
   }
 
-  async function openRunes(): Promise<void> {
+  const mounts = ['panel', 'concurrent', 'layout first'] as const
+
+  async function openRunes(mount: (typeof mounts)[number] = 'panel'): Promise<void> {
+    function renderScreen(Screen: () => React.ReactNode) {
+      if (mount === 'panel') {
+        return render(Screen)
+      }
+
+      transport.mockGameflowPhase('ChampSelect')
+
+      return render(() => {
+        const { phase } = useGameflowNavigation()
+
+        return (
+          <>
+            <TurnNotifications />
+
+            {mount === 'concurrent' || phase === 'ChampSelect' ? <Screen /> : null}
+          </>
+        )
+      }, '/connected/champ-select')
+    }
+
     transport.setState(LcuPaths.perks.pages, [PAGE])
     transport.setState(LcuPaths.perks.currentPage, PAGE)
     transport.setState(LcuPaths.champSelect.session, createSession(103))
@@ -4391,11 +4428,76 @@ describe('over the real transport, whose first read of what it observes comes la
     transport.setState(RUNES, [
       { keystone: { id: 8010 }, perks: [{ id: 8010 }], primaryPerkStyleId: 8000, secondaryPerkStyleId: 8400, summonerSpellIds: [4, 32] },
     ])
-    await render(() => {
+
+    await renderScreen(() => {
       return <RunesPanel actionSlot={null} champSelect={useChampSelect()} />
     })
+
     await click('Recommender')
   }
+
+  describe.each(mounts)('session snapshot with layout observers: %s', (mount) => {
+    test.each(['during', 'after'])('a snapshot arriving %s the private read cannot reopen runes', async (when) => {
+      const { path, queryKey } = champSelectSessionDescriptor
+
+      connectRealTransport()
+
+      const releaseSnapshot = hold(`GET ${path} #2`)
+
+      await openRunes(mount)
+      expect(reads.get(path)).toBe(2)
+      expect(queryClient.getQueryData(queryKey)).toMatchObject({ queueId: 450 })
+      expect(document.querySelector('[aria-label="Edit Mine"]')).not.toBeNull()
+
+      const version = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0
+      const releasePrivate = when === 'during' ? hold(`GET ${path} #3`) : undefined
+
+      transport.setState(path, { ...createSession(103), queueId: 2400 })
+      await clickInSheet('Confirm')
+      expect(reads.get(path)).toBe(3)
+
+      if (!releasePrivate) {
+        expect(document.querySelector('[aria-label="Edit Mine"]')).toBeNull()
+        expect(queryClient.getQueryData(queryKey)).toMatchObject({ queueId: 2400 })
+      }
+
+      await releaseSnapshot()
+      await releasePrivate?.()
+      expect(readCalls()).toEqual([])
+
+      expect({
+        edit: document.querySelector('[aria-label="Edit Mine"]') !== null,
+        session: queryClient.getQueryData(queryKey),
+      }).toMatchObject({ edit: false, session: { queueId: 2400 } })
+
+      expect(queryClient.getQueryState(queryKey)?.dataUpdateCount).toBe(version + 1)
+      expect(reads.get(path)).toBe(3)
+      await emit(path, createSession(103))
+      expect(queryClient.getQueryData(queryKey)).toMatchObject({ queueId: 450 })
+      expect(document.querySelector('[aria-label="Edit Mine"]')).not.toBeNull()
+      expect(readCalls()).toEqual([])
+    })
+  })
+
+  test('a late observer map cannot lift a newer private veto', async () => {
+    const { path, queryKey } = gameflowSessionDescriptor
+
+    connectRealTransport()
+
+    const release = hold(`GET ${path} #2`)
+
+    await openRunes()
+    expect(reads.get(path)).toBe(2)
+    transport.setState(path, createGameflow(true))
+    await clickInSheet('Confirm')
+    expect(reads.get(path)).toBe(3)
+    expect(queryClient.getQueryData(queryKey)).toMatchObject({ map: { suppressesRunes: true } })
+    await release()
+    expect(queryClient.getQueryData(queryKey)).toMatchObject({ map: { suppressesRunes: true } })
+    expect(readCalls()).toEqual([])
+    await emit(path, createGameflow(false))
+    expect(queryClient.getQueryData(queryKey)).toMatchObject({ map: { suppressesRunes: false } })
+  })
 
   async function pickBraum(): Promise<void> {
     await click('Invite Player')

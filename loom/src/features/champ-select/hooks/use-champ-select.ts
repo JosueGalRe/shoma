@@ -40,12 +40,15 @@ import {
 } from '@/features/champ-select/champ-select-mutations'
 import { canChangeLoadout, contradictsQueue, findLocalMember } from '@/features/champ-select/loadout-access'
 import {
+  hasRuneMap,
+  isMayhemSession,
   isRunePhaseLocked,
   isSameRuneTarget,
   type LiveRuneTarget,
   readGameModes,
   readRuneTarget,
   resolveChampSelectMap,
+  runeSuppression,
   type RuneTarget,
 } from '@/features/champ-select/rune-target'
 import { isLocalPlayer } from '@/features/champ-select/save-context'
@@ -56,9 +59,13 @@ import { useCountdown } from '@/hooks/use-countdown'
 import { type ChampSelectContextIds, useChampSelectContext } from './use-champ-select-context'
 
 import type { ChampSelectTrade, WardSkin } from '@/core/lcu/parsers/champ-select'
+import type { GameQueue } from '@/core/lcu/parsers/game-queues'
+import type { GameflowSession } from '@/core/lcu/parsers/gameflow'
 import type { CellId, ChampionId as ChampionIdType, SpellId } from '@/core/types/branded'
 
 const SESSION_QUERY_HASH = hashKey(champSelectSessionDescriptor.queryKey)
+const GAMEFLOW_QUERY_HASH = hashKey(gameflowSessionDescriptor.queryKey)
+const RUNE_QUERIES = new Set([SESSION_QUERY_HASH, GAMEFLOW_QUERY_HASH, hashKey(gameQueuesDescriptor.queryKey)])
 
 export interface ChampSelectAramState {
   bench: ChampionIdType[]
@@ -90,7 +97,7 @@ export interface UseChampSelectResult {
   benchChampionIds: ChampionIdType[]
   champions: ChampionSummary[]
   // Skin, spells and ward, shown at once and taken back if the client refuses them
-  changeSelection: (patch: ChampSelectSelectionPatch) => Promise<boolean>
+  changeSelection: (patch: ChampSelectSelectionPatch, isWanted?: () => boolean) => Promise<boolean>
   currentAction: ChampSelectAction | null
   dataError: string | null
   enemyTeam: ChampSelectMember[]
@@ -147,8 +154,9 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
 
   const gameflowQuery = useQuery(createLcuQueryOptions(gameflowSessionDescriptor, transport))
 
-  useLcuObserverSync(champSelectSessionDescriptor, transport)
-  useLcuObserverSync(gameflowSessionDescriptor, transport)
+  // A snapshot can supply the initial value. Once known, only live updates may replace it through the observer.
+  useLcuObserverSync({ ...champSelectSessionDescriptor, isUpdatesOnly: sessionQuery.isSuccess }, transport)
+  useLcuObserverSync({ ...gameflowSessionDescriptor, isUpdatesOnly: gameflowQuery.isSuccess, supersedesReads: true }, transport)
   useLcuObserverSync(subsetChampionListDescriptor, transport)
   // Arena de Valentía deals its champions as champ select starts, by changing this list
   useLcuObserverSync(pickableChampionIdsDescriptor, transport)
@@ -159,9 +167,11 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
   const queue = queuesQuery.data?.find(({ id }) => {
     return id === queueId
   })
+  const [suppression, setSuppression] = useState<GameflowSession | null>(null)
   const map = resolveChampSelectMap({
     gameflow: gameflowQuery.data ?? null,
     isLoading: gameflowQuery.isLoading || queuesQuery.isLoading,
+    previous: suppression,
     queue,
     session,
   })
@@ -193,7 +203,7 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
   const [selectionOverride, setSelectionOverride] = useState<SelectionOverride>({})
   const { spell1Id, spell2Id, ...otherOverrides } = selectionOverride
   const [selectionId, setSelectionId] = useState(context.id)
-  const activeId = useRef(context.id)
+  const activeId = useRef<number | null>(context.id)
   const [error, setError] = useState<string | null>(null)
   const [aramError, setAramError] = useState<string | null>(null)
   const [isMutating, setIsMutating] = useState(false)
@@ -223,6 +233,10 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
 
   useLayoutEffect(() => {
     activeId.current = context.id
+
+    return () => {
+      activeId.current = null
+    }
   }, [context.id])
 
   // A ban starts empty: the champion the player declared is no ban
@@ -363,7 +377,7 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
   )
 
   const changeSelection = useCallback(
-    async (patch: ChampSelectSelectionPatch): Promise<boolean> => {
+    async (patch: ChampSelectSelectionPatch, isWanted?: () => boolean): Promise<boolean> => {
       if (!transport || activeId.current !== context.id) {
         return false
       }
@@ -418,7 +432,7 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
 
       try {
         const results = await Promise.all([
-          Object.keys(mySelection).length > 0 ? patchMySelection(transport, mySelection) : true,
+          Object.keys(mySelection).length > 0 ? patchMySelection(transport, mySelection, isWanted) : true,
           saveWardSkin(wardSkinId),
         ])
         const ok = results.every(Boolean)
@@ -457,14 +471,22 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
   )
 
   // Keep the last lock across tabs. A new phase can allow the next tap, never resume an interrupted write.
-  const runePhase = useRef<{ locked: boolean; pending?: Promise<unknown> }>({ locked: false })
+  const runePhase = useRef<{ locked: boolean; pending?: Promise<unknown>; suppressed: boolean }>({
+    locked: false,
+    suppressed: false,
+  })
   const runeUpdates = useRef(0)
+  const mapUpdates = useRef(0)
   const noteRunePhase = useCallback(
     (next: ChampSelectSession | null) => {
       if (isRunePhaseLocked(next)) {
         const query = queryClient.getQueryCache().find({ queryKey: champSelectSessionDescriptor.queryKey })
 
-        runePhase.current = { locked: true, pending: query?.state.fetchStatus === 'fetching' ? query.promise : undefined }
+        runePhase.current = {
+          locked: true,
+          pending: query?.state.fetchStatus === 'fetching' ? query.promise : undefined,
+          suppressed: runePhase.current.suppressed,
+        }
       } else if (runePhase.current.locked && canChangeLoadout(next)) {
         runePhase.current.locked = false
         runePhase.current.pending = undefined
@@ -487,13 +509,55 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
       },
       { isUpdatesOnly: true },
     )
+    let previous: GameflowSession | null = null
+
+    function syncRunes(queryHash?: string) {
+      const next = queryClient.getQueryData<ChampSelectSession>(champSelectSessionDescriptor.queryKey) ?? null
+      const gameflow = queryClient.getQueryData<GameflowSession>(gameflowSessionDescriptor.queryKey) ?? null
+
+      if (queryHash === GAMEFLOW_QUERY_HASH && hasRuneMap(next, gameflow)) {
+        mapUpdates.current += 1
+      }
+
+      previous = runeSuppression(next, gameflow, previous)
+      setSuppression(previous)
+
+      const { suppressesRunes } = resolveChampSelectMap({
+        gameflow,
+        isLoading: false,
+        previous,
+        queue: queryClient.getQueryData<GameQueue[]>(gameQueuesDescriptor.queryKey)?.find(({ id }) => {
+          return id === next?.queueId
+        }),
+        session: next,
+      })
+
+      // Even a suppression that ends before React renders invalidates the previous tap.
+      if (suppressesRunes !== runePhase.current.suppressed) {
+        runePhase.current = { ...runePhase.current, suppressed: suppressesRunes }
+      }
+
+      return { next, suppressesRunes }
+    }
+
+    syncRunes()
+
     const stop = queryClient.getQueryCache().subscribe((event) => {
-      if (event.type !== 'updated' || event.query.queryHash !== SESSION_QUERY_HASH || event.action.type !== 'success') {
+      if (event.type !== 'updated' || !RUNE_QUERIES.has(event.query.queryHash) || event.action.type !== 'success') {
         return
       }
 
+      const { next, suppressesRunes } = syncRunes(event.query.queryHash)
+
+      if (event.query.queryHash !== SESSION_QUERY_HASH) {
+        return
+      }
+
+      if (event.action.manual && suppressesRunes && next) {
+        void queryClient.cancelQueries({ exact: true, queryKey: champSelectSessionDescriptor.queryKey })
+      }
+
       const { pending } = runePhase.current
-      const next = queryClient.getQueryData<ChampSelectSession>(champSelectSessionDescriptor.queryKey) ?? null
 
       if (event.action.manual ? isRunePhaseLocked(next) : !pending || pending !== event.query.promise) {
         noteRunePhase(next)
@@ -515,7 +579,13 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
     const phase = runePhase.current
 
     return () => {
-      return phase === runePhase.current && !phase.locked && activeId.current === context.id
+      return (
+        !map.suppressesRunes &&
+        phase === runePhase.current &&
+        !phase.locked &&
+        !phase.suppressed &&
+        activeId.current === context.id
+      )
     }
   }
 
@@ -523,6 +593,16 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
     const phase = runePhase.current
     const liveSession = watchLcu(champSelectSessionDescriptor, transport)
     const liveGameflow = watchLcu(gameflowSessionDescriptor, transport)
+
+    // A private veto governs the next tap too, unless this selection has heard something newer about that resource.
+    function isCurrent(gameId: number | null | undefined, unchanged: boolean) {
+      return (
+        unchanged &&
+        activeId.current === context.id &&
+        phase === runePhase.current &&
+        (!gameId || !session?.gameId || gameId === session.gameId)
+      )
+    }
 
     const live: LiveRuneTarget = {
       isStill: (target) => {
@@ -548,20 +628,38 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
           )
         })
       },
-      refreshMap: () => {
-        return liveGameflow.refresh().catch(() => {})
+      refreshMap: async () => {
+        const { queryKey } = gameflowSessionDescriptor
+        const version = mapUpdates.current
+
+        await liveGameflow.refresh().catch(() => {})
+
+        const latest = liveGameflow.said.at(-1) ?? null
+
+        if (isCurrent(latest?.gameId, mapUpdates.current === version) && runeSuppression(session, latest)) {
+          queryClient.setQueryData(queryKey, latest)
+          void queryClient.cancelQueries({ exact: true, queryKey })
+        }
       },
       refreshSession: async () => {
         const updates = runeUpdates.current
+        const { queryKey } = champSelectSessionDescriptor
+        const version = queryClient.getQueryState(queryKey)?.dataUpdateCount
 
         await liveSession.refresh()
+
+        const latest = liveSession.said.at(-1) ?? null
+        const unchanged = queryClient.getQueryState(queryKey)?.dataUpdateCount === version
+
+        if (latest && isMayhemSession(latest) && isCurrent(latest.gameId, unchanged)) {
+          queryClient.setQueryData(queryKey, latest)
+          void queryClient.cancelQueries({ exact: true, queryKey })
+        }
 
         // A superseded answer still vetoes this attempt in isStill, but cannot block the next tap.
         if (phase !== runePhase.current || updates !== runeUpdates.current || activeId.current !== context.id) {
           return
         }
-
-        const latest = liveSession.said.at(-1) ?? null
 
         if (
           isRunePhaseLocked(latest) ||

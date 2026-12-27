@@ -131,7 +131,10 @@ function useLcuMutation<TVariables = void>(
         throw new Error(`LCU request no longer wanted: ${path}`)
       }
 
-      const result = await currentTransport.request(path, config.method, body)
+      const result =
+        config.isWanted && config.mutationKey?.[0] === perkPageWritesKey[0]
+          ? await currentTransport.request(path, config.method, body, config.isWanted)
+          : await currentTransport.request(path, config.method, body)
 
       debugLog('[Mimic] LCU mutation response:', { content: result.content, path, status: result.status })
 

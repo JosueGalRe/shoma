@@ -49,8 +49,12 @@ export async function patchWardSkin(transport: LcuTransport, loadoutId: string, 
   return isSuccessfulStatus(result.status)
 }
 
-export async function patchMySelection(transport: LcuTransport, patch: MySelectionPatch): Promise<boolean> {
-  const result = await transport.request(LcuPaths.champSelect.mySelection, LcuHttpMethod.PATCH, patch)
+export async function patchMySelection(
+  transport: LcuTransport,
+  patch: MySelectionPatch,
+  isWanted?: () => boolean,
+): Promise<boolean> {
+  const result = await transport.request(LcuPaths.champSelect.mySelection, LcuHttpMethod.PATCH, patch, isWanted)
 
   return isSuccessfulStatus(result.status)
 }

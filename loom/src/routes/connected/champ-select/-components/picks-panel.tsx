@@ -110,8 +110,7 @@ export function PicksPanel({
   const missing = [
     { isMissing: championId === 0, tab: 'champion' },
     { isMissing: !selection.spell1Id || !selection.spell2Id, tab: 'spell' },
-    // Arena has none
-    { isMissing: !champSelect.isArena && !keystone, tab: 'rune' },
+    { isMissing: !champSelect.runeTarget.suppressesRunes && !keystone, tab: 'rune' },
     { isMissing: hasWards && !ward, tab: 'ward' },
   ] satisfies { isMissing: boolean; tab: ChampSelectTab }[]
   const next = missing.find(({ isMissing, tab }) => {
@@ -215,7 +214,7 @@ export function PicksPanel({
         </div>
 
         <div {...props(styles.row, isPickingCards && styles.hidden)}>
-          {champSelect.isArena
+          {champSelect.runeTarget.suppressesRunes
             ? null
             : renderPick({
                 icon: 'rune',
