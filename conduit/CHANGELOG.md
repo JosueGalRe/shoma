@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-29
+
+- macOS 14 or later is required. If you use macOS 13 or earlier, stay on Conduit 0.3.0.
+
+### Added
+
+- feat(conduit): make and sign the packages without Tauri's CLI (55400b4)
+- feat(conduit): replace Tauri and the web frontend with the native window (b707776)
+- feat(conduit): refuse a Windows older than 10 1809 in the native installer (a30dd9b)
+- feat(conduit): check the finished packages with the updater itself before a release is published `release_preflight` takes a tag and the directory with the two packages and `latest.json`, and fails unless Conduit's own updater would take both: same `latest.json`, same signature check, and the key and the version built in. There's no way around the key. (d848ec4)
+- feat(conduit): run --nsh without Tauri or a webview (f72165c)
+- feat(conduit): run without Tauri or a webview with --tao, only in QA's builds (72dfbd4)
+- feat(conduit): find, verify and install updates with --nsh without Tauri's updater (96ffee9)
+- feat(conduit): keep the language and the dismissed update in preferences.json (67c0f8f)
+- feat(conduit): find, install and restart for updates in the native window with --nsh (10d0de6)
+- feat(conduit): show the settings and the linked devices in the native window with --nsh (46daf2e)
+- feat(conduit): ask to approve a device in the native window with --nsh (fb0b062)
+- feat(conduit): add an opt-in NSH main window for macOS and Windows (69efbd6)
+
+### Fixed
+
+- fix(conduit): isolate release tests and link to failed runs (6ab8ffa)
+- fix(conduit): hide what a dialog covers from macOS's accessibility tree (c129b75)
+- fix(conduit): refuse a release matrix whose values aren't text (48d62aa)
+- fix(conduit): follow only the jobs that publish a release (4195875)
+- fix(conduit): check a release against the packages the updater installs (3e493df)
+- fix(conduit): take a closed socket for a Conduit that has ended when macOS answers EINVAL (224ef0b)
+- fix(conduit): keep the QA fixtures out of the user's data and of signed builds (c29a2a6)
+- fix(conduit): install an update only over Conduit's own app, checked again after the download (d08726f)
+- fix(conduit): replace the devices file whole and end the session of a device revoked while it pairs (86be5cd)
+- fix(conduit): refresh the open device list when a phone is approved (2e76fad)
+- fix(conduit): end a device approval as soon as its phone leaves or the relay closes (3c1e78a)
+- fix(conduit): expire approvals on disconnect and queue requests until the webview listens (c3839c8)
+- fix(conduit): keep the pairing code and retries tied to the current relay connection (892745f)
+
+### Changed
+
+- perf(conduit): optimize the release across crates and strip its symbols (14d517f)
+- refactor(conduit): write the resources of the Windows executable without tauri-winres (57ce8ba)
+- refactor(conduit): run the fixtures in the window and event loop of --nsh (d18b84b)
+- refactor(conduit): run the native window without Tauri's types, behind the traits App and Window (f227d51)
+- refactor(conduit): run the connection without Tauri, behind a small host interface (a1c3a1b)
+
+### Maintenance
+
+- docs(conduit): note where Windows updates are installed (4eb98f5)
+- ci(conduit): try in `main` the Windows installer made without Tauri's CLI (6cfbeb2)
+- ci(conduit): try in `main` the macOS packages made without Tauri's CLI (830dbb2)
+- ci(conduit): make the native packages on main and check them (83d6e6f)
+- ci(conduit): build and test the native window on macOS and Windows (52e88e3)
+- docs(conduit): document the host without Tauri, its single instance and which tests need a guest (1414cc9)
+- docs(conduit): document the native updates and what may be replaced by one (5bb07e5)
+- docs(conduit): document the native settings and linked devices and where the AppKit tests run (ebee499)
+- test(conduit): cover the native dialogs' focus with AppKit, only on request in a macOS guest (9c74c3d)
+- docs(conduit): document device approvals in the native window (fd07fde)
+- docs(conduit): document the native window, pairing URLs and test isolation (842c00c)
+- chore(conduit): update Rust dependencies and bump windows-sys to 0.101 (d7e5bf0)
+- chore(deps): update npm dependencies, pnpm and bun runtime (bdf4ec9)
+- chore(lint): turn on the React Compiler rules and control-has-associated-label; effects that only mirrored props into state now derive in render (relay client, connect code, champ select overrides), the countdown expires from its tick, and the tests read their hooks from an effect (0fbc3fc)
+
+### Other
+
+- style(conduit): wrap the imports of the fixtures as rustfmt does (c17d41b)
+
 ### Updating
 
 - On Windows, Conduit updates in the folder where you installed it.
