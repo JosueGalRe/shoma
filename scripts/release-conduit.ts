@@ -1,6 +1,9 @@
 #!/usr/bin/env bun
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import {
   EmptyChangelogError,
   bumpVersion,
@@ -28,11 +31,13 @@ interface CommandResult {
 
 interface RunOptions {
   cwd?: string
+  readonly env?: Record<string, string | undefined>
 }
 
 export interface ReleaseCliDeps {
   env: Record<string, string | undefined>
   exists: (path: string) => boolean
+  readonly platform: NodeJS.Platform
   readText: (path: string) => string
   run: (command: string, args: string[], options?: RunOptions) => CommandResult
   today: () => string
@@ -117,7 +122,7 @@ const usage = [
 
 const localChecks = [
   'cargo check in conduit/src-tauri',
-  'cargo test in conduit/src-tauri',
+  'cargo test in conduit/src-tauri with an isolated home (on macOS, skip the two tests that run osascript)',
 ]
 
 const releaseRepoUrlPattern = new RegExp(
@@ -156,9 +161,10 @@ const releaseSteps = (version: string): string[] => [
 const defaultDeps: ReleaseCliDeps = {
   env: process.env,
   exists: existsSync,
+  platform: process.platform,
   readText: (path) => readFileSync(path, 'utf8'),
   run: (command, args, options) => {
-    const result = spawnSync(command, args, { cwd: options?.cwd, encoding: 'utf8' })
+    const result = spawnSync(command, args, { ...options, encoding: 'utf8' })
 
     return {
       exitCode: result.status ?? 1,
@@ -261,7 +267,10 @@ const createReleasePlan = (bump: VersionBump, deps: ReleaseCliDeps): ReleasePlan
   ensureCurrentBranchMain(deps)
   ensureMainUpToDate(deps)
   ensureCleanWorktree(deps)
-  runRequired(deps, 'gh', ['auth', 'status'], 'gh auth status')
+
+  if (deps.run('gh', ['auth', 'status']).exitCode !== 0) {
+    throw new CliError('gh auth status failed')
+  }
 
   const latestTag = findLatestValidTag(listLocalTags(deps))
 
@@ -302,10 +311,8 @@ const executeRelease = (plan: ReleasePlan, deps: ReleaseCliDeps): void => {
   runReleaseCommand(deps, 'pnpm', ['exec', 'vp', 'fmt', 'conduit/CHANGELOG.md'], 'pnpm exec vp fmt conduit/CHANGELOG.md')
   runReleaseCommand(deps, 'cargo', ['update', '-w'], 'cargo update -w', { cwd: 'conduit/src-tauri' })
 
-  for (const check of releaseCheckCommands) {
-    // From there Cargo reads `.cargo/config.toml`, with the macOS it's for
-    runReleaseCommand(deps, check.command, check.args, check.label, { cwd: 'conduit/src-tauri' })
-  }
+  runReleaseCommand(deps, 'cargo', ['check'], 'cargo check', { cwd: 'conduit/src-tauri' })
+  runCargoTests(deps)
 
   runReleaseCommand(
     deps,
@@ -402,11 +409,13 @@ const waitForReleaseJobs = (runId: number, releaseJobs: string[], deps: ReleaseC
     })
 
     if (failedJobs.length > 0) {
-      const failedLog = deps.run('gh', ['run', 'view', String(runId), '--repo', releaseRepo, '--log-failed'])
-      const evidence = [failedLog.stdout.trim(), failedLog.stderr.trim()].filter((line) => {
-        return line.length > 0
-      }).join('\n')
-      throw new CliError(`GitHub Actions release run ${runId} failed: ${failedJobs.map((job) => job.name).join(', ')}\nFailed log excerpt:\n${formatExcerpt(evidence)}`)
+      const names = failedJobs.map((job) => {
+        return job.name
+      })
+
+      throw new CliError(
+        `GitHub Actions release run ${runId} failed: ${names.join(', ')}\nhttps://github.com/${releaseRepo}/actions/runs/${runId}`,
+      )
     }
 
     const unfinished = releaseJobs.filter((name) => {
@@ -642,10 +651,40 @@ const applyVersionFileUpdates = (version: string, deps: ReleaseCliDeps): void =>
   }
 }
 
-const releaseCheckCommands = [
-  { args: ['check'], command: 'cargo', label: 'cargo check' },
-  { args: ['test'], command: 'cargo', label: 'cargo test' },
-]
+const runCargoTests = (deps: ReleaseCliDeps): void => {
+  const args = ['test']
+  const { env } = deps
+
+  if (deps.platform === 'darwin') {
+    // As in conduit.yml, leave the two osascript tests to a guest.
+    args.push(
+      '--',
+      '--skip',
+      'an_app_that_changes_while_the_user_is_asked_stays',
+      '--skip',
+      'the_administrators_command_does_the_same',
+    )
+  }
+
+  using profile = mkdtempDisposableSync(join(tmpdir(), 'conduit-tests-'))
+
+  runReleaseCommand(deps, 'cargo', args, 'cargo test', {
+    cwd: 'conduit/src-tauri',
+    env: {
+      CARGO_HOME: env.CARGO_HOME ?? join(homedir(), '.cargo'),
+      CARGO_NET_OFFLINE: env.CARGO_NET_OFFLINE,
+      HOME: profile.path,
+      PATH: env.PATH,
+      RUSTUP_AUTO_INSTALL: env.RUSTUP_AUTO_INSTALL,
+      RUSTUP_HOME: env.RUSTUP_HOME ?? join(homedir(), '.rustup'),
+      SystemRoot: env.SystemRoot,
+      TEMP: env.TEMP,
+      TMP: env.TMP,
+      TMPDIR: env.TMPDIR,
+      USERPROFILE: profile.path,
+    },
+  })
+}
 
 const runReleaseCommand = (
   deps: ReleaseCliDeps,

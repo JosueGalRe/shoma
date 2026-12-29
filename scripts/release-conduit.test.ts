@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -91,7 +91,6 @@ const successfulJobsJson = jobsJson({ name: macosJob }, { name: windowsJob })
 const shaCommand = 'git rev-parse --verify refs/tags/conduit-v0.1.17^{commit}'
 const runListCommand = `gh run list --repo JosueGalRe/shoma --workflow conduit.yml --event push --branch conduit-v0.1.17 --commit ${releaseSha} --json databaseId,headBranch,headSha,event,status,conclusion,displayTitle,createdAt`
 const jobsCommand = 'gh run view 12345 --repo JosueGalRe/shoma --json jobs,status'
-const failedLogCommand = 'gh run view 12345 --repo JosueGalRe/shoma --log-failed'
 
 // As tauri-action published 0.3.0, where GitHub turned the space of "Shoma Conduit" into a dot
 const macosPackage = 'Shoma.Conduit_aarch64.app.tar.gz'
@@ -157,6 +156,7 @@ const downloadCommands = ['latest.json', `${macosPackage}.sig`, `${windowsPackag
 
 const createFakeCliDeps = (overrides?: {
   env?: Record<string, string | undefined>
+  platform?: NodeJS.Platform
   outputs?: Record<string, CannedOutput | CannedOutput[]>
   build?: string
   workflow?: string
@@ -202,6 +202,7 @@ const createFakeCliDeps = (overrides?: {
       exists: (path) => {
         return path === workflowPath || path === buildPath
       },
+      platform: overrides?.platform ?? 'linux',
       readText: (path) => {
         events.push(`read:${path}`)
 
@@ -734,6 +735,15 @@ describe('release CLI dry-run', () => {
     }
   })
 
+  test('stops without printing account details when authentication fails', () => {
+    const fake = createFakeCliDeps({ outputs: { 'gh auth status': { exitCode: 1, stderr: 'private account details' } } })
+    const result = runCli(['--bump', 'minor', '--dry-run'], fake)
+
+    expect(result.exitCode).toBe(1)
+    expect(result.output).toContain('gh auth status')
+    expect(result.output).not.toContain('private account details')
+  })
+
   test('preflight output includes required dry-run sections', () => {
     const fake = createFakeCliDeps()
     const consoleCapture = captureConsole()
@@ -834,26 +844,18 @@ describe('release verification', () => {
     expect(errors).toContain('synthetic: no network')
   })
 
-  test('collects failed Actions log evidence', () => {
+  test('reports the failed job and run without requesting logs', () => {
     const fake = createFakeCliDeps({
       outputs: {
-        [failedLogCommand]: { exitCode: 0, stdout: 'macOS signer failed\nstack trace line\n' },
         [jobsCommand]: { exitCode: 0, stdout: jobsJson({ conclusion: 'failure', name: macosJob }, { name: windowsJob }) },
       },
     })
-    const consoleCapture = captureConsole()
+    const result = runCli(['--bump', 'patch'], fake)
 
-    try {
-      expect(runReleaseCli(['--bump', 'patch'], fake.deps)).toBe(1)
-      const errors = consoleCapture.errors.join('\n')
-
-      expect(errors).toContain('GitHub Actions release run 12345 failed')
-      expect(errors).toContain('Failed log excerpt:')
-      expect(errors).toContain('macOS signer failed')
-      expect(fake.calls.map((call) => commandKey(call.command, call.args))).toContain(failedLogCommand)
-    } finally {
-      consoleCapture.restore()
-    }
+    expect(result.exitCode).toBe(1)
+    expect(result.output).toContain(`GitHub Actions release run 12345 failed: ${macosJob}`)
+    expect(result.output).toContain('https://github.com/JosueGalRe/shoma/actions/runs/12345')
+    expect(fake.events.at(-1)).toBe(`run:${jobsCommand}`)
   })
 
   test('treats in-progress jobs with empty conclusion as pending, not failed', () => {
@@ -925,6 +927,39 @@ describe('release verification', () => {
 })
 
 describe('release CLI real mode', () => {
+  test('isolates only the tests and skips just the two macOS tests that run osascript', () => {
+    const fake = createFakeCliDeps({ env: { GH_TOKEN: 'synthetic', HOME: '/original' }, platform: 'darwin' })
+    const { run } = fake.deps
+    let home = ''
+
+    fake.deps.run = (command, args, options) => {
+      if (command === 'cargo' && args[0] === 'test') {
+        expect(args).toEqual([
+          'test',
+          '--',
+          '--skip',
+          'an_app_that_changes_while_the_user_is_asked_stays',
+          '--skip',
+          'the_administrators_command_does_the_same',
+        ])
+
+        home = options?.env?.HOME ?? ''
+        expect(home).not.toBe('/original')
+        expect(options?.env?.USERPROFILE).toBe(home)
+        expect(options?.env?.GH_TOKEN).toBeUndefined()
+        expect(readdirSync(home)).toEqual([])
+      } else {
+        expect(options?.env).toBeUndefined()
+      }
+
+      return run(command, args, options)
+    }
+
+    expect(runCli(['--bump', 'patch'], fake).exitCode).toBe(0)
+    expect(home).not.toBe('')
+    expect(existsSync(home)).toBe(false)
+  })
+
   test('runs version writes, changelog insertion, checks, commit, tag, and pushes in order', () => {
     const fake = createFakeCliDeps()
     const consoleCapture = captureConsole()
