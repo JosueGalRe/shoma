@@ -1,12 +1,17 @@
 import type { IconName } from '@shoma/ui/icon'
 
+export const CONDUIT_VERSION = 'v0.4.0'
+
+const github = 'https://github.com/JosueGalRe/shoma'
+const installer = `${github}/releases/download/conduit-${CONDUIT_VERSION}/Shoma.Conduit_${CONDUIT_VERSION.slice(1)}`
+
 export const LINKS = {
   app: 'https://app.shoma.lol',
-  github: 'https://github.com/JosueGalRe/shoma',
-  releases: 'https://github.com/JosueGalRe/shoma/releases/latest',
+  github,
+  macos: `${installer}_aarch64.dmg`,
+  releases: `${github}/releases/latest`,
+  windows: `${installer}_x64-setup.exe`,
 } as const
-
-export const CONDUIT_VERSION = 'v0.4.0'
 
 export interface FeatureCoverage {
   readonly description: string

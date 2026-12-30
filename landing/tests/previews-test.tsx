@@ -15,6 +15,16 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it('shows the Conduit pairing window and connection status', () => {
+  render(() => {
+    return <ConduitWindowPreview />
+  })
+
+  for (const label of ['Sho’ma', 'Pairing code', '482 917', 'Scan from your phone', 'Relay', 'League Client', 'Devices']) {
+    expect(screen.getByText(label)).toBeDefined()
+  }
+})
+
 it('copies the six digits without spaces and clears feedback on unmount', async () => {
   vi.useFakeTimers()
 

@@ -163,6 +163,19 @@ export const landingActions = create({
 })
 
 export const landingLayout = create({
+  brandLink: {
+    alignItems: 'center',
+    color: color.brand,
+    display: 'inline-flex',
+    fontFamily: font.display,
+    fontSize: '1.5rem',
+    gap: 10,
+    lineHeight: 1,
+  },
+  chapter: {
+    paddingBottom: 'clamp(72px, 9vw, 120px)',
+    paddingTop: 'clamp(72px, 9vw, 120px)',
+  },
   container: {
     marginInline: 'auto',
     maxWidth: 1180,
