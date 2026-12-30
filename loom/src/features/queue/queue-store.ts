@@ -1,4 +1,4 @@
-import { create } from 'zustand'
+import { createSolidStore } from '@/core/state/create-solid-store'
 
 import type { QueueStore, QueueStoreState } from './queue-types'
 
@@ -48,7 +48,7 @@ export function selectIsQueueType(queueType: string): QueueStoreSelector<boolean
 export const selectIsMatchmakingQueue = selectIsQueueType('Matchmaking')
 
 export function createQueueStore() {
-  return create<QueueStore>()((set) => {
+  return createSolidStore<QueueStore>((set) => {
     return {
       ...initialQueueState,
       cancelQueue() {

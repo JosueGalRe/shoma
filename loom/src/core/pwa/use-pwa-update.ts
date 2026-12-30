@@ -1,20 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type Accessor, createSignal, onSettled } from 'solid-js'
 
 import { readLegacyLocalStorageValue } from '@/core/state/create-persisted-store'
 
 const LAST_SEEN_COMMIT_KEY = 'shoma:last-seen-commit'
 
 export interface UsePwaUpdateResult {
-  needsRefresh: boolean
+  needsRefresh: Accessor<boolean>
   update: () => void
   dismiss: () => void
 }
 
 export function usePwaUpdate(): UsePwaUpdateResult {
-  const [needsRefresh, setNeedsRefresh] = useState(false)
-  const updateSWRef = useRef<(() => Promise<void>) | undefined>(undefined)
+  const [needsRefresh, setNeedsRefresh] = createSignal(false)
+  let updateSW: (() => Promise<void>) | undefined
 
-  useEffect(() => {
+  onSettled(() => {
     let cancelled = false
 
     async function register(): Promise<void> {
@@ -28,7 +28,7 @@ export function usePwaUpdate(): UsePwaUpdateResult {
         return
       }
 
-      const updateSW = registerSW({
+      updateSW = registerSW({
         onNeedRefresh() {
           if (cancelled) {
             return
@@ -45,8 +45,6 @@ export function usePwaUpdate(): UsePwaUpdateResult {
           // No-op: we don't show an offline-ready prompt
         },
       })
-
-      updateSWRef.current = updateSW
     }
 
     void register()
@@ -54,19 +52,19 @@ export function usePwaUpdate(): UsePwaUpdateResult {
     return () => {
       cancelled = true
     }
-  }, [])
+  })
 
-  const update = useCallback(() => {
+  const update = () => {
     try {
       globalThis.localStorage.setItem(LAST_SEEN_COMMIT_KEY, __GIT_COMMIT_SHORT__)
     } catch {
       // Ignore localStorage errors
     }
 
-    void updateSWRef.current?.()
-  }, [])
+    void updateSW?.()
+  }
 
-  const dismiss = useCallback(() => {
+  const dismiss = () => {
     try {
       globalThis.localStorage.setItem(LAST_SEEN_COMMIT_KEY, __GIT_COMMIT_SHORT__)
     } catch {
@@ -74,7 +72,7 @@ export function usePwaUpdate(): UsePwaUpdateResult {
     }
 
     setNeedsRefresh(false)
-  }, [])
+  }
 
   return { dismiss, needsRefresh, update }
 }

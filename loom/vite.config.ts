@@ -1,11 +1,8 @@
 import childProcess from 'node:child_process'
 import path from 'node:path'
 
-import { i18nextVitePlugin } from '@i18next-selector/vite-plugin'
-import babel from '@rolldown/plugin-babel'
+import solid from '@solidjs/vite-plugin'
 import stylex from '@stylexjs/unplugin/vite'
-import { tanstackRouter } from '@tanstack/router-plugin/vite'
-import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { consoleForwardPlugin } from 'vite-console-forward-plugin'
 import { VitePWA } from 'vite-plugin-pwa'
 import { defineConfig } from 'vite-plus'
@@ -46,8 +43,8 @@ export default defineConfig(({ mode }) => {
           codeSplitting: {
             groups: [
               {
-                name: 'react',
-                test: /node_modules\/(?<pkg>react|react-dom|scheduler)\//,
+                name: 'solid',
+                test: /node_modules\/(?<pkg>solid-js|@solidjs\/)\//,
               },
               {
                 name: 'tanstack',
@@ -55,7 +52,7 @@ export default defineConfig(({ mode }) => {
               },
               {
                 name: 'i18n',
-                test: /node_modules\/(?<pkg>i18next|react-i18next)\//,
+                test: /node_modules\/i18next\//,
               },
               // Before vendor, which the entry loads: only the scanner needs it
               {
@@ -76,22 +73,14 @@ export default defineConfig(({ mode }) => {
       __GIT_COMMIT_URL__: JSON.stringify(getGitCommitUrl()),
     },
     plugins: [
-      // First, so it compiles @shoma/ui and app styles before the router and React plugins see them
+      // First, so it compiles @shoma/ui and app styles before Solid compiles JSX
       stylex({
         lightningcssOptions: { minify: true },
         unstable_moduleResolution: { rootDir: path.resolve('..'), type: 'commonJS' },
         // Keeps StyleX ahead of styles.css's base reset in dev and build alike
         useCSSLayers: { before: ['reset'] },
       }),
-      tanstackRouter({
-        autoCodeSplitting: true,
-      }),
-      react(),
-      babel({ presets: [reactCompilerPreset()] }),
-      i18nextVitePlugin({
-        silent: true,
-        sourceDir: path.join(path.resolve('src'), 'i18n', 'generated'),
-      }),
+      solid(),
       consoleForwardPlugin({
         enabled: mode !== 'production',
         levels: ['log', 'warn', 'error', 'info', 'debug'],

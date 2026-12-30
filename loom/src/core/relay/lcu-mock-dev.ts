@@ -25,7 +25,7 @@ import {
   summonerSpellsDescriptor,
 } from '@/core/lcu/queries'
 
-import type { QueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/solid-query'
 
 type LcuMockAlias =
   | 'bannerSkins'

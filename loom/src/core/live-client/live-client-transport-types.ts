@@ -1,3 +1,5 @@
+import type { Accessor } from 'solid-js'
+
 import type { LcuHttpMethodValue } from '@shoma/protocol-contract'
 
 export interface LiveClientResult {
@@ -15,5 +17,5 @@ export interface LiveClientTransport {
 }
 
 export interface LiveClientTransportContextValue {
-  transport: LiveClientTransport | null
+  transport: Accessor<LiveClientTransport | null>
 }

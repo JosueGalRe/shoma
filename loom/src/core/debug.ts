@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { type Accessor, createSignal } from 'solid-js'
 
 // Debug mode is diagnostic infrastructure, not a user preference; keep this
 // LocalStorage flag independent from the persisted settings-store.
@@ -34,16 +34,16 @@ function setDebugMode(enabled: boolean): void {
   globalThis.localStorage.setItem(STORAGE_KEY, String(enabled))
 }
 
-export function useDebugMode(): [boolean, () => void] {
-  const [enabled, setEnabled] = useState(isDebugMode)
+export function useDebugMode(): [Accessor<boolean>, () => void] {
+  const [enabled, setEnabled] = createSignal(isDebugMode)
 
-  const toggle = useCallback(() => {
-    const next = !enabled
+  const toggle = () => {
+    const next = !enabled()
 
     setEnabled(next)
     setDebugMode(next)
     globalThis.location.reload()
-  }, [enabled])
+  }
 
   return [enabled, toggle]
 }

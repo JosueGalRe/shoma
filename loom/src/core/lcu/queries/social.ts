@@ -1,5 +1,7 @@
+import type { Accessor } from 'solid-js'
+
 import { LcuPaths } from '@shoma/protocol-contract'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/solid-query'
 import { boolean, fallback, type InferInput, object, optional, pipe, regex, string, transform, union, unknown } from 'valibot'
 
 import { Puuid, SummonerId } from '../../types/branded'
@@ -249,8 +251,12 @@ export function conversationParticipantsDescriptor(conversationId: string) {
   } satisfies LcuQueryDescriptor<LcuChatParticipant[]>
 }
 
-export function useLcuFriendGroups(transport: LcuTransport | null) {
-  return useQuery(createLcuQueryOptions(friendGroupsDescriptor, transport))
+export function useLcuFriendGroups(transport: Accessor<LcuTransport | null> | LcuTransport | null) {
+  return useQuery(() => {
+    const resolvedTransport = typeof transport === 'function' ? transport() : transport
+
+    return createLcuQueryOptions(friendGroupsDescriptor, resolvedTransport)
+  })
 }
 
 // Contracts with the generated LCU schema; see ./schema-contract

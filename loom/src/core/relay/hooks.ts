@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type Accessor, createEffect, createMemo, createSignal } from 'solid-js'
 
 import {
   RelayClient,
@@ -12,51 +12,70 @@ export type UseRelayClientOptions = Omit<RelayClientOptions, 'onClose' | 'onData
 }
 
 export interface UseRelayClientResult {
-  client: RelayClient | null
-  state: RelayClientStateValue
+  client: Accessor<RelayClient | null>
+  state: Accessor<RelayClientStateValue>
 }
 
-export function useRelayClient(options: UseRelayClientOptions): UseRelayClientResult {
-  const [state, setState] = useState<RelayClientStateValue>(RelayClientState.DISCONNECTED)
-  const [client, setClient] = useState<RelayClient | null>(null)
-  const clientRef = useRef<RelayClient | null>(null)
+export function useRelayClient(options: Accessor<UseRelayClientOptions> | UseRelayClientOptions): UseRelayClientResult {
+  const [state, setState] = createSignal<RelayClientStateValue>(RelayClientState.DISCONNECTED)
+  const [client, setClient] = createSignal<RelayClient | null>(null)
+  let currentClient: RelayClient | null = null
 
-  const { code, enabled } = options
-  const isEnabled = enabled !== false && code.length > 0
-  const optionsRef = useRef(options)
+  const readOptions = () => {
+    return typeof options === 'function' ? options() : options
+  }
 
-  useEffect(() => {
-    optionsRef.current = options
-  })
+  const connectionKey = createMemo(
+    () => {
+      const next = readOptions()
+      const isEnabled = next.enabled !== false && next.code.length > 0
+
+      return { code: next.code, isEnabled }
+    },
+    {
+      equals(previous, next) {
+        return previous.code === next.code && previous.isEnabled === next.isEnabled
+      },
+    },
+  )
 
   // External system sync: Relay client lifecycle (WebSocket connection). Disabling closes the last client in its
-  // Cleanup, and the render reads as disconnected meanwhile
-  useEffect(() => {
+  // Cleanup, and readers observe disconnected meanwhile.
+  createEffect(connectionKey, ({ code, isEnabled }) => {
     if (!isEnabled) {
       return undefined
     }
 
+    const latestOptions = readOptions()
     const relayClient = new RelayClient({
-      ...optionsRef.current,
+      ...latestOptions,
       autoConnect: false,
       autoReconnect: true,
       code,
       onStateChange: setState,
     })
 
-    clientRef.current = relayClient
+    currentClient = relayClient
     setClient(relayClient)
     relayClient.connect()
 
     return () => {
       relayClient.close()
 
-      if (clientRef.current === relayClient) {
-        clientRef.current = null
+      if (currentClient === relayClient) {
+        currentClient = null
         setClient(null)
+        setState(RelayClientState.DISCONNECTED)
       }
     }
-  }, [code, isEnabled])
+  })
 
-  return isEnabled ? { client, state } : { client: null, state: RelayClientState.DISCONNECTED }
+  return {
+    client() {
+      return connectionKey().isEnabled ? client() : null
+    },
+    state() {
+      return connectionKey().isEnabled ? state() : RelayClientState.DISCONNECTED
+    },
+  }
 }

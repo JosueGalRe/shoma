@@ -1,4 +1,4 @@
-import { create } from 'zustand'
+import { createSolidStore } from './create-solid-store'
 
 // The chat Social has open, by the friend's id or the team's conversation id; who it's with stays while it slides away
 export interface OpenChat {
@@ -81,7 +81,7 @@ export const uiStoreSelectors = {
   setSocialOpen: selectSetSocialOpen,
 } satisfies Record<string, UiStoreSelector<unknown>>
 
-export const useUiStore = create<UiStore>()((set) => {
+export const useUiStore = createSolidStore<UiStore>((set) => {
   return {
     ...initialUiStoreState,
     setLobbyInviteOverlayOpen(open) {

@@ -1,11 +1,11 @@
-import { useEffect } from 'react'
+import { type Accessor, createEffect } from 'solid-js'
 
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/solid-query'
 
 import type { LcuTransport } from '@/core/relay/lcu-transport'
 import type { LcuResult } from '@shoma/protocol-contract'
 
-interface LcuObserverSyncDescriptor<TDomain> {
+export interface LcuObserverSyncDescriptor<TDomain> {
   path: string
   queryKey: readonly unknown[]
   parse: (content: unknown) => TDomain | null
@@ -16,53 +16,62 @@ interface LcuObserverSyncDescriptor<TDomain> {
 }
 
 export function useLcuObserverSync<TDomain>(
-  descriptor: LcuObserverSyncDescriptor<TDomain>,
-  transport: LcuTransport | null,
+  descriptor: Accessor<LcuObserverSyncDescriptor<TDomain>> | LcuObserverSyncDescriptor<TDomain>,
+  transport: Accessor<LcuTransport | null> | LcuTransport | null,
 ): void {
   const queryClient = useQueryClient()
 
   // External system sync: LCU observer stream subscription
-  const { path } = descriptor
-  const { parse } = descriptor
-  const { queryKey } = descriptor
-  const { notFoundValue } = descriptor
-  const { strict } = descriptor
-  const { supersedesReads } = descriptor
-  const { isUpdatesOnly } = descriptor
+  createEffect(
+    () => {
+      const currentDescriptor = typeof descriptor === 'function' ? descriptor() : descriptor
+      const currentTransport = typeof transport === 'function' ? transport() : transport
 
-  useEffect(() => {
-    if (!transport) {
-      return undefined
-    }
-
-    function sync(result: LcuResult) {
-      const isMissing = strict && result.status === 404 && notFoundValue !== undefined
-      const parsed = isMissing ? null : parse(result.content)
-
-      if (strict && !isMissing && (parsed === null || result.status < 200 || result.status >= 300)) {
-        return
+      return {
+        isUpdatesOnly: currentDescriptor.isUpdatesOnly,
+        notFoundValue: currentDescriptor.notFoundValue,
+        parse: currentDescriptor.parse,
+        path: currentDescriptor.path,
+        queryKey: currentDescriptor.queryKey,
+        strict: currentDescriptor.strict,
+        supersedesReads: currentDescriptor.supersedesReads,
+        transport: currentTransport,
+      }
+    },
+    ({ isUpdatesOnly, notFoundValue, parse, path, queryKey, strict, supersedesReads, transport: activeTransport }) => {
+      if (!activeTransport) {
+        return undefined
       }
 
-      const value = parsed ?? notFoundValue ?? null
+      function sync(result: LcuResult) {
+        const isMissing = strict && result.status === 404 && notFoundValue !== undefined
+        const parsed = isMissing ? null : parse(result.content)
 
-      queryClient.setQueryData(queryKey, value)
+        if (strict && !isMissing && (parsed === null || result.status < 200 || result.status >= 300)) {
+          return
+        }
 
-      // After it's set, which is what cancelling goes back to
-      if (supersedesReads) {
-        void queryClient.cancelQueries({ exact: true, queryKey })
+        const value = parsed ?? notFoundValue ?? null
+
+        queryClient.setQueryData(queryKey, value)
+
+        // After it's set, which is what cancelling goes back to
+        if (supersedesReads) {
+          void queryClient.cancelQueries({ exact: true, queryKey })
+        }
       }
-    }
 
-    const unsubscribe = transport.observe(path, sync, { isUpdatesOnly })
+      const unsubscribe = activeTransport.observe(path, sync, { isUpdatesOnly })
 
-    return () => {
-      unsubscribe
-        .then((fn) => {
-          return fn()
-        })
-        .catch(() => {
-          // Cleanup errors are safe to ignore.
-        })
-    }
-  }, [path, parse, queryKey, notFoundValue, strict, supersedesReads, isUpdatesOnly, queryClient, transport])
+      return () => {
+        unsubscribe
+          .then((fn) => {
+            return fn()
+          })
+          .catch(() => {
+            // Cleanup errors are safe to ignore.
+          })
+      }
+    },
+  )
 }

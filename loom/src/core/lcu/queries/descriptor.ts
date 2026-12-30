@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query'
+import { queryOptions } from '@tanstack/solid-query'
 import { object } from 'valibot'
 
 import { finiteNumber, parseObjectOrNull } from '../parsers/base'

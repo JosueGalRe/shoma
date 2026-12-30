@@ -1,4 +1,4 @@
-import { createContext, use } from 'react'
+import { type Accessor, createContext, useContext } from 'solid-js'
 
 import { type LcuHttpMethodValue, MobileOpcode } from '@shoma/protocol-contract'
 import { array, safeParse, unknown } from 'valibot'
@@ -157,8 +157,8 @@ export class LiveClientTransport implements LiveClientTransportContract {
   }
 }
 
-export function useSharedLiveClientTransport(): LiveClientTransportContract | null {
-  const context = use(LiveClientTransportContext)
+export function useSharedLiveClientTransport(): Accessor<LiveClientTransportContract | null> {
+  const context = useContext(LiveClientTransportContext)
 
   if (!context) {
     throw new Error('useSharedLiveClientTransport must be used within a LiveClientTransport provider')

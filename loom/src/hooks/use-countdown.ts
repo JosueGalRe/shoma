@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type Accessor, createMemo, createSignal, onSettled } from 'solid-js'
 
 import { normalizeSeconds } from './use-countdown-utils'
 
@@ -6,117 +6,122 @@ import type { UseCountdownResult } from './use-countdown-types'
 
 export type { UseCountdownResult } from './use-countdown-types'
 
-// It starts over with other seconds, or with another clockKey: two clocks in a row may start with the same ones
-export function useCountdown(initialSeconds: number, onExpire?: () => void, clockKey = ''): UseCountdownResult {
-  const normalizedInitialSeconds = normalizeSeconds(initialSeconds)
-  const [, setRenderTick] = useState(0)
-  const hasExpired = useRef(false)
-  const initialSecondsRef = useRef(normalizedInitialSeconds)
-  const remainingRef = useRef(normalizedInitialSeconds)
-  const isRunningRef = useRef(normalizedInitialSeconds > 0)
-  const clock = `${clockKey}:${normalizedInitialSeconds}`
-  const previousClockRef = useRef(clock)
-  const onExpireRef = useRef(onExpire)
+interface CountdownState {
+  hasExpired: boolean
+  initial: number
+  isRunning: boolean
+  remaining: number
+}
 
-  useEffect(() => {
-    onExpireRef.current = onExpire
+// It starts over with other seconds, or with another clockKey: two clocks in a row may start with the same ones
+export function useCountdown(
+  initialSeconds: Accessor<number> | number,
+  onExpire?: () => void,
+  clockKey: Accessor<string> | string = '',
+): UseCountdownResult {
+  const readInitialSeconds = createMemo(() => {
+    const raw = typeof initialSeconds === 'function' ? initialSeconds() : initialSeconds
+
+    return normalizeSeconds(raw)
   })
 
-  useEffect(() => {
-    if (previousClockRef.current === clock) {
-      return
+  const readClock = createMemo(() => {
+    const key = typeof clockKey === 'function' ? clockKey() : clockKey
+
+    return `${key}:${readInitialSeconds()}`
+  })
+
+  // Writable derived signal: resets synchronously on the exact frame initialSeconds or clockKey changes.
+  const [state, setState] = createSignal<CountdownState>(() => {
+    readClock()
+
+    const seconds = readInitialSeconds()
+
+    return {
+      hasExpired: false,
+      initial: seconds,
+      isRunning: seconds > 0,
+      remaining: seconds,
     }
+  })
 
-    previousClockRef.current = clock
-    initialSecondsRef.current = normalizedInitialSeconds
-    remainingRef.current = normalizedInitialSeconds
-    isRunningRef.current = normalizedInitialSeconds > 0
-    hasExpired.current = false
-
-    setRenderTick((currentTick) => {
-      return currentTick + 1
-    })
-  }, [clock, normalizedInitialSeconds])
-
-  useEffect(() => {
+  onSettled(() => {
     const interval = globalThis.setInterval(() => {
-      if (!isRunningRef.current || remainingRef.current <= 0) {
-        return
-      }
+      let didExpire = false
 
-      const nextRemaining = Math.max(0, remainingRef.current - 1)
+      setState((current) => {
+        if (!current.isRunning || current.remaining <= 0) {
+          return current
+        }
 
-      remainingRef.current = nextRemaining
+        const nextRemaining = Math.max(0, current.remaining - 1)
+
+        didExpire = nextRemaining === 0 && !current.hasExpired
+
+        return {
+          ...current,
+          hasExpired: current.hasExpired || didExpire,
+          isRunning: nextRemaining > 0,
+          remaining: nextRemaining,
+        }
+      })
 
       // Only a tick reaches 0 while running: start and reset with 0 leave it stopped
-      if (nextRemaining === 0 && !hasExpired.current) {
-        hasExpired.current = true
-        isRunningRef.current = false
-        onExpireRef.current?.()
+      if (didExpire) {
+        onExpire?.()
       }
-
-      setRenderTick((currentTick) => {
-        return currentTick + 1
-      })
     }, 1000)
 
     return () => {
-      return globalThis.clearInterval(interval)
+      globalThis.clearInterval(interval)
     }
-  }, [])
+  })
 
-  const start = useCallback(
-    (seconds = normalizedInitialSeconds) => {
-      const nextRemaining = normalizeSeconds(seconds)
+  const start = (seconds?: number) => {
+    const nextRemaining = normalizeSeconds(seconds ?? readInitialSeconds())
 
-      hasExpired.current = false
-      initialSecondsRef.current = nextRemaining
-      remainingRef.current = nextRemaining
-      isRunningRef.current = nextRemaining > 0
-
-      setRenderTick((currentTick) => {
-        return currentTick + 1
-      })
-    },
-    [normalizedInitialSeconds],
-  )
-
-  const stop = useCallback(() => {
-    isRunningRef.current = false
-
-    setRenderTick((currentTick) => {
-      return currentTick + 1
+    setState({
+      hasExpired: false,
+      initial: nextRemaining,
+      isRunning: nextRemaining > 0,
+      remaining: nextRemaining,
     })
-  }, [])
+  }
 
-  const reset = useCallback(
-    (seconds = normalizedInitialSeconds) => {
-      const nextRemaining = normalizeSeconds(seconds)
+  const stop = () => {
+    setState((current) => {
+      return {
+        ...current,
+        isRunning: false,
+      }
+    })
+  }
 
-      hasExpired.current = false
-      initialSecondsRef.current = nextRemaining
-      remainingRef.current = nextRemaining
-      isRunningRef.current = nextRemaining > 0
+  const reset = (seconds?: number) => {
+    const nextRemaining = normalizeSeconds(seconds ?? readInitialSeconds())
 
-      setRenderTick((currentTick) => {
-        return currentTick + 1
-      })
-    },
-    [normalizedInitialSeconds],
-  )
-
-  // When the clock just changed, the reset effect has not committed yet; derive the
-  // Post-reset values read-only so the transition render never shows stale countdown data.
-  const hasPendingReset = previousClockRef.current !== clock
-
-  const displayInitialSeconds = hasPendingReset ? normalizedInitialSeconds : initialSecondsRef.current
-  const displayRemaining = hasPendingReset ? normalizedInitialSeconds : remainingRef.current
-  const displayIsRunning = hasPendingReset ? normalizedInitialSeconds > 0 : isRunningRef.current
+    setState({
+      hasExpired: false,
+      initial: nextRemaining,
+      isRunning: nextRemaining > 0,
+      remaining: nextRemaining,
+    })
+  }
 
   return {
-    elapsed: Math.max(0, displayInitialSeconds - displayRemaining),
-    isActive: displayIsRunning && displayRemaining > 0,
-    remaining: displayRemaining,
+    get elapsed() {
+      const current = state()
+
+      return Math.max(0, current.initial - current.remaining)
+    },
+    get isActive() {
+      const current = state()
+
+      return current.isRunning && current.remaining > 0
+    },
+    get remaining() {
+      return state().remaining
+    },
     reset,
     start,
     stop,

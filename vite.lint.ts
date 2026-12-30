@@ -11,6 +11,7 @@ const a11yRules = {
   'jsx-a11y/aria-role': 'error',
   'jsx-a11y/aria-unsupported-elements': 'error',
   'jsx-a11y/click-events-have-key-events': 'error',
+  'jsx-a11y/control-has-associated-label': 'error',
   'jsx-a11y/heading-has-content': 'error',
   'jsx-a11y/html-has-lang': 'error',
   'jsx-a11y/iframe-has-title': 'error',
@@ -26,14 +27,13 @@ const a11yRules = {
   'jsx-a11y/no-noninteractive-tabindex': 'error',
   'jsx-a11y/no-redundant-roles': 'error',
   'jsx-a11y/no-static-element-interactions': 'warn',
+  // The redesign's ARIA has no native tag to take: role="img" over composite art (a frame and its mark), role="group"
+  // Outside forms, and the Loader's progressbar, which draws its own ring where <progress> takes no children
+  'jsx-a11y/prefer-tag-over-role': 'off',
   'jsx-a11y/role-has-required-aria-props': 'error',
   'jsx-a11y/role-supports-aria-props': 'error',
   'jsx-a11y/scope': 'error',
   'jsx-a11y/tabindex-no-positive': 'error',
-  'jsx-a11y/control-has-associated-label': 'error',
-  // The redesign's ARIA has no native tag to take: role="img" over composite art (a frame and its mark), role="group"
-  // Outside forms, and the Loader's progressbar, which draws its own ring where <progress> takes no children
-  'jsx-a11y/prefer-tag-over-role': 'off',
 } as const
 
 export const lintConfig: UserConfig['lint'] = {
@@ -51,10 +51,6 @@ export const lintConfig: UserConfig['lint'] = {
     {
       name: 'perfectionist',
       specifier: 'eslint-plugin-perfectionist',
-    },
-    {
-      name: 'tanstack-router',
-      specifier: '@tanstack/eslint-plugin-router',
     },
     {
       name: 'solid',
@@ -102,7 +98,7 @@ export const lintConfig: UserConfig['lint'] = {
       },
     },
     {
-      files: ['**/routeTree.gen.ts', '**/bun-test.d.ts'],
+      files: ['**/bun-test.d.ts'],
       rules: {
         'arrow-body-style': 'off',
         curly: 'off',
@@ -119,20 +115,8 @@ export const lintConfig: UserConfig['lint'] = {
       },
     },
     {
-      files: ['packages/ui/**/*.{ts,tsx}'],
+      files: ['packages/ui/**/*.{ts,tsx}', 'loom/**/*.{ts,tsx}'],
       rules: {
-        'react/capitalized-calls': 'off',
-        'react/exhaustive-deps': 'off',
-        'react/exhaustive-effect-dependencies': 'off',
-        'react/globals': 'off',
-        'react/immutability': 'off',
-        'react/jsx-handler-names': 'off',
-        'react/no-array-index-key': 'off',
-        'react/no-unstable-nested-components': 'off',
-        'react/only-export-components': 'off',
-        'react/purity': 'off',
-        'react/rules-of-hooks': 'off',
-        'react/set-state-in-effect': 'off',
         'solid/jsx-no-undef': 'error',
         'solid/no-destructure': 'error',
         'solid/no-react-deps': 'error',
@@ -168,7 +152,7 @@ export const lintConfig: UserConfig['lint'] = {
       files: ['leyline/**/*.{js,jsx,ts,tsx}', 'loom/**/*.{js,jsx,ts,tsx}', 'packages/**/*.{js,jsx,ts,tsx}'],
     },
   ],
-  plugins: ['eslint', 'import', 'jsx-a11y', 'oxc', 'react', 'typescript', 'unicorn'],
+  plugins: ['eslint', 'import', 'jsx-a11y', 'oxc', 'typescript', 'unicorn'],
   rules: {
     ...a11yRules,
     'arrow-body-style': ['error', 'always'],
@@ -181,8 +165,6 @@ export const lintConfig: UserConfig['lint'] = {
 
     'eslint/id-length': 'off',
 
-    'eslint/no-underscore-dangle': ['error', { allow: ['__shomaMockLcu', '__shomaHarnessRoot'] }],
-
     'eslint/init-declarations': 'off',
 
     'eslint/max-statements': 'off',
@@ -190,6 +172,8 @@ export const lintConfig: UserConfig['lint'] = {
     'eslint/no-magic-numbers': 'off',
 
     'eslint/no-ternary': 'off',
+
+    'eslint/no-underscore-dangle': ['error', { allow: ['__shomaMockLcu', '__shomaHarnessRoot'] }],
 
     'eslint/one-var': 'off',
 
@@ -344,16 +328,16 @@ export const lintConfig: UserConfig['lint'] = {
       {
         customGroups: [
           {
-            elementNamePattern: ['^react$', '^solid-js$', '^@solidjs/web$'],
-            groupName: 'react',
+            elementNamePattern: ['^solid-js$', '^@solidjs/web$'],
+            groupName: 'solid',
             selector: 'type',
           },
           {
-            elementNamePattern: ['^react$', '^solid-js$', '^@solidjs/web$'],
-            groupName: 'react',
+            elementNamePattern: ['^solid-js$', '^@solidjs/web$'],
+            groupName: 'solid',
           },
         ],
-        groups: ['builtin', 'react', 'external', 'internal', 'parent', 'sibling', 'index', 'type'],
+        groups: ['builtin', 'solid', 'external', 'internal', 'parent', 'sibling', 'index', 'type'],
         internalPattern: [
           // Keep Perfectionist's default aliases when overriding this array.
           '^@/.+',
@@ -407,39 +391,6 @@ export const lintConfig: UserConfig['lint'] = {
     ],
 
     'preserve-caught-error': 'error',
-
-    'react/capitalized-calls': 'error',
-
-    'react/exhaustive-deps': 'warn',
-
-    'react/exhaustive-effect-dependencies': 'error',
-
-    'react/globals': 'error',
-
-    'react/immutability': 'error',
-
-    'react/jsx-max-depth': 'off',
-
-    // StyleX applies styles by spreading `props(...)` onto each element, and primitives forward native props.
-    'react/jsx-props-no-spreading': 'off',
-
-    'react/only-export-components': [
-      'warn',
-      {
-        allowConstantExport: true,
-      },
-    ],
-
-    'react/purity': 'error',
-
-    'react/react-in-jsx-scope': 'off',
-
-    // Off by design, same as react-hooks/refs before
-    'react/refs': 'off',
-
-    'react/rules-of-hooks': 'error',
-
-    'react/set-state-in-effect': 'error',
 
     'require-yield': 'error',
 
@@ -505,8 +456,6 @@ export const lintConfig: UserConfig['lint'] = {
 
     'stylex/valid-styles': 'error',
 
-    'tanstack-router/create-route-property-order': 'error',
-
     'typescript/ban-ts-comment': 'error',
 
     'typescript/consistent-type-assertions': [
@@ -517,6 +466,8 @@ export const lintConfig: UserConfig['lint'] = {
     ],
 
     'typescript/consistent-type-imports': 'error',
+
+    'typescript/method-signature-style': 'off',
 
     'typescript/no-duplicate-enum-values': 'error',
 
@@ -546,8 +497,8 @@ export const lintConfig: UserConfig['lint'] = {
 
     'typescript/prefer-as-const': 'error',
 
-    'typescript/method-signature-style': 'off',
     'typescript/prefer-namespace-keyword': 'error',
+
     'unicorn/filename-case': [
       'error',
       {
@@ -557,7 +508,9 @@ export const lintConfig: UserConfig['lint'] = {
     ],
 
     'unicorn/max-nested-calls': 'off',
+
     'unicorn/no-null': 'off',
+
     'unicorn/prefer-export-from': 'off',
 
     'use-isnan': 'error',

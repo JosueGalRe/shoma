@@ -1,4 +1,4 @@
-import { create } from 'zustand'
+import { createSolidStore } from './create-solid-store'
 
 const gameflowPhases = ['None', 'Lobby', 'Matchmaking', 'ReadyCheck', 'ChampSelect', 'InProgress'] as const
 
@@ -101,7 +101,7 @@ export const selectIsReadyCheck = selectIsGameflowPhase('ReadyCheck')
 export const selectIsChampSelect = selectIsGameflowPhase('ChampSelect')
 export const selectIsInProgress = selectIsGameflowPhase('InProgress')
 
-export const useGameflowStore = create<GameflowStore>()((set) => {
+export const useGameflowStore = createSolidStore<GameflowStore>((set) => {
   return {
     ...initialGameflowState,
     enterChampSelect() {

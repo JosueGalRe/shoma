@@ -1,11 +1,10 @@
-import { useEffect, useRef } from 'react'
+import { createEffect } from 'solid-js'
 
-import { useNavigate, useRouterState } from '@tanstack/react-router'
-
+import { pathToScreen, screenToPath, useNavigationStore } from '@/core/navigation'
 import { isFatalRelayClientState, RelayClientState } from '@/core/relay/relay-client'
 import { useSharedRelayClient } from '@/core/relay/use-relay-client'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
-import { relayStoreSelectors, useRelayStore } from '@/core/state/relay-store'
+import { useRelayStore } from '@/core/state/relay-store'
 import { getConnectionErrorKey } from '@/features/connect/connect-utils'
 import { clearPersistedReturnUrl, readPersistedReturnUrl } from '@/lib/session-utils'
 
@@ -35,90 +34,84 @@ export function getReconnectErrorKey(clientState: RelayClientState): ReconnectEr
 }
 
 export function useGlobalSessionReconnect(): void {
-  const navigate = useNavigate()
-  const pathname = useRouterState({
-    select: (state) => {
-      return state.location.pathname
-    },
-  })
-  const didRedirect = useRef(false)
-  const lastClientState = useRef<RelayClientState | null>(null)
-
-  const setConnected = useRelayStore(relayStoreSelectors.setConnected)
-  const disconnect = useRelayStore(relayStoreSelectors.disconnect)
-  const setError = useRelayStore(relayStoreSelectors.setError)
-  const lose = useRelayStore(relayStoreSelectors.lose)
-  const status = useRelayStore(relayStoreSelectors.status)
+  const navigation = useNavigationStore()
+  const relay = useRelayStore()
   const { state: clientState } = useSharedRelayClient()
   const transport = useSharedLCUTransport()
-
-  const isDevRoute = isReconnectDevRoute(pathname)
+  let didRedirect = false
+  let lastClientState: RelayClientState | null = null
 
   // Conduit's notice comes just before the relay drops, so the loss reads as the client closing, not the PC
-  useEffect(() => {
-    return transport?.onClientClosed(() => {
-      lose('client-closed')
-    })
-  }, [transport, lose])
-
-  useEffect(() => {
-    const isNewClientState = lastClientState.current !== clientState
-
-    lastClientState.current = clientState
-
-    if (clientState === RelayClientState.CONNECTED) {
-      // Conduit's notice loses the session while its socket is still up; only connecting again brings it back
-      if (status === 'lost' && !isNewClientState) {
-        return
-      }
-
-      setConnected()
-
-      if (didRedirect.current || isDevRoute) {
-        return
-      }
-
-      didRedirect.current = true
-
-      const nextUrl = readPersistedReturnUrl() ?? DEFAULT_CONNECTED_PATH
-
-      clearPersistedReturnUrl()
-      void navigate({ replace: true, to: nextUrl })
-
-      return
+  createEffect(transport, (activeTransport) => {
+    if (!activeTransport) {
+      return undefined
     }
 
-    const errorKey = getReconnectErrorKey(clientState)
+    return activeTransport.onClientClosed(() => {
+      relay.lose('client-closed')
+    })
+  })
 
-    // A session that drops stays while its client tries again; only a refusal for good ends it
-    if (status === 'connected' || status === 'lost') {
-      if (!isFatalRelayClientState(clientState)) {
-        if (status === 'connected') {
-          lose('pc')
+  createEffect(
+    () => {
+      return {
+        clientState: clientState(),
+        isDevRoute: isReconnectDevRoute(screenToPath(navigation.screen)),
+        status: relay.status,
+      }
+    },
+    ({ clientState: currentClientState, isDevRoute, status }) => {
+      const isNewClientState = lastClientState !== currentClientState
+
+      lastClientState = currentClientState
+
+      if (currentClientState === RelayClientState.CONNECTED) {
+        // Conduit's notice loses the session while its socket is still up; only connecting again brings it back
+        if (status === 'lost' && !isNewClientState) {
+          return
         }
 
+        relay.setConnected()
+
+        if (didRedirect || isDevRoute) {
+          return
+        }
+
+        didRedirect = true
+
+        const nextPath = readPersistedReturnUrl() ?? DEFAULT_CONNECTED_PATH
+
+        clearPersistedReturnUrl()
+        navigation.replaceScreen(pathToScreen(nextPath))
+
         return
       }
 
-      disconnect()
-      setError(errorKey)
+      const errorKey = getReconnectErrorKey(currentClientState)
 
-      void navigate({
-        replace: true,
-        search: (prev) => {
-          return { ...prev, code: undefined }
-        },
-        to: '/',
-      })
+      // A session that drops stays while its client tries again; only a refusal for good ends it
+      if (status === 'connected' || status === 'lost') {
+        if (!isFatalRelayClientState(currentClientState)) {
+          if (status === 'connected') {
+            relay.lose('pc')
+          }
 
-      return
-    }
+          return
+        }
 
-    if (errorKey) {
-      disconnect()
-      setError(errorKey)
+        didRedirect = false
+        relay.disconnect()
+        relay.setError(errorKey)
+        navigation.replaceScreen({ screen: 'connect' }, { stripCode: true })
 
-      return
-    }
-  }, [clientState, navigate, setConnected, disconnect, setError, lose, status, isDevRoute])
+        return
+      }
+
+      if (errorKey) {
+        didRedirect = false
+        relay.disconnect()
+        relay.setError(errorKey)
+      }
+    },
+  )
 }

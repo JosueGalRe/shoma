@@ -1,4 +1,4 @@
-import { create } from 'zustand'
+import { createSolidStore } from '@/core/state/create-solid-store'
 
 import { selectIsClashPhase } from './clash-store-utils'
 
@@ -37,7 +37,7 @@ export function selectClashHasOpponent(state: ClashStore): boolean {
 
 export const selectIsClashBracket = selectIsClashPhase('bracket')
 
-export const useClashStore = create<ClashStore>()((set) => {
+export const useClashStore = createSolidStore<ClashStore>((set) => {
   return {
     ...initialClashState,
     reset() {

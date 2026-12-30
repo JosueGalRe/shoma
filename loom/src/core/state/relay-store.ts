@@ -1,5 +1,4 @@
-import { create } from 'zustand'
-
+import { createSolidStore } from './create-solid-store'
 import { useSessionStore } from './session-store'
 
 // Lost: the session dropped but stays, and its client tries again until Conduit is back
@@ -193,7 +192,7 @@ export function reduceSetError(state: RelayStoreState, error: string | Error | n
   }
 }
 
-export const useRelayStore = create<RelayStore>()((set) => {
+export const useRelayStore = createSolidStore<RelayStore>((set) => {
   return {
     ...createInitialRelayStoreState(),
     connect(code) {

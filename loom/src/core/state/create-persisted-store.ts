@@ -1,12 +1,33 @@
-import { create, type StateCreator } from 'zustand'
-import { createJSONStorage, persist, type PersistOptions, type PersistStorage } from 'zustand/middleware'
+import { isRecord } from '@/lib/type-guards'
+
+import { createSolidStore, type SolidStore, type StoreCreator } from './create-solid-store'
 
 type PersistedStoreStorage = 'localStorage' | 'sessionStorage'
 
 type PersistedState<T> = Partial<T>
-type PersistedMigration<T> = NonNullable<PersistOptions<T, PersistedState<T>>['migrate']>
+type PersistedMigration<T> = (persistedState: unknown, version: number) => PersistedState<T>
 
 const MIGRATION_FLAG = 'shoma:migrated'
+
+interface PersistedEnvelope {
+  state: unknown
+  version: number
+}
+
+export interface PersistedStoreOptions<T extends object> {
+  name: `shoma:${string}`
+  version: number
+  partialize: (state: T) => PersistedState<T>
+  storage?: PersistedStoreStorage
+  migrate: PersistedMigration<T>
+}
+
+export interface SolidPersistedStore<T extends object> extends SolidStore<T> {
+  persist: {
+    getOptions: () => { name: `shoma:${string}` }
+    rehydrate: () => void
+  }
+}
 
 function runStorageMigration(): void {
   if (!hasLocalStorage()) {
@@ -83,91 +104,165 @@ export function readLegacySessionStorageValue(key: string): string | null {
   }
 }
 
-export type PersistedStoreOptions<T> = Omit<
-  PersistOptions<T, PersistedState<T>>,
-  'name' | 'partialize' | 'storage' | 'version' | 'migrate'
-> & {
-  name: `shoma:${string}`
-  version: number
-  partialize: (state: T) => PersistedState<T>
-  storage?: PersistedStoreStorage
-  migrate: PersistedMigration<T>
-}
-
-function getPersistedStorage<T>(storage: PersistedStoreStorage): PersistStorage<T> | undefined {
+function resolveStorage(kind: PersistedStoreStorage): Storage | null {
   try {
-    if (typeof globalThis === 'undefined') {
-      return undefined
+    if (kind === 'sessionStorage') {
+      return hasSessionStorage() ? globalThis.sessionStorage : null
     }
 
-    const storageInstance = storage === 'sessionStorage' ? globalThis.sessionStorage : globalThis.localStorage
-
-    return createJSONStorage<T>(() => {
-      return storageInstance
-    })
+    return hasLocalStorage() ? globalThis.localStorage : null
   } catch {
-    return undefined
+    return null
   }
 }
 
-function withInitialMigration<T>(
-  storage: PersistStorage<PersistedState<T>> | undefined,
-  options: PersistedStoreOptions<T>,
-): PersistStorage<PersistedState<T>> | undefined {
+function parseEnvelope(raw: string): PersistedEnvelope | null {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+
+    if (!isRecord(parsed) || !('state' in parsed)) {
+      return null
+    }
+
+    return {
+      state: parsed.state,
+      version: typeof parsed.version === 'number' ? parsed.version : 0,
+    }
+  } catch {
+    return null
+  }
+}
+
+type HydratedResult<T> =
+  | { kind: 'empty' }
+  | { kind: 'migrated'; state: PersistedState<T> }
+  | { kind: 'raw'; state: Record<string, unknown> }
+
+function readHydratedState<T extends object>(storage: Storage | null, options: PersistedStoreOptions<T>): HydratedResult<T> {
   if (!storage) {
-    return storage
+    return { kind: 'empty' }
   }
 
-  return {
-    ...storage,
-    getItem(name) {
-      const storedValue = storage.getItem(name)
+  let raw: string | null
 
-      if (isPromiseLike(storedValue)) {
-        return storedValue.then((value) => {
-          return value ?? migrateInitialState(options)
+  try {
+    raw = storage.getItem(options.name)
+  } catch {
+    return { kind: 'empty' }
+  }
+
+  if (raw === null) {
+    return { kind: 'migrated', state: options.migrate(undefined, 0) }
+  }
+
+  const envelope = parseEnvelope(raw)
+
+  if (!envelope) {
+    return { kind: 'migrated', state: options.migrate(undefined, 0) }
+  }
+
+  if (envelope.version !== options.version) {
+    return { kind: 'migrated', state: options.migrate(envelope.state, envelope.version) }
+  }
+
+  return isRecord(envelope.state) ? { kind: 'raw', state: envelope.state } : { kind: 'empty' }
+}
+
+function mergeHydratedIntoBase<T extends object>(base: T, hydrated: HydratedResult<T>): T {
+  if (hydrated.kind === 'empty') {
+    return base
+  }
+
+  if (hydrated.kind === 'migrated') {
+    return { ...base, ...hydrated.state }
+  }
+
+  const merged = { ...base }
+
+  for (const [key, value] of Object.entries(hydrated.state)) {
+    if (key in base && typeof Reflect.get(base, key) !== 'function') {
+      Reflect.set(merged, key, value)
+    }
+  }
+
+  return merged
+}
+
+function writePersistedState<T extends object>(storage: Storage | null, options: PersistedStoreOptions<T>, state: T): void {
+  if (!storage) {
+    return
+  }
+
+  try {
+    const payload = JSON.stringify({
+      state: options.partialize(state),
+      version: options.version,
+    })
+
+    storage.setItem(options.name, payload)
+  } catch {
+    // Ignore storage write errors (private browsing / quota)
+  }
+}
+
+export function createPersistedStore<T extends object>(
+  creator: StoreCreator<T>,
+  options: PersistedStoreOptions<T>,
+): SolidPersistedStore<T> {
+  const storageKind = options.storage ?? 'localStorage'
+  const storage = resolveStorage(storageKind)
+  const initialHydrated = readHydratedState(storage, options)
+
+  const store = createSolidStore<T>(
+    (set, get) => {
+      return mergeHydratedIntoBase(creator(set, get), initialHydrated)
+    },
+    {
+      onAfterSet(state) {
+        writePersistedState(resolveStorage(storageKind), options, state)
+      },
+    },
+  )
+
+  // If the stored entry had an older version, write the migrated snapshot back immediately
+  if (storage) {
+    try {
+      const raw = storage.getItem(options.name)
+      const envelope = raw !== null ? parseEnvelope(raw) : null
+
+      if (envelope && envelope.version !== options.version) {
+        writePersistedState(storage, options, store.getState())
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }
+
+  const persist = {
+    getOptions() {
+      return { name: options.name }
+    },
+    rehydrate() {
+      const currentStorage = resolveStorage(storageKind)
+      const hydrated = readHydratedState(currentStorage, options)
+
+      if (hydrated.kind === 'migrated') {
+        store.setState(hydrated.state)
+      } else if (hydrated.kind === 'raw') {
+        store.setState((current) => {
+          return mergeHydratedIntoBase(current, hydrated)
         })
       }
-
-      return storedValue ?? migrateInitialState(options)
     },
   }
+
+  return Object.assign(store, { persist })
 }
 
-function isPromiseLike<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
-  return typeof value === 'object' && value !== null && 'then' in value && typeof value.then === 'function'
-}
-
-function migrateInitialState<T>(
-  options: PersistedStoreOptions<T>,
-): { state: PersistedState<T>; version: number } | PromiseLike<{ state: PersistedState<T>; version: number }> {
-  const migratedState = options.migrate(undefined, 0)
-
-  if (isPromiseLike(migratedState)) {
-    return migratedState.then((state) => {
-      return { state, version: options.version }
-    })
-  }
-
-  return { state: migratedState, version: options.version }
-}
-
-export function createPersistedStore<T>(creator: StateCreator<T>, options: PersistedStoreOptions<T>) {
-  const storage = withInitialMigration(getPersistedStorage<PersistedState<T>>(options.storage ?? 'localStorage'), options)
-
-  return create<T>()(
-    persist(creator, {
-      ...options,
-      storage,
-    }),
-  )
-}
-
-// Zustand leaves `persist` out of a store without storage
 interface RereadableStore {
   persist?: {
     getOptions: () => { name?: string }
-    rehydrate: () => Promise<void> | void
+    rehydrate: () => void
   }
 }
 
@@ -177,7 +272,7 @@ export function rereadPersistedStore({ persist: persistence }: RereadableStore):
   const name = persistence?.getOptions().name
 
   if (name && readLegacyLocalStorageValue(name) !== null) {
-    void persistence?.rehydrate()
+    persistence?.rehydrate()
   }
 }
 

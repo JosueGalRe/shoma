@@ -1,4 +1,4 @@
-import { createContext } from 'react'
+import { createContext } from 'solid-js'
 
 import type { RelayContextValue } from '@/core/relay/relay-client-provider-types'
 

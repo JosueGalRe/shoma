@@ -1,16 +1,15 @@
-import { useEffect } from 'react'
+import { onSettled } from 'solid-js'
 
-import { hashKey, useQueryClient } from '@tanstack/react-query'
-import { create } from 'zustand'
+import { hashKey, type QueryClient, useQueryClient } from '@tanstack/solid-query'
 
 import { gameflowPhaseDescriptor, readyCheckDescriptor } from '@/core/lcu/queries'
+import { createSolidStore } from '@/core/state/create-solid-store'
 import { useRelayStore } from '@/core/state/relay-store'
 
 import { deriveReadyCheckStatus, readSecondsLeft } from '../ready-check-utils'
 
 import type { ReadyCheckStatus } from '../ready-check-types'
 import type { ReadyCheckSnapshot } from '@/core/lcu/parsers/ready-check'
-import type { QueryClient } from '@tanstack/react-query'
 
 const READY_CHECK_QUERY_HASH = hashKey(readyCheckDescriptor.queryKey)
 
@@ -26,7 +25,7 @@ interface ReadyCheckFreshness {
   isStale: boolean
 }
 
-export const useReadyCheckFreshness = create<ReadyCheckFreshness>()(() => {
+export const useReadyCheckFreshness = createSolidStore<ReadyCheckFreshness>(() => {
   return { confirmations: 0, drops: 0, isGivenUp: false, isReturning: false, isStale: false }
 })
 
@@ -45,12 +44,12 @@ function isMatchUp(queryClient: QueryClient): boolean {
   )
 }
 
-// Outside React, so nothing renders or answers between the news and this. A drop fails what was on its way, so whatever is
-// Read or told once connected is the current connection's; that a read was asked for again tells nothing
+// Outside reactive renders, so nothing renders or answers between the news and this. A drop fails what was on its way, so
+// Whatever is read or told once connected is the current connection's; that a read was asked for again tells nothing
 export function useReadyCheckFreshnessSync(): void {
   const queryClient = useQueryClient()
 
-  useEffect(() => {
+  onSettled(() => {
     useReadyCheckFreshness.setState({
       isGivenUp: false,
       isReturning: false,
@@ -90,7 +89,7 @@ export function useReadyCheckFreshnessSync(): void {
       stopRelay()
       stopReadyCheck()
     }
-  }, [queryClient])
+  })
 }
 
 // As an answer leaves, which carries no match: what the last read or event says, not what was drawn

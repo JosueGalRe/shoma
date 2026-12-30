@@ -4,14 +4,13 @@ import type {
   ResolveGameflowNavigationInput,
 } from './resolve-gameflow-navigation-types'
 import type { GameflowPhase } from '@/core/state/gameflow-store'
-import type { FileRoutesByTo } from '@/routeTree.gen'
 
 const CONNECTED_GAMEFLOW_ROUTES: readonly ConnectedGameflowRoute[] = ['/connected/lobby', '/connected/champ-select']
 
 const CONNECTED_GAMEFLOW_ROUTE_SET = new Set<string>(CONNECTED_GAMEFLOW_ROUTES)
 
 // The lobby's own screens stay open through its phases, but champ select's timer doesn't wait for them
-const LOBBY_SCREENS: ReadonlySet<string> = new Set<keyof FileRoutesByTo>([
+const LOBBY_SCREENS: ReadonlySet<string> = new Set([
   '/connected/create-lobby',
   '/connected/quick-play',
   '/connected/select-position',

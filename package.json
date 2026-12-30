@@ -31,7 +31,6 @@
     "@effect/tsgo": "0.81.1",
     "@stylexjs/eslint-plugin": "catalog:",
     "@stylistic/eslint-plugin": "^6.1.2",
-    "@tanstack/eslint-plugin-router": "^1.163.0",
     "@types/bun": "catalog:",
     "effect": "catalog:",
     "effect-solutions": "^0.5.3",

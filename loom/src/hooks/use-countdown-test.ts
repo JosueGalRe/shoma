@@ -1,148 +1,140 @@
-import React, { act, useEffect } from 'react'
+import { createEffect, createRoot, createSignal, flush } from 'solid-js'
 
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useCountdown } from './use-countdown'
 
-import type { UseCountdownResult } from './use-countdown-types'
-
-let container: HTMLDivElement | null = null
-let root: ReturnType<typeof createRoot> | null = null
-let result: UseCountdownResult | null = null
-let observedRemaining: number[] = []
-
-interface TestHarnessProps {
-  onExpire?: () => void
-  seconds: number
-}
-
-function TestHarness({ onExpire, seconds }: TestHarnessProps) {
-  const countdown = useCountdown(seconds, onExpire)
-
-  observedRemaining.push(countdown.remaining)
-
-  useEffect(() => {
-    result = countdown
-  })
-
-  return null
-}
-
-function renderHook(props: TestHarnessProps): void {
-  if (!container) {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    root = createRoot(container)
-  }
-
-  act(() => {
-    root?.render(React.createElement(TestHarness, props))
-  })
-}
-
-function requireResult(): UseCountdownResult {
-  if (!result) {
-    throw new Error('useCountdown did not render')
-  }
-
-  return result
-}
-
 describe('useCountdown', () => {
+  let dispose: (() => void) | null = null
+
   beforeEach(() => {
     vi.useFakeTimers()
   })
 
   afterEach(() => {
-    act(() => {
-      root?.unmount()
-    })
-
-    root = null
-    container?.remove()
-    container = null
-    result = null
-    observedRemaining = []
+    dispose?.()
+    dispose = null
     vi.useRealTimers()
   })
 
   it('counts down every second', () => {
-    renderHook({ seconds: 5 })
+    const countdown = createRoot((stop) => {
+      dispose = stop
 
-    expect(requireResult().remaining).toBe(5)
-    expect(requireResult().isActive).toBe(true)
-
-    act(() => {
-      vi.advanceTimersByTime(2000)
+      return useCountdown(5)
     })
 
-    expect(requireResult().remaining).toBe(3)
-    expect(requireResult().elapsed).toBe(2)
+    flush()
+
+    expect(countdown.remaining).toBe(5)
+    expect(countdown.isActive).toBe(true)
+
+    vi.advanceTimersByTime(2000)
+    flush()
+
+    expect(countdown.remaining).toBe(3)
+    expect(countdown.elapsed).toBe(2)
   })
 
   it('calls the latest onExpire callback when reaching zero', () => {
     const firstExpire = vi.fn()
     const secondExpire = vi.fn()
+    let activeExpire = firstExpire
 
-    renderHook({ onExpire: firstExpire, seconds: 2 })
-    renderHook({ onExpire: secondExpire, seconds: 2 })
+    const countdown = createRoot((stop) => {
+      dispose = stop
 
-    act(() => {
-      vi.advanceTimersByTime(2000)
+      return useCountdown(2, () => {
+        activeExpire()
+      })
     })
+
+    flush()
+    activeExpire = secondExpire
+
+    vi.advanceTimersByTime(2000)
+    flush()
 
     expect(firstExpire).not.toHaveBeenCalled()
     expect(secondExpire).toHaveBeenCalledTimes(1)
-    expect(requireResult().isActive).toBe(false)
+    expect(countdown.isActive).toBe(false)
   })
 
   it('resets the countdown when initialSeconds changes', () => {
-    renderHook({ seconds: 5 })
+    const [seconds, setSeconds] = createSignal(5)
 
-    act(() => {
-      vi.advanceTimersByTime(2000)
+    const countdown = createRoot((stop) => {
+      dispose = stop
+
+      return useCountdown(seconds)
     })
 
-    expect(requireResult().remaining).toBe(3)
+    flush()
 
-    renderHook({ seconds: 10 })
+    vi.advanceTimersByTime(2000)
+    flush()
 
-    expect(requireResult().remaining).toBe(10)
-    expect(requireResult().isActive).toBe(true)
+    expect(countdown.remaining).toBe(3)
+
+    setSeconds(10)
+    flush()
+
+    expect(countdown.remaining).toBe(10)
+    expect(countdown.isActive).toBe(true)
   })
 
-  it('never renders a stale remaining value when initialSeconds changes', () => {
-    renderHook({ seconds: 5 })
+  it('never observes a stale remaining value when initialSeconds changes', () => {
+    const [seconds, setSeconds] = createSignal(5)
+    const observedRemaining: number[] = []
 
-    act(() => {
-      vi.advanceTimersByTime(2000)
+    const countdown = createRoot((stop) => {
+      dispose = stop
+
+      const instance = useCountdown(seconds)
+
+      createEffect(
+        () => {
+          return instance.remaining
+        },
+        (remaining) => {
+          observedRemaining.push(remaining)
+        },
+      )
+
+      return instance
     })
 
-    expect(requireResult().remaining).toBe(3)
+    flush()
 
-    const rendersBeforeChange = observedRemaining.length
+    vi.advanceTimersByTime(2000)
+    flush()
 
-    renderHook({ seconds: 10 })
+    expect(countdown.remaining).toBe(3)
 
-    const rendersAfterChange = observedRemaining.slice(rendersBeforeChange)
+    const countBeforeChange = observedRemaining.length
 
-    expect(rendersAfterChange.length).toBeGreaterThan(0)
-    expect(rendersAfterChange).not.toContain(3)
-    expect(rendersAfterChange).not.toContain(5)
+    setSeconds(10)
+    flush()
+
+    const observedAfterChange = observedRemaining.slice(countBeforeChange)
+
+    expect(observedAfterChange).toEqual([10])
   })
 
   it('stops counting when stop is called', () => {
-    renderHook({ seconds: 5 })
+    const countdown = createRoot((stop) => {
+      dispose = stop
 
-    act(() => {
-      requireResult().stop()
+      return useCountdown(5)
     })
 
-    act(() => {
-      vi.advanceTimersByTime(3000)
-    })
+    flush()
+    countdown.stop()
+    flush()
 
-    expect(requireResult().remaining).toBe(5)
+    vi.advanceTimersByTime(3000)
+    flush()
+
+    expect(countdown.remaining).toBe(5)
   })
 })

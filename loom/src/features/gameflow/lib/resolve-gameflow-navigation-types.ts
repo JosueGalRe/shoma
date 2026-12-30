@@ -1,6 +1,6 @@
-import type { FileRoutesByTo } from '@/routeTree.gen'
+import type { ConnectedGameflowRoute } from '@/core/navigation'
 
-export type ConnectedGameflowRoute = Extract<keyof FileRoutesByTo, '/connected/lobby' | '/connected/champ-select'>
+export type { ConnectedGameflowRoute }
 
 export interface GameflowNavigationResult {
   shouldNavigate: boolean

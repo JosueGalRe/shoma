@@ -1,5 +1,3 @@
-import { create } from 'zustand'
-
 import {
   emptyLobbyQueueStatus,
   type LobbyInvite,
@@ -10,6 +8,7 @@ import {
   type LobbySentInvite,
 } from '@/core/lcu/parsers/lobby'
 import { createPersistedStore } from '@/core/state/create-persisted-store'
+import { createSolidStore } from '@/core/state/create-solid-store'
 import { type GameMode, gameModes } from '@/features/modes/mode-engine'
 
 export { emptyLobbyQueueStatus, lobbyRoles }
@@ -88,7 +87,7 @@ function readStickyLobbyState(persistedState: unknown): StickyLobbyState {
   }
 }
 
-export const useLobbyStore = create<LobbyStore>()((set) => {
+export const useLobbyStore = createSolidStore<LobbyStore>((set) => {
   return {
     ...initialLobbyStoreState,
     setInvites(invites) {

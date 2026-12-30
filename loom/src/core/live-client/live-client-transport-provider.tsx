@@ -1,20 +1,32 @@
-import { type ReactNode, use, useMemo } from 'react'
+import type { JSX } from '@solidjs/web'
+import { createMemo, onCleanup, useContext } from 'solid-js'
 
 import { RelayClientContext } from '@/core/relay/relay-client-context'
 
 import { LiveClientTransport, LiveClientTransportContext } from './live-client-transport'
 
 interface LiveClientTransportProviderProps {
-  children: ReactNode
+  children?: JSX.Element
 }
 
-export function LiveClientTransportProvider({ children }: LiveClientTransportProviderProps) {
-  const relayContext = use(RelayClientContext)
-  const relayClient = relayContext?.client ?? null
+export function LiveClientTransportProvider(props: LiveClientTransportProviderProps) {
+  const relayContext = useContext(RelayClientContext)
 
-  const value = useMemo(() => {
-    return { transport: relayClient ? new LiveClientTransport(relayClient) : null }
-  }, [relayClient])
+  const transport = createMemo(() => {
+    const relayClient = relayContext?.client() ?? null
 
-  return <LiveClientTransportContext.Provider value={value}>{children}</LiveClientTransportContext.Provider>
+    if (!relayClient) {
+      return null
+    }
+
+    const instance = new LiveClientTransport(relayClient)
+
+    onCleanup(() => {
+      instance.close()
+    })
+
+    return instance
+  })
+
+  return <LiveClientTransportContext value={{ transport }}>{props.children}</LiveClientTransportContext>
 }

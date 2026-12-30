@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from 'react'
-
 import { isRecord } from '@/lib/type-guards'
 
 import {
@@ -40,8 +38,8 @@ type RuntimeSessionStore = Pick<SessionStoreState, 'returnUrl' | 'sessionCode'> 
   Pick<SessionStoreActions, 'logout' | 'setReturnUrl' | 'setSessionCode'>
 
 interface SessionStoreHook {
-  (): SessionStore
-  <T>(selector: (state: SessionStore) => T): T
+  (): Readonly<SessionStore>
+  readonly state: Readonly<SessionStore>
   getState: () => SessionStore
   subscribe: (listener: (state: SessionStore, previousState: SessionStore) => void) => () => void
 }
@@ -116,7 +114,12 @@ const useConnectionSessionStore = createPersistedStore<ConnectionSessionStore>(
 if (hasLocalStorage()) {
   const { connectionCode, deviceId } = useConnectionSessionStore.getState()
 
-  useConnectionSessionStore.setState({ connectionCode, deviceId })
+  // Persist initial deviceId / migrated legacy values immediately on load.
+  try {
+    globalThis.localStorage.setItem('shoma:connection', JSON.stringify({ state: { connectionCode, deviceId }, version: 1 }))
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 const useRuntimeSessionStore = createPersistedStore<RuntimeSessionStore>(
@@ -150,7 +153,11 @@ const useRuntimeSessionStore = createPersistedStore<RuntimeSessionStore>(
 if (hasSessionStorage()) {
   const { returnUrl, sessionCode } = useRuntimeSessionStore.getState()
 
-  useRuntimeSessionStore.setState({ returnUrl, sessionCode })
+  try {
+    globalThis.sessionStorage.setItem('shoma:session', JSON.stringify({ state: { returnUrl, sessionCode }, version: 1 }))
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 function createSessionStoreState(): SessionStore {
@@ -226,14 +233,43 @@ function subscribeSessionStore(listener: SessionStoreListener): () => void {
   }
 }
 
-export const useSessionStore: SessionStoreHook = Object.assign(
-  <T>(selector?: (state: SessionStore) => T) => {
-    const state = useSyncExternalStore(subscribeSessionStore, getSessionStoreState, getSessionStoreState)
+const reactiveSessionState: Readonly<SessionStore> = {
+  get connectionCode() {
+    return useConnectionSessionStore.state.connectionCode
+  },
+  get deviceId() {
+    return useConnectionSessionStore.state.deviceId
+  },
+  logout() {
+    useRuntimeSessionStore.getState().logout()
+  },
+  get returnUrl() {
+    return useRuntimeSessionStore.state.returnUrl
+  },
+  get sessionCode() {
+    return useRuntimeSessionStore.state.sessionCode
+  },
+  setConnectionCode(connectionCode) {
+    useConnectionSessionStore.getState().setConnectionCode(connectionCode)
+  },
+  setDeviceId(deviceId) {
+    useConnectionSessionStore.getState().setDeviceId(deviceId)
+  },
+  setReturnUrl(returnUrl) {
+    useRuntimeSessionStore.getState().setReturnUrl(returnUrl)
+  },
+  setSessionCode(sessionCode) {
+    useRuntimeSessionStore.getState().setSessionCode(sessionCode)
+  },
+}
 
-    return selector ? selector(state) : state
+export const useSessionStore: SessionStoreHook = Object.assign(
+  () => {
+    return reactiveSessionState
   },
   {
     getState: getSessionStoreState,
+    state: reactiveSessionState,
     subscribe: subscribeSessionStore,
   },
 )

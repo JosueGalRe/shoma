@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { createEffect, onSettled } from 'solid-js'
 
-import { hashKey, useQueryClient } from '@tanstack/react-query'
+import { hashKey, useQueryClient } from '@tanstack/solid-query'
 
 import {
   accountLoadoutDescriptor,
@@ -12,7 +12,7 @@ import {
 } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useAccountStore } from '@/core/state/account-store'
-import { relayStoreSelectors, useRelayStore } from '@/core/state/relay-store'
+import { type RelayStatus, useRelayStore } from '@/core/state/relay-store'
 
 const LCU_QUERY_KEY_PREFIX = ['lcu'] as const
 const SUMMONER_QUERY_HASH = hashKey(currentSummonerDescriptor.queryKey)
@@ -26,12 +26,12 @@ const SUMMONER_QUERY_HASH = hashKey(currentSummonerDescriptor.queryKey)
 export function useLcuCacheClear(): void {
   const queryClient = useQueryClient()
   const transport = useSharedLCUTransport()
-  const status = useRelayStore(relayStoreSelectors.status)
-  const previousStatus = useRef(status)
-  const needsAccountReset = useRef(false)
+  const relay = useRelayStore()
+  let previousStatus: RelayStatus = useRelayStore.getState().status
+  let needsAccountReset = false
 
-  // Outside React, so no screen renders the next account over the last one's chats
-  useEffect(() => {
+  // Outside reactive renders, so no screen renders the next account over the last one's chats
+  onSettled(() => {
     function setAccount(puuid: string | undefined): void {
       const last = useAccountStore.getState().puuid
 
@@ -41,11 +41,11 @@ export function useLcuCacheClear(): void {
 
       // Neither its late answers nor the messages it hadn't sent yet
       if (last !== undefined) {
-        transport?.cancelPending()
+        transport()?.cancelPending()
       }
 
       if (puuid !== undefined) {
-        if (needsAccountReset.current) {
+        if (needsAccountReset) {
           void queryClient.resetQueries({ queryKey: conversationsDescriptor.queryKey })
 
           // These paths have no account id. Drop the old values and pending reads before showing the next owner.
@@ -54,7 +54,7 @@ export function useLcuCacheClear(): void {
           }
         }
 
-        needsAccountReset.current = true
+        needsAccountReset = true
       }
 
       useAccountStore.setState({ puuid })
@@ -75,7 +75,7 @@ export function useLcuCacheClear(): void {
     const stopRelay = useRelayStore.subscribe((state) => {
       // Collections can arrive before the first successful current-summoner read.
       if (state.status === 'lost') {
-        needsAccountReset.current = true
+        needsAccountReset = true
         void queryClient.cancelQueries({ exact: true, queryKey: champSelectSessionDescriptor.queryKey })
       }
 
@@ -89,21 +89,25 @@ export function useLcuCacheClear(): void {
       stopSummoner()
       stopRelay()
     }
-  }, [queryClient, transport])
+  })
 
-  useEffect(() => {
-    const wasConnected =
-      previousStatus.current === 'connecting' || previousStatus.current === 'connected' || previousStatus.current === 'lost'
-    const isDisconnected = status === 'disconnected' || status === 'idle' || status === 'error'
+  createEffect(
+    () => {
+      return relay.status
+    },
+    (status) => {
+      const wasConnected = previousStatus === 'connecting' || previousStatus === 'connected' || previousStatus === 'lost'
+      const isDisconnected = status === 'disconnected' || status === 'idle' || status === 'error'
 
-    if (wasConnected && isDisconnected) {
-      queryClient.removeQueries({ exact: false, queryKey: LCU_QUERY_KEY_PREFIX })
-    }
+      if (wasConnected && isDisconnected) {
+        queryClient.removeQueries({ exact: false, queryKey: LCU_QUERY_KEY_PREFIX })
+      }
 
-    if (previousStatus.current === 'lost' && status === 'connected') {
-      void queryClient.invalidateQueries({ queryKey: LCU_QUERY_KEY_PREFIX })
-    }
+      if (previousStatus === 'lost' && status === 'connected') {
+        void queryClient.invalidateQueries({ queryKey: LCU_QUERY_KEY_PREFIX })
+      }
 
-    previousStatus.current = status
-  }, [status, queryClient])
+      previousStatus = status
+    },
+  )
 }

@@ -1,5 +1,4 @@
-import { create } from 'zustand'
-
+import { createSolidStore } from '@/core/state/create-solid-store'
 import { useRelayStore } from '@/core/state/relay-store'
 
 // An edit, by identity: the same text written again is another one
@@ -17,7 +16,7 @@ interface ChatDraftsStore {
 }
 
 // Only in memory: closing Social, a chat or a panel keeps the drafts, a reload doesn't
-export const useChatDraftsStore = create<ChatDraftsStore>()((set, get) => {
+export const useChatDraftsStore = createSolidStore<ChatDraftsStore>((set, get) => {
   return {
     clearDrafts() {
       set({ drafts: new Map() })

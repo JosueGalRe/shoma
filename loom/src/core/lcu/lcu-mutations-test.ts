@@ -1,27 +1,21 @@
-import React, { act } from 'react'
+import { createRoot } from 'solid-js'
 
-import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 let lastRequestMethod: string | undefined
 let lastRequestPath: string | undefined
-let container: HTMLDivElement | null = null
-let root: ReturnType<typeof createRoot> | null = null
+let dispose: (() => void) | null = null
 
-vi.mock('react', async (importOriginal) => {
+vi.mock('@tanstack/solid-query', () => {
   return {
-    ...(await importOriginal()),
-    useRef: <T>(initialValue: T) => {
-      return { current: initialValue }
+    hashKey: (key: readonly unknown[]) => {
+      return JSON.stringify(key)
     },
-  }
-})
-
-vi.mock('@tanstack/react-query', () => {
-  return {
-    useMutation: (config: { mutationFn: () => Promise<unknown> }) => {
+    useMutation: (getConfig: () => { mutationFn: () => Promise<unknown> }) => {
       return {
-        mutateAsync: config.mutationFn,
+        mutate: () => {
+          return getConfig().mutationFn()
+        },
       }
     },
     useQueryClient: () => {
@@ -48,7 +42,11 @@ vi.mock('@/core/debug', () => {
 vi.mock('@/core/relay/use-relay-state', () => {
   return {
     useSharedLCUTransport: () => {
-      return createTransport()
+      const transport = createTransport()
+
+      return () => {
+        return transport
+      }
     },
   }
 })
@@ -80,6 +78,7 @@ vi.mock('./queries/lobby', () => {
 vi.mock('./queries/game-data', () => {
   return {
     champSelectSettingsDescriptor: { queryKey: ['champ-select-settings'] },
+    perksCurrentPageDescriptor: { queryKey: ['perks-current-page'] },
     perksPagesDescriptor: { queryKey: ['perks-pages'] },
   }
 })
@@ -87,44 +86,19 @@ vi.mock('./queries/game-data', () => {
 vi.mock('./queries/social', () => {
   return {
     chatSettingsDescriptor: { queryKey: ['chat-settings'] },
+    friendGroupsDescriptor: { queryKey: ['friend-groups'] },
     friendRequestsDescriptor: { queryKey: ['friend-requests'] },
   }
 })
 
 const { useAcceptReadyCheck, useDeclineReadyCheck } = await import('./lcu-mutations')
 
-function renderHookResult<T>(hook: () => T): T {
-  let result: T | undefined
+function runInRoot<T>(hook: () => T): T {
+  return createRoot((stop) => {
+    dispose = stop
 
-  function TestComponent() {
-    result = hook()
-
-    return null
-  }
-
-  container = document.createElement('div')
-  document.body.appendChild(container)
-  root = createRoot(container)
-
-  act(() => {
-    root?.render(React.createElement(TestComponent))
+    return hook()
   })
-
-  if (result === undefined) {
-    throw new Error('Hook did not render')
-  }
-
-  return result
-}
-
-function cleanupHarness() {
-  act(() => {
-    root?.unmount()
-  })
-
-  root = null
-  container?.remove()
-  container = null
 }
 
 function createTransport() {
@@ -140,16 +114,17 @@ function createTransport() {
 
 describe('lcu-mutations ready check', () => {
   afterEach(() => {
-    cleanupHarness()
+    dispose?.()
+    dispose = null
   })
 
   test('useAcceptReadyCheck sends POST', async () => {
     lastRequestMethod = undefined
     lastRequestPath = undefined
 
-    await renderHookResult(() => {
+    await runInRoot(() => {
       return useAcceptReadyCheck()
-    }).mutateAsync()
+    }).mutate()
 
     expect(lastRequestMethod).toBe('POST')
     expect(lastRequestPath).toBe('/lol-matchmaking/v1/ready-check/accept')
@@ -159,9 +134,9 @@ describe('lcu-mutations ready check', () => {
     lastRequestMethod = undefined
     lastRequestPath = undefined
 
-    await renderHookResult(() => {
+    await runInRoot(() => {
       return useDeclineReadyCheck()
-    }).mutateAsync()
+    }).mutate()
 
     expect(lastRequestMethod).toBe('POST')
     expect(lastRequestPath).toBe('/lol-matchmaking/v1/ready-check/decline')

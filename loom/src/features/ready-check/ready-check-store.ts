@@ -1,4 +1,4 @@
-import { create } from 'zustand'
+import { createSolidStore } from '@/core/state/create-solid-store'
 
 import { normalizeTimer } from './ready-check-utils'
 
@@ -36,7 +36,7 @@ export function selectIsReadyCheckStatus(status: ReadyCheckStoreState['status'])
 export const selectIsReadyCheckPending = selectIsReadyCheckStatus('pending')
 export const selectIsReadyCheckAccepted = selectIsReadyCheckStatus('accepted')
 
-export const useReadyCheckStore = create<ReadyCheckStore>()((set, get) => {
+export const useReadyCheckStore = createSolidStore<ReadyCheckStore>((set, get) => {
   return {
     ...initialReadyCheckState,
     accept() {

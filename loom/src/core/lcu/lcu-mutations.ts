@@ -1,5 +1,3 @@
-import { useEffect, useRef } from 'react'
-
 import {
   LcuHttpMethod,
   type LcuHttpMethodValue,
@@ -10,7 +8,7 @@ import {
   LcuPaths,
   type LcuQuickplayPlayerSlotsBody,
 } from '@shoma/protocol-contract'
-import { hashKey, type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query'
+import { hashKey, type QueryClient, useMutation, useQueryClient } from '@tanstack/solid-query'
 
 import { debugError, debugLog } from '@/core/debug'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
@@ -81,11 +79,6 @@ function useLcuMutation<TVariables = void>(
 ) {
   const transport = useSharedLCUTransport()
   const queryClient = useQueryClient()
-  const transportRef = useRef(transport)
-
-  useEffect(() => {
-    transportRef.current = transport
-  }, [transport])
 
   async function invalidate() {
     await Promise.all(
@@ -99,64 +92,66 @@ function useLcuMutation<TVariables = void>(
     )
   }
 
-  return useMutation<unknown, Error, TVariables>({
-    mutationFn: async (variables: TVariables) => {
-      const currentTransport = transportRef.current
-      let path: string
+  return useMutation<unknown, Error, TVariables>(() => {
+    return {
+      mutationFn: async (variables: TVariables) => {
+        const currentTransport = transport()
+        let path: string
 
-      if (config.kind === 'variables-to-path') {
-        path = config.pathFactory(variables)
-      } else {
-        ;({ path } = config)
-      }
+        if (config.kind === 'variables-to-path') {
+          path = config.pathFactory(variables)
+        } else {
+          ;({ path } = config)
+        }
 
-      let body: unknown
+        let body: unknown
 
-      if (config.kind === 'variables-to-body' || config.kind === 'variables-to-path') {
-        body = config.bodyFactory?.(variables)
-      } else if (config.kind === 'static-body') {
-        ;({ body } = config)
-      } else {
-        body = undefined
-      }
+        if (config.kind === 'variables-to-body' || config.kind === 'variables-to-path') {
+          body = config.bodyFactory?.(variables)
+        } else if (config.kind === 'static-body') {
+          ;({ body } = config)
+        } else {
+          body = undefined
+        }
 
-      debugLog('[Mimic] LCU mutation:', { body, method: config.method, path })
+        debugLog('[Mimic] LCU mutation:', { body, method: config.method, path })
 
-      if (!currentTransport) {
-        debugError('[Mimic] LCU mutation failed: no transport')
-        throw new Error('No transport')
-      }
+        if (!currentTransport) {
+          debugError('[Mimic] LCU mutation failed: no transport')
+          throw new Error('No transport')
+        }
 
-      if (config.isWanted?.() === false) {
-        throw new Error(`LCU request no longer wanted: ${path}`)
-      }
+        if (config.isWanted?.() === false) {
+          throw new Error(`LCU request no longer wanted: ${path}`)
+        }
 
-      const result =
-        config.isWanted && config.mutationKey?.[0] === perkPageWritesKey[0]
-          ? await currentTransport.request(path, config.method, body, config.isWanted)
-          : await currentTransport.request(path, config.method, body)
+        const result =
+          config.isWanted && config.mutationKey?.[0] === perkPageWritesKey[0]
+            ? await currentTransport.request(path, config.method, body, config.isWanted)
+            : await currentTransport.request(path, config.method, body)
 
-      debugLog('[Mimic] LCU mutation response:', { content: result.content, path, status: result.status })
+        debugLog('[Mimic] LCU mutation response:', { content: result.content, path, status: result.status })
 
-      if (result.status < 200 || result.status >= 300) {
-        debugError('[Mimic] LCU mutation error:', { content: result.content, path, status: result.status })
-        throw new Error(`LCU request failed (${result.status}): ${path}`)
-      }
+        if (result.status < 200 || result.status >= 300) {
+          debugError('[Mimic] LCU mutation error:', { content: result.content, path, status: result.status })
+          throw new Error(`LCU request failed (${result.status}): ${path}`)
+        }
 
-      return result
-    },
-    mutationKey: config.mutationKey,
-    networkMode: config.networkMode,
-    onError: () => {
-      if (config.invalidatesOnError) {
-        void invalidate()
-      }
-    },
-    onSuccess: () => {
-      const reads = invalidate()
+        return result
+      },
+      mutationKey: config.mutationKey,
+      networkMode: config.networkMode,
+      onError: () => {
+        if (config.invalidatesOnError) {
+          void invalidate()
+        }
+      },
+      onSuccess: () => {
+        const reads = invalidate()
 
-      return config.skipsReads ? undefined : reads
-    },
+        return config.skipsReads ? undefined : reads
+      },
+    }
   })
 }
 

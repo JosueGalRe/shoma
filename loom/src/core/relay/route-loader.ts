@@ -3,7 +3,7 @@ import { createLCUTransport, type LcuTransport } from '@/core/relay/lcu-transpor
 import { RelayClient, RelayClientState } from '@/core/relay/relay-client'
 import { useRelayStore } from '@/core/state/relay-store'
 
-import type { QueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/solid-query'
 
 function waitForConnectedClient(client: RelayClient): Promise<void> {
   if (client.isConnected) {
@@ -32,10 +32,25 @@ function waitForConnectedClient(client: RelayClient): Promise<void> {
 export async function ensureLcuRouteData(
   queryClient: QueryClient,
   descriptors: readonly LcuQueryDescriptor<unknown>[],
+  sharedTransport?: LcuTransport | null,
 ): Promise<void> {
   const { code, status } = useRelayStore.getState()
 
   if (code.length === 0 || status !== 'connected') {
+    return
+  }
+
+  if (sharedTransport) {
+    try {
+      await Promise.all(
+        descriptors.map((descriptor) => {
+          return queryClient.ensureQueryData(createLcuQueryOptions(descriptor, sharedTransport))
+        }),
+      )
+    } catch {
+      // Silently skip prefetch if the desktop app is unreachable.
+    }
+
     return
   }
 
