@@ -6,5 +6,5 @@
     "types": ["node", "vite/client"],
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src", "tests", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src", "tests", "cloudflare.config.ts", "vite.config.ts", "vitest.config.ts"]
 }

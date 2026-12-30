@@ -15,4 +15,4 @@ SolidJS 2, StyleX and `@shoma/ui`, built with Vite+ and checked with `tsrs`.
 ## Development Commands
 
 Run `pnpm run dev:landing` from the repository root and open [localhost:5177](http://localhost:5177).
-From `landing/`, use `pnpm test`, `pnpm lint`, `pnpm typecheck` and `pnpm fmt` to check changes. `pnpm build` writes the production site to `dist/`.
+From `landing/`, use `pnpm test`, `pnpm lint`, `pnpm typecheck` and `pnpm fmt` to check changes. `pnpm build` writes the production site to `dist/`, and `pnpm deploy` publishes it to Cloudflare Workers Static Assets via `cf` (`cloudflare.config.ts`).

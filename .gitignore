@@ -5,6 +5,7 @@
 node_modules
 dist
 coverage
+.cloudflare/
 
 # TypeScript incremental build artifacts
 *.tsbuildinfo
