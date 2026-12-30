@@ -1,11 +1,6 @@
 import { defineConfig } from 'playwright/test'
 
 export default defineConfig({
-  expect: {
-    toHaveScreenshot: {
-      pathTemplate: '{testDir}/{arg}',
-    },
-  },
   projects: [
     {
       name: 'Mobile-360',
