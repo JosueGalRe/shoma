@@ -1,6 +1,6 @@
 import { Show } from '@solidjs/web'
+import { createSignal } from 'solid-js'
 
-import { Image } from '@kobalte/core/image'
 import { attrs, create } from '@stylexjs/stylex'
 
 import { text } from '../text'
@@ -24,27 +24,61 @@ export interface AvatarProps {
 
 // Figma "Avatar": a round profile icon with a white edge and an optional presence dot
 export function Avatar(props: AvatarProps) {
+  const [imageState, setImageState] = createSignal<{ src: string; status: 'error' | 'loaded' } | undefined>(undefined)
+
   const size = () => {
     return props.size ?? 'medium'
   }
 
+  const isLoaded = () => {
+    const state = imageState()
+
+    return Boolean(props.image && state?.src === props.image && state.status === 'loaded')
+  }
+
+  const isFailed = () => {
+    const state = imageState()
+
+    return Boolean(props.image && state?.src === props.image && state.status === 'error')
+  }
+
   function renderPicture() {
     return (
-      <Image {...attrs(styles.picture, sizes[size()], props.status === undefined && props.style)}>
-        <Show when={props.image}>
+      <span {...attrs(styles.picture, sizes[size()], props.status === undefined && props.style)}>
+        <Show keyed when={props.image && !isFailed() ? props.image : undefined}>
           {(image) => {
-            return <Image.Img alt={props.status === undefined ? props.name : ''} src={image()} {...attrs(styles.image)} />
+            return (
+              <img
+                ref={(node) => {
+                  if (node.complete && node.naturalWidth > 0) {
+                    setImageState({ src: image, status: 'loaded' })
+                  }
+                }}
+                alt={props.status === undefined ? props.name : ''}
+                draggable={false}
+                src={image}
+                onError={() => {
+                  setImageState({ src: image, status: 'error' })
+                }}
+                onLoad={() => {
+                  setImageState({ src: image, status: 'loaded' })
+                }}
+                {...attrs(styles.image, !isLoaded() && styles.imageLoading)}
+              />
+            )
           }}
         </Show>
 
-        <Image.Fallback aria-hidden="true" {...attrs(styles.initials)}>
-          {initials(props.name)}
-        </Image.Fallback>
+        <Show when={!isLoaded()}>
+          <span aria-hidden="true" {...attrs(styles.initials)}>
+            {initials(props.name)}
+          </span>
+        </Show>
 
         <Show when={props.online}>
           <span aria-hidden="true" {...attrs(styles.badge, badges[size()])} />
         </Show>
-      </Image>
+      </span>
     )
   }
 
@@ -88,6 +122,11 @@ const styles = create({
     height: '100%',
     objectFit: 'cover',
     width: '100%',
+  },
+  imageLoading: {
+    inset: 0,
+    opacity: 0,
+    position: 'absolute',
   },
   initials: {
     color: color.text,

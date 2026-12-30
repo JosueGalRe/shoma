@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from 'solid-js'
+import { type Accessor, createEffect, createSignal } from 'solid-js'
 
 // The controls at the bottom of what's in front, which the toasts stay over: call the returned factory inside a
 // Component body to get a ref callback whose element's height adds up in a CSS variable as it grows, shrinks, comes
@@ -35,46 +35,51 @@ export function createToastFoot(property: `--${string}`, { slidesIn = false } = 
     }
   }
 
-  return function useToastFootRef(): (element: HTMLElement | null) => void {
+  return function useToastFootRef(active?: Accessor<boolean>): (element: HTMLElement | null) => void {
     const [element, setElement] = createSignal<HTMLElement | null>(null)
 
-    createEffect(element, (node) => {
-      if (!node) {
-        return undefined
-      }
+    createEffect(
+      () => {
+        return active && !active() ? null : element()
+      },
+      (node) => {
+        if (!node) {
+          return undefined
+        }
 
-      const observer =
-        typeof ResizeObserver === 'undefined'
-          ? undefined
-          : new ResizeObserver(() => {
-              heights.set(node, node.offsetHeight)
+        const observer =
+          typeof ResizeObserver === 'undefined'
+            ? undefined
+            : new ResizeObserver(() => {
+                heights.set(node, node.offsetHeight)
 
-              write((isGrowing) => {
-                return isGrowing || node.getAnimations().length > 0
+                write((isGrowing) => {
+                  return isGrowing || node.getAnimations().length > 0
+                })
               })
-            })
 
-      heights.set(node, node.offsetHeight)
+        heights.set(node, node.offsetHeight)
 
-      write((isGrowing) => {
-        return isGrowing && !slidesIn
-      })
-
-      // Its padding too: over an open keyboard that's all that changes
-      observer?.observe(node, { box: 'border-box' })
-
-      return () => {
-        observer?.disconnect()
-        heights.delete(node)
-
-        // After the commit, where the next screen's may take its place
-        queueMicrotask(() => {
-          write(() => {
-            return false
-          })
+        write((isGrowing) => {
+          return isGrowing && !slidesIn
         })
-      }
-    })
+
+        // Its padding too: over an open keyboard that's all that changes
+        observer?.observe(node, { box: 'border-box' })
+
+        return () => {
+          observer?.disconnect()
+          heights.delete(node)
+
+          // After the commit, where the next screen's may take its place
+          queueMicrotask(() => {
+            write(() => {
+              return false
+            })
+          })
+        }
+      },
+    )
 
     return setElement
   }
