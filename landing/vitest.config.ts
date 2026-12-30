@@ -7,6 +7,8 @@ export default defineConfig(
     test: {
       environment: 'jsdom',
       include: ['**/*.test.{ts,tsx}', '**/*-test.{ts,tsx}'],
+      // Kobalte's primitives need the same browser build of Solid as the page.
+      server: { deps: { inline: [/@solid-primitives\//] } },
     },
   }),
 )

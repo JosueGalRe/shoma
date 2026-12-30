@@ -14,13 +14,13 @@ Use `@shoma/ui/fonts.css`: Marcellus for display (40–72px hero), controls and 
 
 ## 4. Spacing and layout
 
-The document scrolls. Limit sections to 1180px and narrow content to 900px, with 16–48px gutters. Allow 88px above anchor targets for navigation. Use a [ratio frame](https://github.com/changeroa/StyleGallery/blob/main/patterns/media-fit/frame.md) for Conduit: scale all 608 × 400 coordinates together. The 320px phone may move below the window; the window itself never reflows.
+The document scrolls. Limit sections to 1180px and narrow content to 900px, with 16–48px gutters. Allow 88px above anchor targets for navigation. Use a [ratio frame](https://github.com/changeroa/StyleGallery/blob/main/patterns/media-fit/frame.md) for Conduit: scale all 608 × 400 coordinates together. The window itself never reflows.
 
-Keep the 70px header fixed. At 860px and below, put the phone 28px below Conduit. At 760px and below, center download metadata, keep at least 20px inside the brackets and fill the column with 48px-high actions. Use 13–15px action labels with tighter tracking on phones.
+Keep the 70px header fixed. The hero phone is 288px wide beside Conduit, with a 28px gap. At 860px and below, place it 28px below Conduit. Both the stacked hero and walkthrough phones cap at 320px. Scale the entire 412 × 877 Loom viewport inside the bezel, omitting the 40px OS status bar. Only the champion grid scrolls inside the phone. At 760px and below, center download metadata, keep at least 20px inside the brackets and fill the column with 48px-high actions. Use 13–15px action labels with tighter tracking on phones.
 
 ## 5. Components
 
-`BracketFrame` has mana and subtle borders. `BrandIcon` carries Sho’ma, platform and source marks. `GoldOrnament` runs horizontally around a label or vertically between columns. `QrCodeSvg` preserves a clear margin. Use `@shoma/ui` buttons, icons, chips and progress steps in Loom’s lobby, queue, ready check and champion selection scenes.
+`BracketFrame` has mana and subtle borders. `BrandIcon` carries Sho’ma, platform and source marks. `GoldOrnament` runs horizontally around a label or vertically between columns. `QrCodeSvg` preserves a clear margin. Loom uses `@shoma/ui` buttons, icons, avatars, switch, search field and champion tiles. The shared `PreviewTopBar` opens party chat. Ready Check dims and disables only its own lobby.
 
 ## 6. Motion and interaction
 

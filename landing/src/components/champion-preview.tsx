@@ -1,169 +1,184 @@
-import { For } from '@solidjs/web'
-import { createSignal } from 'solid-js'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
+import { FadeImage } from '@shoma/ui/fade-image'
 import { Icon } from '@shoma/ui/icon'
+import { IconButton } from '@shoma/ui/icon-button'
+import { text } from '@shoma/ui/text'
+import { TextField } from '@shoma/ui/text-field'
+import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { font } from '@shoma/ui/tokens/font.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
 import { SIM_CHAMPIONS } from '../landing-data'
 
+import { ChampionTimer } from './champion-timer'
+import { PreviewTopBar } from './preview-top-bar'
+import { TeamPreview } from './team-preview'
+
+import type { PhoneScene } from './loom-phone-preview'
+
 interface ChampionPreviewProps {
   readonly initialChampion: string
+  readonly onSceneChange: (scene: PhoneScene) => void
+}
+
+function art(name: string) {
+  return `/preview/${name.toLowerCase().replace(' ', '-')}`
 }
 
 export function ChampionPreview(props: ChampionPreviewProps) {
   const [selection, setSelection] = createSignal<string>()
   const [locked, setLocked] = createSignal(false)
+  const [search, setSearch] = createSignal('')
+  const [position, setPosition] = createSignal('All')
+  const [filters, setFilters] = createSignal(false)
+  const [teams, setTeams] = createSignal(true)
   const champion = () => {
     return selection() ?? props.initialChampion
   }
+  const shown = createMemo(() => {
+    const query = search().trim().toLowerCase()
+
+    return SIM_CHAMPIONS.filter((item) => {
+      return (position() === 'All' || item.lane === position()) && item.name.toLowerCase().includes(query)
+    })
+  })
 
   return (
-    <>
-      <div {...attrs(styles.topBar)}>
-        <span>{locked() ? 'Champion locked' : 'Choose your champion'}</span>
+    <div {...attrs(styles.screen)}>
+      <FadeImage src={`${art(champion())}-splash.webp`} style={styles.splash} />
 
-        <span {...attrs(styles.timer)}>{locked() ? 'Ready' : '24s'}</span>
-      </div>
-
-      <div aria-hidden="true" {...attrs(styles.track)} />
-
-      <div {...attrs(styles.grid)}>
-        <For each={SIM_CHAMPIONS}>
-          {(item) => {
-            const active = () => {
-              return champion() === item.name
-            }
-
-            return (
-              <button
-                aria-pressed={active() ? 'true' : 'false'}
-                type="button"
-                {...attrs(styles.card, active() && styles.selected)}
-                onClick={() => {
-                  setSelection(item.name)
-                  setLocked(false)
-                }}
-              >
-                <Icon name="champion" size={18} style={active() ? styles.activeIcon : styles.icon} />
-
-                <span {...attrs(styles.name)}>{item.name}</span>
-
-                <span {...attrs(styles.role)}>{item.lane}</span>
-              </button>
-            )
-          }}
-        </For>
-      </div>
-
-      <div {...attrs(styles.loadout)}>
-        <span {...attrs(styles.item)}>
-          <Icon name="rune" size={14} />
-
-          <span>Electrocute</span>
-        </span>
-
-        <span {...attrs(styles.item)}>
-          <Icon name="spell" size={14} />
-
-          <span>Flash · Ignite</span>
-        </span>
-      </div>
-
-      <Button
-        disabled={locked()}
-        style={styles.lock}
-        onClick={() => {
-          setLocked(true)
+      <PreviewTopBar
+        onBack={() => {
+          props.onSceneChange('lobby')
         }}
-      >
-        {locked() ? `Locked · ${champion()}` : `Lock in ${champion()}`}
-      </Button>
-    </>
+      />
+
+      <ChampionTimer locked={locked()} />
+
+      <div {...attrs(styles.search)}>
+        <TextField
+          aria-label="Search champions"
+          clearLabel="Clear search"
+          enterkeyhint="search"
+          placeholder={position() === 'All' ? 'Search' : `Search · ${position()}`}
+          style={styles.field}
+          value={search()}
+          onValueChange={setSearch}
+        />
+
+        <IconButton
+          aria-expanded={filters() ? 'true' : 'false'}
+          aria-label="Filter champions by position"
+          size="large"
+          variant={position() === 'All' ? 'default' : 'filled'}
+          onClick={() => {
+            setFilters(!filters())
+          }}
+        >
+          <Icon name="sort" size={32} />
+        </IconButton>
+
+        <Show when={filters()}>
+          <div {...attrs(styles.positions)}>
+            <For each={['All', 'Top', 'Jungle', 'Mid', 'Bot', 'Support']}>
+              {(lane) => {
+                return (
+                  <Button
+                    aria-pressed={lane === position() ? 'true' : 'false'}
+                    size="medium"
+                    style={lane === position() ? styles.active : undefined}
+                    variant="tertiary"
+                    onClick={() => {
+                      setPosition(lane)
+                      setFilters(false)
+                    }}
+                  >
+                    {lane}
+                  </Button>
+                )
+              }}
+            </For>
+          </div>
+        </Show>
+      </div>
+
+      <div {...attrs(styles.scroll, teams() && styles.short)}>
+        <Show when={shown().length === 0}>
+          <p {...attrs(text.body2, styles.empty)}>No champions found</p>
+        </Show>
+
+        <TileGroup
+          aria-label="Champions"
+          style={styles.grid}
+          value={[champion()]}
+          onValueChange={(values) => {
+            if (values[0]) {
+              setSelection(values[0])
+              setLocked(false)
+            }
+          }}
+        >
+          <For each={shown()}>
+            {(item) => {
+              return <Tile image={`${art(item.name)}.webp`} label={item.name} value={item.name} />
+            }}
+          </For>
+        </TileGroup>
+      </div>
+
+      <TeamPreview image={`${art(champion())}.webp`} open={teams()} onOpenChange={setTeams} />
+
+      <div {...attrs(styles.footer)}>
+        <Button
+          aria-label={locked() ? `Locked · ${champion()}` : `Lock in ${champion()}`}
+          disabled={locked()}
+          onClick={() => {
+            setLocked(true)
+          }}
+        >
+          {locked() ? `Locked · ${champion()}` : 'Lock in'}
+        </Button>
+      </div>
+    </div>
   )
 }
 
 const styles = create({
-  activeIcon: { color: '#dcc99a' },
-  card: {
-    alignItems: 'flex-start',
-    backgroundColor: { ':hover': 'rgb(81 148 167 / 14%)', default: 'rgb(9 15 21 / 82%)' },
+  active: { backgroundColor: color.selected, color: color.text },
+  empty: { backgroundColor: color.artLabel, padding: 16, textAlign: 'center' },
+  field: { backgroundColor: color.artLabel, flexGrow: 1 },
+  footer: { backgroundColor: color.background, display: 'grid', paddingBlock: 16, paddingInline: 24 },
+  grid: { display: 'grid', gap: 16, gridTemplateColumns: 'repeat(3, 80px)', justifyContent: 'center' },
+  positions: {
+    backgroundColor: color.sheet,
     borderColor: color.border,
-    borderStyle: 'solid',
     borderWidth: 1,
-    color: color.text,
-    cursor: 'pointer',
+    display: 'grid',
+    gridTemplateColumns: 'repeat(3, 1fr)',
+    insetInline: 24,
+    padding: 8,
+    position: 'absolute',
+    top: 56,
+    zIndex: 1,
+  },
+  screen: {
+    backgroundImage: `linear-gradient(${color.artLabel}, ${color.artScrim} 32%, transparent 52%, ${color.artScrim})`,
     display: 'flex',
     flexDirection: 'column',
-    gap: 4,
-    outlineColor: color.focusRing,
-    outlineOffset: 2,
-    outlineStyle: { ':focus-visible': 'solid', default: 'none' },
-    outlineWidth: 2,
-    padding: 12,
-    textAlign: 'left',
-    transitionDuration: '150ms',
-    transitionProperty: 'background-color, border-color',
+    height: '100%',
   },
-  grid: { display: 'grid', gap: 8, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
-  icon: { color: color.textLabel },
-  item: {
-    alignItems: 'center',
-    color: color.textAction,
-    display: 'inline-flex',
-    fontFamily: font.display,
-    fontSize: '0.6875rem',
-    gap: 6,
-    letterSpacing: '0.06em',
-    textTransform: 'uppercase',
+  scroll: {
+    flexGrow: 1,
+    minHeight: 0,
+    overflowY: 'auto',
+    paddingBlock: 10,
+    scrollPaddingBlock: 10,
+    scrollbarWidth: 'none',
   },
-  loadout: {
-    backgroundColor: 'rgb(9 15 21 / 85%)',
-    borderColor: 'rgb(58 105 119 / 60%)',
-    borderStyle: 'solid',
-    borderWidth: 1,
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: 4,
-    justifyContent: 'space-between',
-    paddingBlock: 8,
-    paddingInline: 12,
-  },
-  lock: { marginTop: 'auto', minHeight: 42, width: '100%' },
-  name: { fontFamily: font.display, fontSize: '0.875rem', letterSpacing: '0.06em', textTransform: 'uppercase' },
-  role: { color: '#c0d3dc', fontFamily: font.body, fontSize: '0.75rem' },
-  selected: {
-    backgroundColor: 'rgb(45 81 92 / 65%)',
-    borderColor: color.tileBorder,
-    boxShadow: 'inset 0 0 18px rgb(205 118 188 / 18%)',
-  },
-  timer: {
-    backgroundColor: color.timerBackground,
-    borderColor: color.border,
-    borderStyle: 'solid',
-    borderWidth: 1,
-    color: color.textAction,
-    flexShrink: 0,
-    fontVariantNumeric: 'tabular-nums',
-    letterSpacing: '0.08em',
-    paddingBlock: 3,
-    paddingInline: 8,
-  },
-  topBar: {
-    alignItems: 'center',
-    display: 'flex',
-    fontFamily: font.display,
-    fontSize: '0.75rem',
-    gap: 4,
-    justifyContent: 'space-between',
-    letterSpacing: '0.1em',
-    textTransform: 'uppercase',
-  },
-  track: {
-    '::before': { backgroundImage: color.timerPick, content: '""', display: 'block', height: '100%', width: '68%' },
-    backgroundColor: color.timerBackground,
-    height: 4,
-  },
+  search: { display: 'flex', flexShrink: 0, gap: 8, marginBottom: 22, paddingInline: 24, position: 'relative' },
+  short: { paddingBlockEnd: 247, scrollPaddingBlockEnd: 247 },
+  splash: { height: '100%', inset: 0, objectFit: 'cover', position: 'absolute', width: '100%', zIndex: -1 },
 })

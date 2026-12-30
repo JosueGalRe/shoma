@@ -1,10 +1,9 @@
-import { Button } from '@shoma/ui/button'
-import { Icon } from '@shoma/ui/icon'
-import { color } from '@shoma/ui/tokens/color.stylex'
-import { font } from '@shoma/ui/tokens/font.stylex'
-import { attrs, create } from '@stylexjs/stylex'
+import { createUniqueId } from 'solid-js'
 
-import { BracketFrame } from './bracket-frame'
+import { Button } from '@shoma/ui/button'
+import { text } from '@shoma/ui/text'
+import { color } from '@shoma/ui/tokens/color.stylex'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
 
 import type { PhoneScene } from './loom-phone-preview'
 
@@ -13,37 +12,71 @@ interface ReadyCheckPreviewProps {
 }
 
 export function ReadyCheckPreview(props: ReadyCheckPreviewProps) {
+  const gradient = createUniqueId()
+
+  // Keep the decision local: a portalled AlertDialog would lock the landing page and the other phone.
   return (
-    <BracketFrame style={styles.modal}>
-      <div {...attrs(styles.ring)}>
-        <svg aria-hidden="true" height={116} viewBox="0 0 116 116" width={116}>
-          <circle cx={58} cy={58} fill="none" r={50} stroke="rgb(201 222 228 / 20%)" stroke-width={4} />
+    <div {...attrs(styles.overlay)}>
+      <div aria-label="Match found" role="group" {...attrs(styles.modal)}>
+        <span aria-hidden="true" {...attrs(styles.corner, styles.topLeft)} />
 
-          <circle
-            cx={58}
-            cy={58}
-            fill="none"
-            r={50}
-            stroke="currentColor"
-            stroke-dasharray="244 314"
-            stroke-linecap="round"
-            stroke-width={4}
-            transform="rotate(-90 58 58)"
-          />
-        </svg>
+        <span aria-hidden="true" {...attrs(styles.corner, styles.topRight)} />
 
-        <div {...attrs(styles.ringInner)}>
-          <Icon name="dashboard" size={18} style={styles.icon} />
+        <span aria-hidden="true" {...attrs(styles.corner, styles.bottomLeft)} />
+
+        <span aria-hidden="true" {...attrs(styles.corner, styles.bottomRight)} />
+
+        <div {...attrs(text.marcellus16, styles.ring)}>
+          <svg aria-hidden="true" viewBox="0 0 173 173" {...attrs(styles.arcs)}>
+            <defs>
+              <linearGradient id={gradient} x1="0" x2="0" y1="0.46" y2="0.65">
+                <stop offset="0" stop-color="#74a9b9" />
+
+                <stop offset="1" stop-color="#fff" />
+              </linearGradient>
+            </defs>
+
+            <circle
+              cx={86.5}
+              cy={86.5}
+              fill="none"
+              pathLength={100}
+              r={82.37}
+              stroke="#fff"
+              stroke-width={8.26}
+              {...attrs(styles.arc)}
+            />
+
+            <circle
+              cx={86.5}
+              cy={86.5}
+              fill="none"
+              pathLength={100}
+              r={82.37}
+              stroke={`url(#${gradient})`}
+              stroke-width={6.26}
+              {...attrs(styles.arc)}
+            />
+          </svg>
+
+          <img alt="" height={40} src="/preview/rift.webp" width={40} />
 
           <span>Match found</span>
         </div>
-      </div>
 
-      <span {...attrs(styles.meta)}>Summoner’s Rift · Ranked Solo/Duo · 5v5</span>
+        <div {...attrs(text.marcellus11, styles.details)}>
+          <span>Summoner’s Rift</span>
 
-      <div {...attrs(styles.buttons)}>
+          <span aria-hidden="true" {...attrs(styles.dot)} />
+
+          <span>Ranked Solo/Duo</span>
+
+          <span aria-hidden="true" {...attrs(styles.dot)} />
+
+          <span>5vs5</span>
+        </div>
+
         <Button
-          style={styles.button}
           onClick={() => {
             props.onSceneChange('champ-select')
           }}
@@ -52,7 +85,6 @@ export function ReadyCheckPreview(props: ReadyCheckPreviewProps) {
         </Button>
 
         <Button
-          style={styles.button}
           variant="secondary"
           onClick={() => {
             props.onSceneChange('lobby')
@@ -61,39 +93,76 @@ export function ReadyCheckPreview(props: ReadyCheckPreviewProps) {
           Decline
         </Button>
       </div>
-    </BracketFrame>
+    </div>
   )
 }
 
+const drain = keyframes({
+  from: { strokeDashoffset: 0 },
+  to: { strokeDashoffset: 100 },
+})
+
 const styles = create({
-  button: { minHeight: 42, width: '100%' },
-  buttons: { display: 'flex', flexDirection: 'column', gap: 8, width: '100%' },
-  icon: { color: '#dcc99a' },
-  meta: { color: '#d4e4e9', letterSpacing: '0.1em', textAlign: 'center' },
-  modal: {
-    alignItems: 'center',
-    backgroundImage: 'linear-gradient(180deg, rgb(45 81 92 / 78%), rgb(5 16 25 / 92%) 72%)',
-    borderImageSource: `linear-gradient(${color.focusRing}, #36c8f3)`,
-    borderWidth: 1.5,
-    display: 'flex',
-    flexDirection: 'column',
-    fontFamily: font.display,
-    fontSize: '0.625rem',
-    gap: 14,
-    paddingBlock: 18,
-    paddingInline: 16,
-    textTransform: 'uppercase',
-    width: '100%',
+  arc: {
+    animationDelay: '-1.3s',
+    animationDuration: '10.733s',
+    animationIterationCount: 'infinite',
+    animationName: drain,
+    animationPlayState: { '@media (prefers-reduced-motion: reduce)': 'paused', default: 'running' },
+    animationTimingFunction: 'linear',
+    strokeDasharray: 100,
+    strokeDashoffset: 12,
   },
-  ring: { position: 'relative' },
-  ringInner: {
+  arcs: { inset: 0, position: 'absolute' },
+  bottomLeft: { borderBottomWidth: 2, borderLeftWidth: 2, bottom: 8, height: 48, left: 8 },
+  bottomRight: { borderBottomWidth: 2, borderRightWidth: 2, bottom: 8, height: 48, right: 8 },
+  corner: { borderColor: color.text, pointerEvents: 'none', position: 'absolute', width: 36 },
+  details: {
     alignItems: 'center',
     display: 'flex',
+    gap: 12,
+    justifyContent: 'center',
+    letterSpacing: '0.06em',
+  },
+  dot: { backgroundColor: 'currentColor', borderRadius: '50%', height: 4, width: 4 },
+  modal: {
+    backgroundImage: `linear-gradient(rgb(45 81 92 / 70%), rgb(5 16 25 / 70%) 69%),
+      linear-gradient(rgb(255 255 255 / 25%), rgb(255 255 255 / 25%)), url("/preview/ready-check.webp")`,
+    backgroundPosition: 'center',
+    backgroundSize: 'cover',
+    borderImageSlice: 1,
+    borderImageSource: `linear-gradient(${color.focusRing}, #36c8f3)`,
+    borderWidth: 2,
+    display: 'flex',
     flexDirection: 'column',
-    gap: 4,
+    gap: 16,
+    paddingBottom: 24,
+    paddingInline: 16,
+    paddingTop: 16,
+    position: 'relative',
+    textTransform: 'uppercase',
+    width: 356,
+  },
+  overlay: {
+    alignItems: 'center',
+    backgroundColor: color.overlay,
+    display: 'flex',
     inset: 0,
     justifyContent: 'center',
-    letterSpacing: '0.08em',
     position: 'absolute',
+    zIndex: 2,
   },
+  ring: {
+    alignItems: 'center',
+    alignSelf: 'center',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 8,
+    height: 173,
+    justifyContent: 'center',
+    position: 'relative',
+    width: 173,
+  },
+  topLeft: { borderLeftWidth: 2, borderTopWidth: 2, height: 28, left: 8, top: 8 },
+  topRight: { borderRightWidth: 2, borderTopWidth: 2, height: 28, right: 8, top: 8 },
 })

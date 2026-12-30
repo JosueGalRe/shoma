@@ -89,8 +89,16 @@ export const RIOT_DISCLAIMER =
   'Sho’ma isn’t endorsed by Riot Games and doesn’t reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc.'
 
 export const SIM_CHAMPIONS = [
-  { lane: 'Mid', name: 'Ahri' },
+  { lane: 'Jungle', name: 'Vi' },
   { lane: 'Bot', name: 'Jinx' },
+  { lane: 'Mid', name: 'Hwei' },
+  { lane: 'Mid', name: 'Zed' },
+  { lane: 'Support', name: 'Morgana' },
+  { lane: 'Mid', name: 'Ahri' },
+  { lane: 'Bot', name: 'Ashe' },
   { lane: 'Jungle', name: 'Lee Sin' },
   { lane: 'Support', name: 'Thresh' },
+  { lane: 'Top', name: 'Garen' },
+  { lane: 'Support', name: 'Blitzcrank' },
+  { lane: 'Jungle', name: 'Viego' },
 ] as const

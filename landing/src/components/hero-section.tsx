@@ -82,6 +82,7 @@ export function HeroSection(props: HeroSectionProps) {
           <ConduitWindowPreview style={styles.desktop} />
 
           <LoomPhonePreview
+            initialChampion="Jinx"
             scene={scene()}
             style={styles.phone}
             onSceneChange={(next) => {
@@ -132,10 +133,7 @@ const styles = create({
   note: { alignItems: 'center', display: 'inline-flex', gap: 6, justifyContent: 'center' },
   ornament: { maxWidth: 520 },
   phone: {
-    marginLeft: { default: -20, [stacked]: 0 },
-    transform: { default: 'translateY(18px)', [stacked]: 'none' },
-    width: { default: 320, [stacked]: '100%' },
-    zIndex: 1,
+    maxWidth: { default: 288, [stacked]: 320 },
   },
   platforms: {
     alignItems: 'center',
@@ -152,8 +150,8 @@ const styles = create({
   stage: {
     alignItems: 'center',
     display: 'grid',
-    gap: { default: 0, [stacked]: 28 },
-    gridTemplateColumns: { default: 'minmax(0, 608px) 300px', [stacked]: 'minmax(0, 1fr)' },
+    gap: 28,
+    gridTemplateColumns: { default: 'minmax(0, 608px) 288px', [stacked]: 'minmax(0, 1fr)' },
     justifyContent: 'center',
     justifyItems: { default: 'start', [stacked]: 'center' },
     marginTop: 'clamp(32px, 5vw, 72px)',

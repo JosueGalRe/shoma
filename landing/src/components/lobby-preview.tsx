@@ -1,173 +1,208 @@
 import { For, Show } from '@solidjs/web'
+import { createSignal } from 'solid-js'
 
+import { Avatar } from '@shoma/ui/avatar'
 import { Button } from '@shoma/ui/button'
-import { Chip } from '@shoma/ui/chip'
+import { EmptySlot } from '@shoma/ui/empty-slot'
 import { Icon } from '@shoma/ui/icon'
-import { Stepper } from '@shoma/ui/stepper'
+import { ScreenBackground } from '@shoma/ui/screen-background'
+import { Switch } from '@shoma/ui/switch'
+import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { font } from '@shoma/ui/tokens/font.stylex'
 import { attrs, create } from '@stylexjs/stylex'
+
+import { PreviewTopBar } from './preview-top-bar'
+import { QueuePreview } from './queue-preview'
 
 import type { PhoneScene } from './loom-phone-preview'
 
 interface LobbyPreviewProps {
   readonly onSceneChange: (scene: PhoneScene) => void
-  readonly queued: boolean
+  readonly scene: PhoneScene
 }
 
-const party = [
-  { icon: 'position-middle', name: 'JosueGalRe', roles: 'Mid · Top · Party Leader' },
-  { icon: 'position-jungle', name: 'Kira', roles: 'Jungle · Fill · Ready' },
+const roles = [
+  { icon: 'position-middle', name: 'Mid' },
+  { icon: 'position-top', name: 'Top' },
+  { icon: 'position-jungle', name: 'Jungle' },
+  { icon: 'position-bottom', name: 'Bot' },
+  { icon: 'position-support', name: 'Support' },
 ] as const
 
 export function LobbyPreview(props: LobbyPreviewProps) {
-  return (
-    <>
-      <div {...attrs(styles.topBar)}>
-        <span {...attrs(styles.wordmark)}>Sho’ma</span>
+  const [open, setOpen] = createSignal(false)
+  const [invited, setInvited] = createSignal(false)
+  const [positions, setPositions] = createSignal([0, 1])
+  const queued = () => {
+    return props.scene === 'queue'
+  }
+  const covered = () => {
+    return props.scene === 'match-found'
+  }
 
-        <Chip style={styles.chip}>{props.queued ? 'In queue' : 'Connected'}</Chip>
+  function back() {
+    props.onSceneChange('lobby')
+  }
+
+  return (
+    <div aria-hidden={covered() ? 'true' : undefined} inert={covered()} {...attrs(styles.screen)}>
+      <ScreenBackground image="/preview/lobby.webp" />
+
+      <PreviewTopBar onBack={queued() ? back : undefined} />
+
+      <div {...attrs(text.heading2, styles.title)}>
+        <img alt="" height={40} src="/preview/rift.webp" width={40} />
+
+        <span>• S.R • Ranked Solo/Duo</span>
       </div>
 
-      <Show
-        when={!props.queued}
-        fallback={
-          <div {...attrs(styles.queue)}>
-            <span {...attrs(styles.kicker)}>Ranked Solo/Duo</span>
-
-            <span {...attrs(styles.clock)}>00:42</span>
-
-            <span {...attrs(styles.estimate)}>Estimated 01:30 · Finding match</span>
-          </div>
-        }
-      >
-        <div {...attrs(styles.mode)}>
-          <span {...attrs(styles.kicker)}>Summoner’s Rift · 5v5</span>
-
-          <span {...attrs(styles.title)}>Ranked Solo/Duo</span>
-        </div>
-
+      <div {...attrs(styles.pillar)}>
         <div {...attrs(styles.party)}>
-          <For each={party}>
-            {(player, index) => {
-              return (
-                <div {...attrs(styles.row, index() === 0 && styles.leader)}>
-                  <span {...attrs(styles.badge)}>
-                    <Icon name={player.icon} size={16} />
-                  </span>
+          <div {...attrs(styles.leader)}>
+            <Avatar image="/preview/leader.webp" name="Solecito" size="large" />
 
-                  <div {...attrs(styles.player)}>
-                    <span {...attrs(styles.name)}>{player.name}</span>
-
-                    <span {...attrs(styles.roles)}>{player.roles}</span>
-                  </div>
-                </div>
-              )
-            }}
-          </For>
-
-          <div {...attrs(styles.row, styles.invite)}>
-            <Icon name="add" size={15} />
-
-            <span>Invite a friend from Social</span>
+            <Icon name="crown" size={14} style={styles.crown} />
           </div>
-        </div>
-      </Show>
 
-      <div {...attrs(styles.actions)}>
-        <Stepper aria-label="Session progress" step={props.queued ? 2 : 1} steps={3} />
+          <Avatar image="/preview/player.webp" name="JosueGalRe" size="large" />
 
-        <Show
-          when={props.queued}
-          fallback={
-            <Button
-              style={styles.button}
+          <Show when={!queued()} fallback={<span {...attrs(styles.closedSlot)} />}>
+            <EmptySlot
+              aria-label={invited() ? 'Cancel invitation' : 'Invite a friend'}
+              aria-pressed={invited() ? 'true' : 'false'}
+              icon={<Icon name={invited() ? 'checkmark' : 'add'} />}
+              variant="friend"
               onClick={() => {
-                props.onSceneChange('queue')
+                setInvited(!invited())
               }}
-            >
-              Find match
-            </Button>
-          }
-        >
-          <Button disabled style={styles.button}>
-            In queue
-          </Button>
+            />
+          </Show>
+        </div>
 
-          <Button
-            style={styles.button}
-            variant="secondary"
-            onClick={() => {
-              props.onSceneChange('lobby')
-            }}
-          >
-            Quit
-          </Button>
+        <span {...attrs(text.body1)}>JosueGalRe</span>
+
+        <span {...attrs(text.body2, styles.tag)}>#LAN</span>
+
+        <Show when={!queued()} fallback={<QueuePreview />}>
+          <div aria-hidden="true" {...attrs(styles.tokens)}>
+            <span {...attrs(styles.token)} />
+
+            <span {...attrs(styles.token)} />
+
+            <span {...attrs(styles.token)} />
+          </div>
+
+          <div {...attrs(styles.roles)}>
+            <For each={['Primary', 'Secondary']}>
+              {(priority, index) => {
+                const role = () => {
+                  return roles[positions()[index()]]
+                }
+
+                return (
+                  <button
+                    aria-label={`${priority} role: ${role().name}`}
+                    type="button"
+                    {...attrs(styles.role)}
+                    onClick={() => {
+                      const next = [...positions()]
+
+                      do {
+                        next[index()] = (next[index()] + 1) % roles.length
+                      } while (next[0] === next[1])
+                      setPositions(next)
+                    }}
+                  >
+                    <span {...attrs(styles.tile)}>
+                      <Icon name={role().icon} size={32} />
+                    </span>
+                  </button>
+                )
+              }}
+            </For>
+          </div>
+
+          <div {...attrs(text.marcellus11, styles.privacy)}>
+            <Switch aria-label="Open party" checked={open()} icon={<Icon name="group" size={14} />} onCheckedChange={setOpen} />
+
+            <span>{open() ? 'Open party' : 'Closed party'}</span>
+          </div>
         </Show>
       </div>
-    </>
+
+      <div {...attrs(styles.footer)}>
+        <Show when={queued()}>
+          <Button disabled>In queue</Button>
+        </Show>
+
+        <Button
+          variant={queued() ? 'secondary' : 'primary'}
+          onClick={() => {
+            props.onSceneChange(queued() ? 'lobby' : 'queue')
+          }}
+        >
+          {queued() ? 'Quit' : 'Find match'}
+        </Button>
+      </div>
+    </div>
   )
 }
 
 const styles = create({
-  actions: { display: 'flex', flexDirection: 'column', gap: 10, marginTop: 'auto' },
-  badge: {
-    alignItems: 'center',
-    backgroundColor: 'rgb(45 81 92 / 40%)',
-    color: '#dcc99a',
-    display: 'inline-flex',
-    flexShrink: 0,
-    height: 30,
-    justifyContent: 'center',
-    width: 30,
-  },
-  button: { minHeight: 42, width: '100%' },
-  chip: { fontSize: '0.6875rem', height: 24, paddingInline: 8 },
-  clock: {
-    fontFamily: font.display,
-    fontSize: '2.5rem',
-    fontVariantNumeric: 'tabular-nums',
-    letterSpacing: '0.08em',
-    lineHeight: 1,
-  },
-  estimate: { color: '#c0d3dc', fontFamily: font.body, fontSize: '0.8125rem' },
-  invite: {
-    backgroundColor: 'transparent',
-    borderColor: 'rgb(58 105 119 / 45%)',
-    borderStyle: 'dashed',
-    color: color.textLabel,
-    fontFamily: font.display,
-    fontSize: '0.75rem',
-    gap: 8,
-    letterSpacing: '0.06em',
-    textTransform: 'uppercase',
-  },
-  kicker: {
-    color: '#dcc99a',
-    fontFamily: font.display,
-    fontSize: '0.6875rem',
-    letterSpacing: '0.14em',
-    textTransform: 'uppercase',
-  },
-  leader: { borderColor: color.borderStrong },
-  mode: { display: 'flex', flexDirection: 'column', gap: 3, paddingTop: 4 },
-  name: { fontFamily: font.display, fontSize: '0.8125rem', letterSpacing: '0.04em' },
-  party: { display: 'flex', flexDirection: 'column', gap: 8 },
-  player: { display: 'flex', flexDirection: 'column', gap: 2 },
-  queue: { alignItems: 'center', display: 'flex', flexDirection: 'column', gap: 10, marginBlock: 'auto', paddingBlock: 28 },
-  roles: { color: '#c0d3dc', fontFamily: font.body, fontSize: '0.75rem' },
-  row: {
-    alignItems: 'center',
-    backgroundColor: 'rgb(9 15 21 / 82%)',
-    borderColor: 'rgb(58 105 119 / 55%)',
-    borderStyle: 'solid',
-    borderWidth: 1,
+  closedSlot: { borderColor: color.primary, borderRadius: '50%', borderWidth: 1, height: 80, width: 80 },
+  crown: { color: color.leader, left: 33, position: 'absolute', top: 89 },
+  footer: {
+    backgroundColor: color.background,
     display: 'flex',
+    flexDirection: 'column',
     gap: 10,
-    paddingBlock: 9,
-    paddingInline: 11,
+    paddingBlock: 16,
+    paddingInline: 24,
   },
-  title: { fontFamily: font.display, fontSize: '1.25rem', letterSpacing: '0.04em' },
-  topBar: { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: 4, justifyContent: 'space-between' },
-  wordmark: { color: color.brand, fontFamily: font.display, fontSize: '1.125rem', lineHeight: 1 },
+  leader: { position: 'relative' },
+  party: { display: 'flex', flexShrink: 0, gap: 42, marginBottom: 8, marginTop: -40, width: 'max-content' },
+  pillar: {
+    alignItems: 'center',
+    alignSelf: 'center',
+    backgroundColor: color.panel,
+    borderTopLeftRadius: 999,
+    borderTopRightRadius: 999,
+    display: 'flex',
+    flexDirection: 'column',
+    flexGrow: 1,
+    marginTop: 125,
+    width: 252,
+  },
+  privacy: {
+    alignItems: 'center',
+    color: color.textLabel,
+    display: 'flex',
+    gap: 8,
+    marginTop: 40,
+    textTransform: 'uppercase',
+    width: 144,
+  },
+  role: {
+    backgroundColor: { ':active': color.pressed, default: color.sheet },
+    cursor: 'pointer',
+    padding: 8,
+    transitionDuration: '150ms',
+    transitionProperty: 'background-color',
+  },
+  roles: { display: 'flex', gap: 16, marginTop: 16 },
+  screen: { display: 'flex', flexDirection: 'column', height: '100%' },
+  tag: { color: color.textSecondary },
+  tile: {
+    alignItems: 'center',
+    borderColor: color.tileBorder,
+    borderWidth: 2,
+    color: color.primary,
+    display: 'flex',
+    height: 80,
+    justifyContent: 'center',
+    width: 80,
+  },
+  title: { alignItems: 'center', display: 'flex', gap: 8, letterSpacing: '0.06em', paddingInline: 24 },
+  token: { borderColor: color.primary, borderRadius: '50%', borderStyle: 'dashed', borderWidth: 1, height: 40, width: 40 },
+  tokens: { display: 'flex', gap: 19, marginTop: 85 },
 })

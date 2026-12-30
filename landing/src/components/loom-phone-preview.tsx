@@ -1,4 +1,4 @@
-import { Match, Switch } from '@solidjs/web'
+import { Show } from '@solidjs/web'
 
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
@@ -21,20 +21,23 @@ export interface LoomPhonePreviewProps {
 export function LoomPhonePreview(props: LoomPhonePreviewProps) {
   return (
     <div aria-label="Loom phone preview" role="group" {...attrs(styles.device, props.style)}>
-      <div {...attrs(styles.screen)}>
-        <Switch>
-          <Match when={props.scene === 'match-found'}>
-            <ReadyCheckPreview onSceneChange={props.onSceneChange} />
-          </Match>
+      <div {...attrs(styles.viewport)}>
+        <div {...attrs(styles.screen)}>
+          <Show
+            when={props.scene === 'champ-select'}
+            fallback={
+              <>
+                <LobbyPreview scene={props.scene} onSceneChange={props.onSceneChange} />
 
-          <Match when={props.scene === 'champ-select'}>
-            <ChampionPreview initialChampion={props.initialChampion ?? 'Ahri'} />
-          </Match>
-
-          <Match when={props.scene === 'queue' || props.scene === 'lobby'}>
-            <LobbyPreview queued={props.scene === 'queue'} onSceneChange={props.onSceneChange} />
-          </Match>
-        </Switch>
+                <Show when={props.scene === 'match-found'}>
+                  <ReadyCheckPreview onSceneChange={props.onSceneChange} />
+                </Show>
+              </>
+            }
+          >
+            <ChampionPreview initialChampion={props.initialChampion ?? 'Ahri'} onSceneChange={props.onSceneChange} />
+          </Show>
+        </div>
       </div>
     </div>
   )
@@ -74,24 +77,21 @@ const styles = create({
     paddingInline: 8,
     width: '100%',
   },
+  // Scale all Loom controls together. The Figma's 40px Android status bar belongs to the OS.
   screen: {
+    height: 877,
+    position: 'absolute',
+    transform: 'scale(tan(atan2(100cqw, 412px)))',
+    transformOrigin: 'top left',
+    width: 412,
+  },
+  viewport: {
+    aspectRatio: '412 / 877',
     backgroundColor: color.background,
-    backgroundImage: `radial-gradient(ellipse at top, rgb(129 190 251 / 12%), transparent 55%),
-      linear-gradient(transparent 72%, rgb(2 13 24 / 70%)),
-      linear-gradient(${color.artScrim}, rgb(7 12 17 / 88%) 88%), url("/backgrounds/dashboard.webp")`,
-    backgroundPosition: 'center top',
-    backgroundSize: 'cover',
-    borderColor: 'rgb(58 105 119 / 45%)',
     borderRadius: 20,
-    borderStyle: 'solid',
-    borderWidth: 1,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 14,
-    justifyContent: 'center',
-    minHeight: 416,
-    overflowWrap: 'anywhere',
-    paddingBlock: 16,
-    paddingInline: 14,
+    containerType: 'inline-size',
+    overflow: 'clip',
+    position: 'relative',
+    width: '100%',
   },
 })

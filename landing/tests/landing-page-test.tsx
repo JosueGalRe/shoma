@@ -46,6 +46,38 @@ it('changes only the walkthrough phone when a chapter is selected', () => {
   expect(screen.getByRole('button', { name: 'Accept' })).toBeDefined()
 })
 
+it('replays the hero ready check independently of the walkthrough and Conduit', () => {
+  const hero = within(screen.getByRole('region', { name: /The League client/ }))
+  const desktop = within(hero.getByRole('group', { name: 'Conduit desktop preview' }))
+  const phone = within(hero.getByRole('group', { name: 'Loom phone preview' }))
+
+  fireEvent.click(desktop.getByRole('button', { name: 'Settings' }))
+  flush()
+
+  for (const name of ['Decline', 'Find match', 'Accept']) {
+    fireEvent.click(phone.getByRole('button', { name }))
+    flush()
+  }
+
+  expect(phone.getByRole('button', { name: 'Lock in Jinx' })).toBeDefined()
+  expect(desktop.getByRole('button', { expanded: true, name: 'Settings' })).toBeDefined()
+  expect(screen.getByRole('tab', { name: /Lobby/, selected: true })).toBeDefined()
+})
+
+it('returns to the lobby chapter when backing out of the walkthrough pick', () => {
+  const phone = within(screen.getByRole('tabpanel'))
+
+  fireEvent.click(screen.getByRole('tab', { name: /Ready Check/ }))
+  flush()
+  fireEvent.click(phone.getByRole('button', { name: 'Accept' }))
+  flush()
+  expect(screen.getByRole('tab', { name: /Champ Select/, selected: true })).toBeDefined()
+  fireEvent.click(phone.getByRole('button', { name: 'Back to lobby' }))
+  flush()
+  expect(screen.getByRole('tab', { name: /Lobby/, selected: true })).toBeDefined()
+  expect(phone.getByRole('button', { name: 'Find match' })).toBeDefined()
+})
+
 it('moves the active chapter when the phone starts matchmaking', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Find match' }))
   flush()
