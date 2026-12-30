@@ -12,7 +12,6 @@ coverage
 # Playwright/generated test output
 test-results/
 playwright-report/
-apps/web-next/test-results/
 
 # OpenCode internal state
 .omo/
