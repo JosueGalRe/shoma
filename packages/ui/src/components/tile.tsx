@@ -11,7 +11,7 @@ import { color } from '../tokens/color.stylex'
 import { FadeImage } from './fade-image'
 import { TileInfo } from './tile-info'
 
-import type { TileInfoProps } from './tile-info'
+import type { TileInfoOptions } from './tile-info'
 import type { StyleXStyles } from '@stylexjs/stylex'
 
 export interface TileGroupProps {
@@ -75,7 +75,7 @@ export function TileGroup(props: TileGroupProps) {
   )
 }
 
-export type TileProps = TileInfoProps & {
+export type TileProps = TileInfoOptions & {
   disabled?: boolean
   // Treat an image that fails to load like an empty image
   fallbackToLabel?: boolean

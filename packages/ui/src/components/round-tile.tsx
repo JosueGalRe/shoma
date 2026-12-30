@@ -9,10 +9,10 @@ import { color } from '../tokens/color.stylex'
 import { FadeImage } from './fade-image'
 import { TileInfo } from './tile-info'
 
-import type { TileInfoProps } from './tile-info'
+import type { TileInfoOptions } from './tile-info'
 import type { StyleXStyles } from '@stylexjs/stylex'
 
-export type RoundTileProps = TileInfoProps & {
+export type RoundTileProps = TileInfoOptions & {
   disabled?: boolean
   // The art's URL, or the art itself (e.g. an inline SVG, which stays sharp at any size)
   image: JSX.Element | string

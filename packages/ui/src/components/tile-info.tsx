@@ -5,12 +5,18 @@ import { color } from '../tokens/color.stylex'
 import type { StyleXStyles } from '@stylexjs/stylex'
 
 // The optional info badge of Tile and RoundTile: both take either both props or neither
-export type TileInfoProps =
+export type TileInfoOptions =
   | { infoLabel: string; onInfoClick: (event: MouseEvent) => void }
   | { infoLabel?: never; onInfoClick?: never }
 
+interface TileInfoProps {
+  label: string
+  onClick: (event: MouseEvent) => void
+  style: StyleXStyles
+}
+
 // Figma "info": a shimmer-500 dot with a mana-50 outline and "i", a button of its own beside the tile's toggle
-export function TileInfo(props: { label: string; onClick: (event: MouseEvent) => void; style: StyleXStyles }) {
+export function TileInfo(props: TileInfoProps) {
   return (
     <button
       aria-label={props.label}
