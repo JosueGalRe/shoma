@@ -1,8 +1,9 @@
-import { clientsClaim } from 'workbox-core'
+/// <reference lib="webworker" />
+
 import { ExpirationPlugin } from 'workbox-expiration'
-import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching'
+import { createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
 import { registerRoute } from 'workbox-routing'
-import { CacheFirst, NetworkFirst } from 'workbox-strategies'
+import { CacheFirst, NetworkFirst, StaleWhileRevalidate } from 'workbox-strategies'
 
 interface PushPayload {
   body?: string
@@ -11,21 +12,8 @@ interface PushPayload {
   title?: string
 }
 
-interface WindowClientLike {
-  focus: () => Promise<unknown>
-  url: string
-}
-
-interface PwaServiceWorkerGlobalScope extends EventTarget {
+declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: { revision: string | null; url: string }[]
-  clients: {
-    matchAll: (options: { includeUncontrolled: boolean; type: 'window' }) => Promise<WindowClientLike[]>
-    openWindow: (url: string) => Promise<unknown>
-  }
-  registration: {
-    showNotification: (title: string, options?: NotificationOptions) => Promise<void>
-  }
-  skipWaiting: () => void
 }
 
 function isPushPayload(value: unknown): value is PushPayload {
@@ -46,64 +34,41 @@ function isPushPayload(value: unknown): value is PushPayload {
   )
 }
 
-function hasJsonData(value: unknown): value is { json: () => unknown } {
-  return typeof value === 'object' && value !== null && typeof Reflect.get(value, 'json') === 'function'
-}
-
-function isPushEventLike(event: Event): event is Event & {
-  data: { json: () => unknown }
-  waitUntil: (promise: Promise<unknown>) => void
-} {
-  return typeof Reflect.get(event, 'waitUntil') === 'function' && hasJsonData(Reflect.get(event, 'data'))
-}
-
-function hasNotification(value: unknown): value is { close: () => void } {
-  return typeof value === 'object' && value !== null && typeof Reflect.get(value, 'close') === 'function'
-}
-
-function isNotificationClickEventLike(event: Event): event is Event & {
-  notification: { close: () => void }
-  waitUntil: (promise: Promise<unknown>) => void
-} {
-  return typeof Reflect.get(event, 'waitUntil') === 'function' && hasNotification(Reflect.get(event, 'notification'))
-}
-
-declare const self: PwaServiceWorkerGlobalScope
-
 precacheAndRoute(self.__WB_MANIFEST) // eslint-disable-line no-underscore-dangle
-cleanupOutdatedCaches()
-clientsClaim()
-self.skipWaiting()
 
-// Runtime caches are versioned so a poisoned legacy cache (e.g. the old 'mimic-game-assets')
-// Never survives a deploy; anything outside the keep list is deleted on activate.
-const RUNTIME_CACHES = new Set(['shoma-game-assets-v2', 'shoma-game-data-v1'])
+registerRoute(({ request, sameOrigin, url }) => {
+  return sameOrigin && request.mode === 'navigate' && url.pathname === '/'
+}, createHandlerBoundToURL('/index.html'))
 
-function hasWaitUntil(event: Event): event is Event & { waitUntil: (promise: Promise<unknown>) => void } {
-  return typeof Reflect.get(event, 'waitUntil') === 'function'
-}
+// Keep the old precache available to open documents until a tab accepts the update.
+self.addEventListener('message', (event) => {
+  const data: unknown = event.data
+
+  if (typeof data === 'object' && data !== null && 'type' in data && data.type === 'SKIP_WAITING') {
+    event.waitUntil(self.skipWaiting())
+  }
+})
+
+const OBSOLETE_CACHES = new Set(['mimic-game-assets', 'mimic-game-data', 'shoma-game-assets-v1'])
 
 self.addEventListener('activate', (event) => {
-  if (!hasWaitUntil(event)) {
-    return
-  }
-
   event.waitUntil(
     caches.keys().then((names) => {
       return Promise.all(
         names.flatMap((name) => {
-          return RUNTIME_CACHES.has(name) || name.startsWith('workbox-precache') ? [] : [caches.delete(name)]
+          return OBSOLETE_CACHES.has(name) ? [caches.delete(name)] : []
         }),
       )
     }),
   )
 })
 
-// Ddragon JSON data (versions, champions, runes) goes network-first so fresh data wins and a
-// Poisoned or stale cache entries self-heal. Immutable images below stay cache-first.
 registerRoute(
   ({ url }) => {
-    return url.hostname === 'ddragon.leagueoflegends.com' && url.pathname.includes('/data/')
+    return (
+      url.hostname === 'ddragon.leagueoflegends.com' &&
+      (url.pathname === '/api/versions.json' || url.pathname.includes('/data/'))
+    )
   },
   new NetworkFirst({
     cacheName: 'shoma-game-data-v1',
@@ -118,10 +83,22 @@ registerRoute(
 
 registerRoute(
   ({ request, url }) => {
+    return request.destination === 'image' && url.hostname === 'api.shoma.lol' && url.pathname.startsWith('/cdragon/latest/')
+  },
+  new StaleWhileRevalidate({
+    cacheName: 'shoma-latest-art-v1',
+    plugins: [new ExpirationPlugin({ maxEntries: 1000 })],
+  }),
+)
+
+registerRoute(
+  ({ request, url }) => {
     return (
       request.destination === 'image' &&
       (url.hostname === 'ddragon.leagueoflegends.com' ||
-        (url.hostname === 'api.shoma.lol' && url.pathname.startsWith('/cdragon/')))
+        (url.hostname === 'api.shoma.lol' &&
+          url.pathname.startsWith('/cdragon/') &&
+          !url.pathname.startsWith('/cdragon/latest/')))
     )
   },
   new CacheFirst({
@@ -135,18 +112,21 @@ registerRoute(
   }),
 )
 
-self.addEventListener('push', (event) => {
-  if (!isPushEventLike(event)) {
-    return
+function readPush(data: PushMessageData): PushPayload {
+  try {
+    const payload: unknown = data.json()
+
+    return isPushPayload(payload) ? payload : {}
+  } catch {
+    return { body: data.text() }
   }
+}
 
-  const payloadValue = event.data.json()
-  const payload = isPushPayload(payloadValue) ? payloadValue : undefined
-
-  const title = payload?.title ?? 'Mimic'
+self.addEventListener('push', (event) => {
+  const payload = event.data && readPush(event.data)
 
   event.waitUntil(
-    self.registration.showNotification(title, {
+    self.registration.showNotification(payload?.title ?? "Sho'ma", {
       body: payload?.body ?? '',
       icon: payload?.icon ?? '/icon-192.svg',
       tag: payload?.tag,
@@ -155,23 +135,19 @@ self.addEventListener('push', (event) => {
 })
 
 self.addEventListener('notificationclick', (event) => {
-  if (!isNotificationClickEventLike(event)) {
-    return
-  }
-
   event.notification.close()
 
   event.waitUntil(focusOrOpenWindow())
 })
 
-// The last used window with a session, since a second one would start over; a new one if there is none to focus
 async function focusOrOpenWindow(): Promise<void> {
   try {
     const windows = await self.clients.matchAll({ includeUncontrolled: true, type: 'window' })
-    const connected = windows.find(({ url }) => {
-      return new URL(url).pathname.startsWith('/connected')
+    const target = windows.find(({ url }) => {
+      const page = new URL(url)
+
+      return page.origin === self.location.origin && page.pathname === '/'
     })
-    const target = connected ?? windows.at(0)
 
     if (target) {
       await target.focus()

@@ -822,12 +822,8 @@ describe('tapping a notification', () => {
 
     vi.resetModules()
 
-    vi.doMock('workbox-core', () => {
-      return { clientsClaim() {} }
-    })
-
     vi.doMock('workbox-precaching', () => {
-      return { cleanupOutdatedCaches() {}, precacheAndRoute() {} }
+      return { createHandlerBoundToURL() {}, precacheAndRoute() {} }
     })
 
     vi.doMock('workbox-routing', () => {
@@ -844,7 +840,7 @@ describe('tapping a notification', () => {
         },
         openWindow,
       },
-      skipWaiting() {},
+      location: new URL('https://app.shoma.lol/pwa-sw.js'),
     })
 
     await import('@/pwa-sw')
@@ -869,15 +865,15 @@ describe('tapping a notification', () => {
     expect(openWindow).not.toHaveBeenCalled()
   })
 
-  test('prefers the connected window, and opens one when the browser refuses to focus it', async () => {
+  test('prefers a root window with a pairing query and opens one when focus fails', async () => {
     const other = vi.fn(async () => {})
     const refuse = vi.fn(async () => {
       throw new Error('InvalidAccessError')
     })
 
     await tap([
-      { focus: other, url: 'https://app.shoma.lol/' },
-      { focus: refuse, url: 'https://app.shoma.lol/connected/lobby' },
+      { focus: other, url: 'https://app.shoma.lol/connected/lobby' },
+      { focus: refuse, url: 'https://app.shoma.lol/?code=123456' },
     ])
 
     expect(other).not.toHaveBeenCalled()
