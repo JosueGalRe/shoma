@@ -59,7 +59,7 @@ export function Select(props: SelectProps) {
       optionTextValue="label"
       optionValue="value"
       options={[...props.options]}
-      placeholder={props.placeholder}
+      placeholder={iconOnly() ? <Icon name="question-mark" size={20} style={styles.valueIcon} /> : props.placeholder}
       placement={iconOnly() ? 'bottom-end' : 'bottom'}
       sameWidth={!iconOnly()}
       validationState={props.error ? 'invalid' : 'valid'}
@@ -96,10 +96,12 @@ export function Select(props: SelectProps) {
         aria-label={props['aria-label']}
         {...attrs(defaultMarker(), text.marcellus16, styles.trigger, iconOnly() && styles.triggerIconOnly)}
       >
-        <BaseSelect.Value<SelectOption> {...attrs(styles.value, disabled() && styles.valueDisabled)}>
+        <BaseSelect.Value<SelectOption>
+          aria-label={iconOnly() ? (selectedOption()?.label ?? props.placeholder) : undefined}
+          {...attrs(styles.value, disabled() && styles.valueDisabled)}
+        >
           {(state) => {
             if (iconOnly()) {
-              // Nothing picked yet reads as a question
               return <Icon name={state.selectedOption()?.icon ?? 'question-mark'} size={20} style={styles.valueIcon} />
             }
 
@@ -111,6 +113,10 @@ export function Select(props: SelectProps) {
           <Icon name="arrow-down" size={20} />
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
+
+      <Show when={props.name}>
+        <BaseSelect.HiddenSelect />
+      </Show>
 
       <BaseSelect.Portal>
         <BaseSelect.Content {...attrs(styles.popup, iconOnly() && styles.popupFit)}>

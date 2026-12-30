@@ -14,6 +14,7 @@ export function TileInfo(props: { label: string; onClick: (event: MouseEvent) =>
   return (
     <button
       aria-label={props.label}
+      data-tile-info=""
       type="button"
       onClick={(event) => {
         props.onClick(event)

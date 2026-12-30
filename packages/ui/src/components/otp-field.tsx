@@ -30,6 +30,40 @@ export type OtpFieldProps = OtpFieldLabelProps & {
 
 const DIGIT_PATTERN = /^[0-9]*$/
 
+function OtpInput(props: OtpFieldProps) {
+  const context = useOTPFieldContext()
+
+  return (
+    <>
+      <OTPField.Input
+        aria-labelledby={props['aria-labelledby']}
+        autocomplete={props.autoComplete ?? 'one-time-code'}
+        inputmode="numeric"
+        pattern={DIGIT_PATTERN.source}
+        onBeforeInput={(event) => {
+          if (event.cancelable && event.data !== null && !DIGIT_PATTERN.test(event.data)) {
+            event.preventDefault()
+            props.onValueInvalid?.()
+          }
+        }}
+        onInput={(event) => {
+          if (!DIGIT_PATTERN.test(event.currentTarget.value)) {
+            // Autofill and some pastes skip cancellable beforeinput. Restore before Kobalte reads the DOM.
+            event.preventDefault()
+            event.currentTarget.value = context.value()
+            props.onValueInvalid?.()
+          }
+        }}
+        {...attrs(styles.input)}
+      />
+
+      <Show when={props.name}>
+        <input disabled={props.disabled} name={props.name} type="hidden" value={context.value()} />
+      </Show>
+    </>
+  )
+}
+
 function OtpSlots(props: { disabled: boolean; length: number }) {
   const context = useOTPFieldContext()
   const indices = createMemo(() => {
@@ -74,23 +108,10 @@ export function OtpField(props: OtpFieldProps) {
   }
 
   function handleChange(next: string) {
-    if (!DIGIT_PATTERN.test(next)) {
-      props.onValueInvalid?.()
-
-      return
-    }
-
     props.onValueChange?.(next)
 
     if (next.length === props.length) {
       props.onValueComplete?.(next)
-    }
-  }
-
-  function handleBeforeInput(event: InputEvent) {
-    if (event.data !== null && !DIGIT_PATTERN.test(event.data)) {
-      event.preventDefault()
-      props.onValueInvalid?.()
     }
   }
 
@@ -112,14 +133,7 @@ export function OtpField(props: OtpFieldProps) {
       </Show>
 
       <div {...attrs(styles.slots)}>
-        <OTPField.Input
-          aria-labelledby={props['aria-labelledby']}
-          autocomplete={props.autoComplete ?? 'one-time-code'}
-          inputmode="numeric"
-          pattern="[0-9]*"
-          onBeforeInput={handleBeforeInput}
-          {...attrs(styles.input)}
-        />
+        <OtpInput {...props} />
 
         <OtpSlots disabled={disabled()} length={props.length} />
       </div>

@@ -112,6 +112,7 @@ export function CustomLobbyTeam(props: CustomLobbyTeamProps) {
             iconOnly
             aria-label={t('custom.position')}
             options={laneOptions()}
+            placeholder={t('lobby.roles.unselected')}
             value={lane() ?? null}
             onValueChange={(value) => {
               props.onPickPosition?.(value)

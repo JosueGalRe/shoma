@@ -29,6 +29,7 @@ import { Tab, Tabs, TabsList, TabsPanel } from '../src/components/tabs'
 import { TextField } from '../src/components/text-field'
 import { Tile, TileGroup } from '../src/components/tile'
 import { ToastProvider } from '../src/components/toast'
+import { icons } from '../src/icon-paths'
 import { OverlayContainer, OverlayCounter } from '../src/overlay-container'
 import { useToast } from '../src/use-toast'
 
@@ -214,9 +215,10 @@ describe('@shoma/ui Solid 2 components', () => {
     expect(view.getByText('Required')).toBeTruthy()
   })
 
-  it('handles OtpField numeric input, completion, and invalid character rejection', () => {
+  it.each([true, false])('rejects invalid OTP input before changing the value or slots (controlled: %s)', (controlled) => {
     const onComplete = vi.fn()
     const onInvalid = vi.fn()
+    const onChange = vi.fn()
 
     const view = render(() => {
       const [code, setCode] = createSignal('')
@@ -225,23 +227,120 @@ describe('@shoma/ui Solid 2 components', () => {
         <OtpField
           label="Pairing Code"
           length={6}
-          value={code()}
-          onValueChange={setCode}
+          value={controlled ? code() : undefined}
+          onValueChange={(value) => {
+            onChange(value)
+            setCode(value)
+          }}
           onValueComplete={onComplete}
           onValueInvalid={onInvalid}
         />
       )
     })
 
-    const input = view.getByLabelText('Pairing Code')
+    const input = view.getByLabelText<HTMLInputElement>('Pairing Code')
 
+    fireEvent.input(input, { target: { value: '12' } })
+    flush()
     fireEvent.input(input, { target: { value: '12ab' } })
     flush()
+    expect(input.value).toBe('12')
+    expect(view.container.textContent).toContain('120000')
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('12')
+    expect(onComplete).not.toHaveBeenCalled()
     expect(onInvalid).toHaveBeenCalledTimes(1)
 
-    fireEvent.input(input, { target: { value: '482917' } })
+    fireEvent.input(input, { target: { value: `${input.value}3456` } })
     flush()
-    expect(onComplete).toHaveBeenCalledWith('482917')
+    expect(onComplete).toHaveBeenCalledExactlyOnceWith('123456')
+    expect(view.container.textContent).toContain('123456')
+  })
+
+  it.each([true, false])('rejects invalid OTP input once (cancelable beforeinput: %s)', (cancelable) => {
+    const onInvalid = vi.fn()
+
+    render(() => {
+      return <OtpField label="Code" length={4} onValueInvalid={onInvalid} />
+    })
+
+    const input = screen.getByLabelText<HTMLInputElement>('Code')
+
+    const accepted = fireEvent(input, new InputEvent('beforeinput', { bubbles: true, cancelable, data: '12ab' }))
+
+    expect(accepted).toBe(!cancelable)
+
+    if (accepted) {
+      fireEvent.input(input, { target: { value: '12ab' } })
+    }
+
+    flush()
+    expect(onInvalid).toHaveBeenCalledTimes(1)
+    expect(input.value).toBe('')
+  })
+
+  it('submits named Select and OTP values only while enabled', () => {
+    const [disabled, setDisabled] = createSignal(false)
+    const [role, setRole] = createSignal('top')
+
+    render(() => {
+      return (
+        <form aria-label="Pair">
+          <Select
+            disabled={disabled()}
+            label="Lane"
+            name="lane"
+            options={[
+              { label: 'Top', value: 'top' },
+              { label: 'Mid', value: 'mid' },
+            ]}
+            value={role()}
+            onValueChange={setRole}
+          />
+
+          <OtpField disabled={disabled()} label="Code" length={4} name="code" />
+        </form>
+      )
+    })
+
+    const form = screen.getByRole<HTMLFormElement>('form')
+
+    fireEvent.input(screen.getByLabelText('Code'), { target: { value: '0123' } })
+    setRole('mid')
+    flush()
+
+    expect([...new FormData(form)]).toEqual([
+      ['lane', 'mid'],
+      ['code', '0123'],
+    ])
+
+    setDisabled(true)
+    flush()
+    expect([...new FormData(form)]).toEqual([])
+  })
+
+  it('shows a question mark and names the empty and selected icon-only values', () => {
+    const [lane, setLane] = createSignal<string | null>(null)
+
+    render(() => {
+      return (
+        <Select
+          iconOnly
+          aria-label="Position"
+          options={[{ icon: 'position-top', label: 'Top', value: 'top' }]}
+          placeholder="Unselected"
+          value={lane()}
+          onValueChange={setLane}
+        />
+      )
+    })
+
+    const trigger = screen.getByRole('button', { name: 'Position Unselected' })
+
+    expect(trigger.querySelector('[data-placeholder-shown] path')?.getAttribute('d')).toBe(icons['question-mark'].main[0])
+    setLane('top')
+    flush()
+    expect(screen.getByRole('button', { name: 'Position Top' })).toBe(trigger)
+    expect(trigger.querySelector('[data-placeholder-shown]')).toBeNull()
   })
 
   it('selects options in Select and switches Tabs & BottomNav', async () => {
@@ -380,6 +479,57 @@ describe('@shoma/ui Solid 2 components', () => {
     expect(onSingle).toHaveBeenCalledWith(['thresh'])
     expect(onInfo).toHaveBeenCalledWith('ahri')
     expect(onMulti).toHaveBeenCalledWith(['flash', 'ignite'])
+  })
+
+  it.each([true, false])('keeps info actions in Tab order and preserves tile arrows (multiple: %s)', (multiple) => {
+    render(() => {
+      return (
+        <TileGroup aria-label="Spells" defaultValue={['flash']} multiple={multiple}>
+          <Tile image="" infoLabel="About Flash" label="Flash" value="flash" onInfoClick={() => {}} />
+
+          <RoundTile image="heal.png" infoLabel="About Heal" label="Heal" value="heal" onInfoClick={() => {}} />
+
+          <Tile image="" infoLabel="About Ignite" label="Ignite" value="ignite" onInfoClick={() => {}} />
+        </TileGroup>
+      )
+    })
+
+    const flash = screen.getByRole('button', { name: 'Flash' })
+    const info = screen.getAllByRole('button', { name: /^About/ })
+
+    flash.focus()
+    flush()
+
+    expect(info).toHaveLength(3)
+
+    // Simulate the browser's default Tab action from the focus left by the handlers in jsdom.
+    for (const shiftKey of [false, true]) {
+      const order = [flash, ...info]
+
+      if (shiftKey) {
+        order.reverse()
+      }
+
+      for (const target of order.slice(1)) {
+        expect(fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Tab', shiftKey })).toBe(true)
+        flush()
+
+        const stops = [...document.querySelectorAll('button')].filter((button) => {
+          return button.tabIndex >= 0
+        })
+        const active = document.activeElement
+        const index = active instanceof HTMLButtonElement ? stops.indexOf(active) : -1
+
+        expect(index).toBeGreaterThanOrEqual(0)
+        stops[index + (shiftKey ? -1 : 1)]?.focus()
+        flush()
+        expect(document.activeElement).toBe(target)
+      }
+    }
+
+    fireEvent.keyDown(flash, { key: 'ArrowRight' })
+    flush()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Heal' }))
   })
 
   it('mounts Modal and full-height BottomSheet in OverlayContainer and tracks OverlayCounter + coverScreenFoot', async () => {

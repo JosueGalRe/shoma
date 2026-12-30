@@ -27,6 +27,19 @@ export interface TileGroupProps {
   value?: readonly string[]
 }
 
+// Kobalte moves focus to the collection's edge on Tab, skipping the independent info buttons.
+function preserveTabOrder(group: HTMLElement) {
+  group.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key === 'Tab' && group.querySelector('[data-tile-info]')) {
+        event.stopPropagation()
+      }
+    },
+    { capture: true },
+  )
+}
+
 // Single choice by default (champions), `multiple` for picks like the two summoner spells. Arrow keys move between tiles.
 export function TileGroup(props: TileGroupProps) {
   const rest = omit(props, 'defaultValue', 'multiple', 'onValueChange', 'style', 'value')
@@ -37,6 +50,7 @@ export function TileGroup(props: TileGroupProps) {
       fallback={
         <ToggleGroup
           {...rest}
+          ref={preserveTabOrder}
           defaultValue={props.defaultValue?.[0]}
           value={props.value === undefined ? undefined : (props.value[0] ?? null)}
           onChange={(next) => {
@@ -48,6 +62,7 @@ export function TileGroup(props: TileGroupProps) {
     >
       <ToggleGroup
         {...rest}
+        ref={preserveTabOrder}
         multiple
         defaultValue={props.defaultValue ? [...props.defaultValue] : undefined}
         value={props.value ? [...props.value] : undefined}
