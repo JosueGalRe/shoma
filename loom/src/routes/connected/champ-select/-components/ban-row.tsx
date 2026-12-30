@@ -1,42 +1,13 @@
-import { For, Show } from '@solidjs/web'
+import { Show } from '@solidjs/web'
 import { createMemo } from 'solid-js'
 
 import { attrs, create } from '@stylexjs/stylex'
 
 import { readBanSlots } from '@/features/champ-select'
-import { useTranslation } from '@/i18n'
-import { getChampionName } from '@/lib/asset-resolver'
 
-import { BanRowSlot } from './ban-row-slot'
+import { BanRowTeam } from './ban-row-team'
 
 import type { BanRowProps } from './champ-select-screen-types'
-import type { ChampionSummary } from '@/core/http/ddragon'
-import type { BanSlot } from '@/features/champ-select'
-
-function BanRowTeam(props: { champions: ChampionSummary[]; isAlly: boolean; slots: readonly BanSlot[] }) {
-  const { t } = useTranslation()
-
-  return (
-    <div
-      aria-label={t(props.isAlly ? 'champSelect.yourTeamBans' : 'champSelect.enemyTeamBans')}
-      role="group"
-      {...attrs(styles.team)}
-    >
-      <For each={props.slots}>
-        {(slot) => {
-          return (
-            <BanRowSlot
-              championId={slot.championId}
-              isAlly={props.isAlly}
-              isPending={slot.isPending}
-              name={slot.championId ? (getChampionName(slot.championId, props.champions) ?? '') : ''}
-            />
-          )
-        }}
-      </For>
-    </div>
-  )
-}
 
 // Both teams' bans in one row over the grid, the team's at the left and the enemy's at the right, as the client's top
 // Bar has them. It stays from planning to the lock in, so the grid never moves; the enemy's fill in once revealed
@@ -67,10 +38,5 @@ const styles = create({
     gap: 16,
     justifyContent: 'space-between',
     marginBlockEnd: -16,
-  },
-  team: {
-    display: 'flex',
-    gap: 4,
-    minWidth: 0,
   },
 })

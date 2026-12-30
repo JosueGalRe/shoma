@@ -1,7 +1,6 @@
 import { For, Show } from '@solidjs/web'
 import { createMemo } from 'solid-js'
 
-import { FadeImage } from '@shoma/ui/fade-image'
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
 import { text } from '@shoma/ui/text'
@@ -9,147 +8,14 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
 import { screenFoot } from '@/components/layout/toast-feet'
-import { readRole } from '@/core/lcu/parsers/lobby'
-import { ARENA_SUBTEAMS, arenaSubteamIconUrl, BRAVERY_CHAMPION_ID, championCircleUrl } from '@/features/champ-select/arena'
 import { useTranslation } from '@/i18n'
 
 import { groupBySubteam, readActingActions } from './champ-select-screen-utils'
+import { MemberCircle } from './member-circle'
+import { MemberRow } from './member-row'
+import { SubteamIcon } from './subteam-icon'
 
 import type { TeamStripProps } from './champ-select-screen-types'
-import type { ChampSelectTrade } from '@/core/lcu/parsers/champ-select'
-import type { ChampSelectAction, ChampSelectMember, UseChampSelectResult } from '@/features/champ-select'
-
-function readChampion(member: ChampSelectMember) {
-  return member.championId || member.championPickIntent || 0
-}
-
-function SubteamIcon(props: { subteam: number }) {
-  const { t } = useTranslation()
-  const name = () => {
-    return ARENA_SUBTEAMS[props.subteam]
-  }
-
-  return (
-    <Show when={name()}>
-      {(subteamName) => {
-        return (
-          <FadeImage
-            alt={t(`champSelect.subteams.${subteamName()}`)}
-            src={arenaSubteamIconUrl(subteamName())}
-            style={styles.subteamIcon}
-          />
-        )
-      }}
-    </Show>
-  )
-}
-
-function MemberCircle(props: {
-  actingActions: ReadonlyMap<number, ChampSelectAction>
-  isEnemy: boolean
-  isStacked: boolean
-  member: ChampSelectMember
-}) {
-  const acting = () => {
-    return props.actingActions.get(props.member.cellId)
-  }
-  const isBanning = () => {
-    return acting()?.type === 'ban'
-  }
-  const championId = () => {
-    const currentActing = acting()
-
-    return currentActing?.type === 'ban' ? currentActing.championId : readChampion(props.member)
-  }
-
-  return (
-    <span
-      {...attrs(
-        styles.circle,
-        props.isEnemy ? styles.enemy : styles.ally,
-        props.isStacked && styles.stacked,
-        Boolean(acting()) && styles.acting,
-      )}
-    >
-      <Show when={championId() > 0 || championId() === BRAVERY_CHAMPION_ID}>
-        <span {...attrs(styles.art, (isBanning() || props.member.championId === 0) && styles.intent)}>
-          <FadeImage src={championCircleUrl(championId())} style={styles.image} />
-        </span>
-      </Show>
-
-      <span aria-hidden="true" {...attrs(styles.banMark, !isBanning() && styles.hidden)}>
-        <Icon name="block" size={20} />
-      </span>
-    </span>
-  )
-}
-
-function MemberRow(props: {
-  actingActions: ReadonlyMap<number, ChampSelectAction>
-  champSelect: UseChampSelectResult
-  isEnemy: boolean
-  member: ChampSelectMember
-  onTrade: (trade: ChampSelectTrade) => void
-}) {
-  const { t } = useTranslation()
-  const role = () => {
-    return readRole(props.member.assignedPosition?.toUpperCase())
-  }
-  const champion = () => {
-    const id = readChampion(props.member)
-
-    return (
-      props.champSelect.champions.find((each) => {
-        return each.id === id
-      })?.name ?? ''
-    )
-  }
-  const label = () => {
-    const currentRole = role()
-
-    return currentRole === 'UNSELECTED' ? champion() : t(`lobby.roles.${currentRole.toLowerCase()}`)
-  }
-  const trade = () => {
-    return props.champSelect.trades.find(({ cellId, state }) => {
-      return cellId === props.member.cellId && (state === 'AVAILABLE' || state === 'SENT')
-    })
-  }
-
-  return (
-    <li {...attrs(styles.row)}>
-      <MemberCircle actingActions={props.actingActions} isEnemy={props.isEnemy} isStacked={false} member={props.member} />
-
-      <span {...attrs(text.body3, styles.names)}>
-        <Show when={label()}>
-          {(currentLabel) => {
-            return <span {...attrs(styles.name, styles.position)}>{currentLabel()}</span>
-          }}
-        </Show>
-
-        <span {...attrs(styles.name)}>{props.member.gameName || t('champSelect.hiddenSummoner')}</span>
-      </span>
-
-      <Show when={trade()}>
-        {(currentTrade) => {
-          return (
-            <IconButton
-              aria-label={t(currentTrade().state === 'SENT' ? 'champSelect.trade.cancel' : 'champSelect.trade.ask', {
-                champion: champion(),
-              })}
-              style={styles.trade}
-              variant={currentTrade().state === 'SENT' ? 'filled' : 'default'}
-              onClick={() => {
-                props.onTrade(currentTrade())
-              }}
-            >
-              <Icon name="switch" />
-            </IconButton>
-          )
-        }}
-      </Show>
-    </li>
-  )
-}
 
 // Figma "Teams Picks": both teams' champions as overlapping circles, the player's on the left; the arrow opens them as
 // Two lists with each player's position (or champion, without positions) and name, over the screen, and ARAM's trade
@@ -294,50 +160,8 @@ export function TeamStrip(props: TeamStripProps) {
 const OPEN_HEIGHT = 285
 
 const styles = create({
-  // Raised over its stacked neighbors, so the whole ring shows
-  acting: {
-    boxShadow: `0 0 0 2px ${color.text}`,
-    zIndex: 1,
-  },
-  ally: {
-    borderColor: color.info,
-  },
   allyHeading: {
     color: color.primary,
-  },
-  art: {
-    display: 'block',
-    height: '100%',
-    transitionDuration: '150ms',
-    transitionProperty: 'opacity',
-  },
-  // The client's ban icon, over the dimmed champion being banned or the empty circle
-  banMark: {
-    alignItems: 'center',
-    color: color.text,
-    display: 'flex',
-    inset: 0,
-    justifyContent: 'center',
-    position: 'absolute',
-    transitionDuration: '150ms',
-    transitionProperty: 'opacity',
-  },
-  // Figma: 40px circles with a 1px edge, blue for the team and shimmer for the enemy
-  circle: {
-    backgroundColor: color.background,
-    borderRadius: '50%',
-    borderStyle: 'solid',
-    borderWidth: 1,
-    boxShadow: `0 0 0 0 ${color.text}`,
-    boxSizing: 'border-box',
-    display: 'block',
-    flexShrink: 0,
-    height: 40,
-    overflow: 'hidden',
-    position: 'relative',
-    transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
-    transitionProperty: 'box-shadow',
-    width: 40,
   },
   collapsed: {
     alignItems: 'center',
@@ -354,9 +178,6 @@ const styles = create({
   collapsedSubteam: {
     minWidth: 0,
   },
-  enemy: {
-    borderColor: color.tileBorder,
-  },
   enemyHeading: {
     color: color.control,
   },
@@ -367,16 +188,6 @@ const styles = create({
   hidden: {
     opacity: 0,
     pointerEvents: 'none',
-  },
-  image: {
-    display: 'block',
-    height: '100%',
-    objectFit: 'cover',
-    width: '100%',
-  },
-  // A teammate's declared champion, not locked yet
-  intent: {
-    opacity: 0.5,
   },
   lists: {
     display: 'flex',
@@ -395,19 +206,6 @@ const styles = create({
     listStyle: 'none',
     margin: 0,
     padding: 0,
-  },
-  name: {
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  // Takes the row's room, so the trade buttons line up at the column's edge
-  names: {
-    color: color.text,
-    display: 'flex',
-    flexDirection: 'column',
-    flexGrow: 1,
-    minWidth: 0,
   },
   // Grows over the screen from the strip's place; the strip's own height stays, so nothing under it moves
   panel: {
@@ -430,9 +228,6 @@ const styles = create({
   panelTall: {
     height: 'min(384px, 60dvh)',
   },
-  position: {
-    textTransform: 'uppercase',
-  },
   root: {
     flexShrink: 0,
     height: 48,
@@ -449,17 +244,6 @@ const styles = create({
   stack: {
     display: 'flex',
     paddingInlineStart: { '@media (max-width: 351px)': 16, default: 12 },
-  },
-  stacked: {
-    marginInlineStart: { '@media (max-width: 351px)': -16, default: -12 },
-  },
-  // Figma Arena: each rival team's icon at its row's start
-  subteamIcon: {
-    aspectRatio: '1',
-    flexShrink: 0,
-    height: 'auto',
-    maxWidth: '100%',
-    width: 28,
   },
   // Up to the arrow in the middle: its 20px half and 4 more
   subteamIcons: {
@@ -483,8 +267,5 @@ const styles = create({
     top: 4,
     transform: 'translateX(-50%)',
     zIndex: 1,
-  },
-  trade: {
-    flexShrink: 0,
   },
 })

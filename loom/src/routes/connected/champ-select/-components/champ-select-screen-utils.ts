@@ -2,6 +2,10 @@ import { readCurrentTurn, readSubteam } from '@/features/champ-select/champ-sele
 
 import type { ChampSelectAction, ChampSelectMember, ChampSelectSession } from '@/features/champ-select/champ-select-actions'
 
+export function readChampion(member: ChampSelectMember) {
+  return member.championId || member.championPickIntent || 0
+}
+
 // Where the local player is in champ select: it names the screen, colors the timer and picks the champion tab's content
 export type ChampSelectStage =
   | 'ban'
