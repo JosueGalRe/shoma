@@ -1,6 +1,6 @@
 import { Show } from '@solidjs/web'
 import type { JSX } from '@solidjs/web'
-import { createEffect, createRenderEffect, onCleanup } from 'solid-js'
+import { createEffect, createRenderEffect, onCleanup, untrack } from 'solid-js'
 
 import { Drawer } from '@kobalte/core/drawer'
 import { attrs, create } from '@stylexjs/stylex'
@@ -118,8 +118,19 @@ export function BottomSheet(props: BottomSheetProps) {
     (isOpen) => {
       cancelPendingRestore()
 
-      if (wasOpen && !isOpen && props.finalFocus !== false) {
-        const { finalFocus } = props
+      const closing = wasOpen && !isOpen
+
+      wasOpen = isOpen
+
+      if (closing) {
+        const finalFocus = untrack(() => {
+          return props.finalFocus
+        })
+
+        if (finalFocus === false) {
+          return
+        }
+
         const capturedOpener = opener
 
         const applyFinalFocus = () => {
@@ -162,8 +173,6 @@ export function BottomSheet(props: BottomSheetProps) {
           queueMicrotask(applyFinalFocus)
         }
       }
-
-      wasOpen = isOpen
     },
   )
 

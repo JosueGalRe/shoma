@@ -99,6 +99,38 @@ describe('@shoma/ui BottomSheet', () => {
     }
   })
 
+  it('captures a reactive focus target on close without tracking later changes', async () => {
+    using warn = vi.spyOn(console, 'warn')
+
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    const [open, setOpen] = createSignal(true)
+    const button = document.createElement('button')
+    const [target, setTarget] = createSignal<HTMLButtonElement | false>(button)
+
+    document.body.append(button)
+    try {
+      render(() => {
+        return (
+          <BottomSheet finalFocus={target()} open={open()} title="Options" onOpenChange={setOpen}>
+            <p>Sort by Status</p>
+          </BottomSheet>
+        )
+      })
+      flush()
+      setOpen(false)
+      flush()
+      setTarget(false)
+      flush()
+      vi.advanceTimersToNextFrame()
+      vi.advanceTimersToNextFrame()
+      await Promise.resolve()
+      expect(document.activeElement).toBe(button)
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      button.remove()
+    }
+  })
+
   it('renders nothing while closed', () => {
     renderSheet({
       onOpenChange: () => {},
