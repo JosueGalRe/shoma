@@ -2,8 +2,6 @@ import { isRecord } from '@/lib/type-guards'
 
 import {
   createPersistedStore,
-  hasLocalStorage,
-  hasSessionStorage,
   readLegacyLocalStorageValue,
   readLegacySessionStorageValue,
   rereadPersistedStore,
@@ -88,11 +86,18 @@ function migrateRuntimeSessionStore(persistedState: unknown): Pick<RuntimeSessio
 }
 
 const useConnectionSessionStore = createPersistedStore<ConnectionSessionStore>(
-  (set) => {
+  (set, get) => {
     return {
       connectionCode: '',
       deviceId: createDeviceId(),
       setConnectionCode(connectionCode) {
+        // Another tab may have paired a different desktop since this one loaded.
+        if (connectionCode === get().connectionCode) {
+          useConnectionSessionStore.persist.save()
+
+          return
+        }
+
         set({ connectionCode })
       },
       setDeviceId(deviceId) {
@@ -111,16 +116,8 @@ const useConnectionSessionStore = createPersistedStore<ConnectionSessionStore>(
   },
 )
 
-if (hasLocalStorage()) {
-  const { connectionCode, deviceId } = useConnectionSessionStore.getState()
-
-  // Persist initial deviceId / migrated legacy values immediately on load.
-  try {
-    globalThis.localStorage.setItem('shoma:connection', JSON.stringify({ state: { connectionCode, deviceId }, version: 1 }))
-  } catch {
-    // Ignore storage errors
-  }
-}
+// Persist initial deviceId / migrated legacy values immediately on load.
+useConnectionSessionStore.persist.save()
 
 const useRuntimeSessionStore = createPersistedStore<RuntimeSessionStore>(
   (set) => {
@@ -150,15 +147,7 @@ const useRuntimeSessionStore = createPersistedStore<RuntimeSessionStore>(
   },
 )
 
-if (hasSessionStorage()) {
-  const { returnUrl, sessionCode } = useRuntimeSessionStore.getState()
-
-  try {
-    globalThis.sessionStorage.setItem('shoma:session', JSON.stringify({ state: { returnUrl, sessionCode }, version: 1 }))
-  } catch {
-    // Ignore storage errors
-  }
-}
+useRuntimeSessionStore.persist.save()
 
 function createSessionStoreState(): SessionStore {
   return {

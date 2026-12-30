@@ -36,7 +36,6 @@ export function useConnectionFlow() {
 
   let hasRequestedNotificationPermission = false
   let pendingRecentSessionCode: string | null = null
-  let sawActiveConnection = false
 
   const initialPairingCode = useNavigationStore.getState().pairingCode
   const [formCode, setFormCode] = createSignal(
@@ -56,20 +55,18 @@ export function useConnectionFlow() {
     { defer: true },
   )
 
-  function handleClientState(activeClient: RelayClient | null, currentClientState: RelayClientState): void {
-    if (activeClient !== null || currentClientState !== RelayClientState.DISCONNECTED) {
-      sawActiveConnection = true
+  function finishPairing(activeClient: RelayClient | null, currentClientState: RelayClientState): boolean {
+    if (currentClientState !== RelayClientState.CONNECTED && !getConnectionErrorKey(currentClientState)) {
+      return false
     }
 
+    const code = pendingRecentSessionCode
+
+    pendingRecentSessionCode = null
+
     if (currentClientState === RelayClientState.CONNECTED) {
-      relay.setConnected()
-
-      const connectedCode = pendingRecentSessionCode
-
-      pendingRecentSessionCode = null
-
-      if (connectedCode) {
-        addRecentSession(connectedCode)
+      if (code) {
+        addRecentSession(code)
 
         if (activeClient) {
           const unsubscribe = activeClient.onData((payload) => {
@@ -79,7 +76,7 @@ export function useConnectionFlow() {
               return
             }
 
-            setRecentSessionDeviceName(connectedCode, deviceName)
+            setRecentSessionDeviceName(code, deviceName)
             unsubscribe()
           })
 
@@ -93,48 +90,18 @@ export function useConnectionFlow() {
         hasRequestedNotificationPermission = true
         void requestNotificationPermission()
       }
-
-      navigation.clearPairingCode()
-      navigation.replaceScreen({ screen: 'lobby' })
-    } else if (currentClientState === RelayClientState.DISCONNECTED) {
-      const hadActiveConnection = sawActiveConnection
-
-      sawActiveConnection = false
-      pendingRecentSessionCode = null
-
-      const currentStatus = useRelayStore.getState().status
-
-      // Only tear down an attempt that actually started; initial DISCONNECTED or an already-settled failure must not overwrite state
-      if (hadActiveConnection && currentStatus !== 'idle' && currentStatus !== 'disconnected' && currentStatus !== 'error') {
-        relay.disconnect()
-      }
-    } else {
-      const connectionError = getConnectionErrorKey(currentClientState)
-
-      if (connectionError) {
-        const failedCode = pendingRecentSessionCode
-        const currentRelay = useRelayStore.getState()
-
-        pendingRecentSessionCode = null
-
-        if (currentRelay.status !== 'error' || currentRelay.error !== connectionError) {
-          relay.disconnect()
-          relay.setError(connectionError)
-        }
-
-        if (
-          failedCode &&
-          (currentClientState === RelayClientState.FAILED_INVALID_CODE ||
-            currentClientState === RelayClientState.FAILED_SESSION_EXPIRED)
-        ) {
-          removeRecentSession(failedCode)
-        }
-      }
+    } else if (
+      code &&
+      (currentClientState === RelayClientState.FAILED_INVALID_CODE ||
+        currentClientState === RelayClientState.FAILED_SESSION_EXPIRED)
+    ) {
+      removeRecentSession(code)
     }
+
+    return true
   }
 
-  // External system sync: subscribe directly to live RelayClient socket events so writing relay.status never creates a
-  // Feedback loop through useRelayClient. Fall back to clientState() when tests inject a state-only mock.
+  // The form records the pairing once. Recovery belongs to useGlobalSessionReconnect, even before this screen unmounts.
   createEffect(
     () => {
       const activeClient = client()
@@ -147,19 +114,21 @@ export function useConnectionFlow() {
     },
     ({ activeClient, fallbackState, subscribable }) => {
       if (subscribable && activeClient) {
-        sawActiveConnection = true
-
-        if (activeClient.state !== RelayClientState.DISCONNECTED && activeClient.state !== RelayClientState.CONNECTING) {
-          handleClientState(activeClient, activeClient.state)
+        if (finishPairing(activeClient, activeClient.state)) {
+          return undefined
         }
 
-        return activeClient.onStateChange((nextState) => {
-          handleClientState(activeClient, nextState)
+        const unsubscribe = activeClient.onStateChange((nextState) => {
+          if (finishPairing(activeClient, nextState)) {
+            unsubscribe()
+          }
         })
+
+        return unsubscribe
       }
 
       if (fallbackState !== null) {
-        handleClientState(activeClient, fallbackState)
+        finishPairing(activeClient, fallbackState)
       }
 
       return undefined
@@ -185,6 +154,10 @@ export function useConnectionFlow() {
   }
 
   const handleCancel = () => {
+    if (useRelayStore.getState().status !== 'connecting') {
+      return
+    }
+
     pendingRecentSessionCode = null
     relay.disconnect()
     relay.setError(null)

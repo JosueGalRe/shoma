@@ -2,7 +2,7 @@ import { flush } from 'solid-js'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useSessionStore } from '@/core/state/session-store'
+import { useRelayStore } from '@/core/state/relay-store'
 import { initialUiStoreState, useUiStore } from '@/core/state/ui-store'
 
 import {
@@ -17,7 +17,8 @@ import {
 describe('navigation-store', () => {
   beforeEach(() => {
     useUiStore.setState(initialUiStoreState)
-    useSessionStore.getState().setConnectionCode('123456')
+    useRelayStore.getState().connect('123456')
+    useRelayStore.getState().setConnected()
     globalThis.history.replaceState(null, '', '/')
     resetNavigationForTest({ pairingCode: undefined, screen: { screen: 'connect' } })
     initNavigationHistory()
@@ -25,6 +26,8 @@ describe('navigation-store', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    Reflect.deleteProperty(document, 'startViewTransition')
+    useRelayStore.getState().disconnect()
   })
 
   it('parses a single pairing code strictly and ignores duplicates', () => {
@@ -119,18 +122,99 @@ describe('navigation-store', () => {
     expect(useNavigationStore.getState().historySocialLevel).toBe(0)
   })
 
-  it('clamps popstate back to connect when disconnected', () => {
-    useSessionStore.getState().logout()
+  it.each(['error', 'disconnected', 'idle'] as const)('normalizes stale Social entries while %s', (status) => {
+    useRelayStore.getState().connect('654321')
+    useRelayStore.setState({ status })
 
-    globalThis.window.dispatchEvent(
-      new PopStateEvent('popstate', {
-        state: { index: 1, screen: { screen: 'lobby' }, shomaNav: true, socialLevel: 0 },
-      }),
-    )
+    const entry = { index: 3, screen: { screen: 'lobby' }, shomaNav: true, socialLevel: 1 }
 
+    globalThis.history.replaceState(entry, '', '/')
+    globalThis.window.dispatchEvent(new PopStateEvent('popstate', { state: globalThis.history.state }))
     flush()
 
-    expect(useNavigationStore.getState().screen).toEqual({ screen: 'connect' })
+    expect(globalThis.history.state).toEqual({ index: 0, screen: { screen: 'connect' }, shomaNav: true, socialLevel: 0 })
+
+    expect(useNavigationStore.getState()).toMatchObject({
+      historyIndex: 0,
+      historySocialLevel: 0,
+      screen: { screen: 'connect' },
+    })
+
     expect(useNavigationStore.state.screen).toEqual({ screen: 'connect' })
+  })
+
+  it('keeps Connect after a pairing is refused following Back to an old Lobby', () => {
+    const relay = useRelayStore.getState()
+    const entry = { index: 1, screen: { screen: 'lobby' }, shomaNav: true, socialLevel: 0 }
+
+    relay.connect('654321')
+    globalThis.history.replaceState(entry, '', '/')
+    globalThis.window.dispatchEvent(new PopStateEvent('popstate', { state: globalThis.history.state }))
+    relay.disconnect()
+    relay.setError('connection.errors.invalidCode')
+    flush()
+
+    expect(globalThis.history.state).toEqual({ index: 0, screen: { screen: 'connect' }, shomaNav: true, socialLevel: 0 })
+
+    expect(useNavigationStore.getState()).toMatchObject({
+      historyIndex: 0,
+      historySocialLevel: 0,
+      screen: { screen: 'connect' },
+    })
+  })
+
+  it('restores connected history while a previously paired session is retrying', () => {
+    useRelayStore.getState().lose('pc')
+
+    const entry = { index: 1, screen: { screen: 'lobby' }, shomaNav: true, socialLevel: 0 }
+
+    globalThis.history.replaceState(entry, '', '/')
+    globalThis.window.dispatchEvent(new PopStateEvent('popstate', { state: globalThis.history.state }))
+    flush()
+
+    expect(globalThis.history.state).toEqual(entry)
+    expect(useNavigationStore.getState()).toMatchObject({ historyIndex: 1, historySocialLevel: 0, screen: entry.screen })
+  })
+
+  it('allocates one history entry per distinct push before a view transition commits', () => {
+    const updates: (() => void)[] = []
+    const push = vi.spyOn(globalThis.history, 'pushState')
+    const navigation = useNavigationStore.getState()
+
+    navigation.replaceScreen({ screen: 'lobby' })
+
+    Reflect.set(document, 'startViewTransition', (update: () => void) => {
+      updates.push(update)
+
+      return {}
+    })
+
+    navigation.pushScreen({ screen: 'create-lobby' })
+    navigation.pushScreen({ screen: 'create-lobby' })
+    navigation.pushScreen({ screen: 'champ-select' })
+    expect(useNavigationStore.getState().screen).toEqual({ screen: 'lobby' })
+
+    expect(updates).toHaveLength(2)
+
+    for (const update of updates.toReversed()) {
+      update()
+    }
+
+    expect(push).toHaveBeenCalledTimes(2)
+
+    expect(push).toHaveBeenNthCalledWith(
+      1,
+      { index: 1, screen: { screen: 'create-lobby' }, shomaNav: true, socialLevel: 0 },
+      '',
+      '/',
+    )
+
+    expect(globalThis.history.state).toEqual({ index: 2, screen: { screen: 'champ-select' }, shomaNav: true, socialLevel: 0 })
+
+    expect(useNavigationStore.getState()).toMatchObject({
+      historyIndex: 2,
+      historySocialLevel: 0,
+      screen: { screen: 'champ-select' },
+    })
   })
 })

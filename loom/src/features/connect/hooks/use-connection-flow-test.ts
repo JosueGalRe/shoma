@@ -280,7 +280,7 @@ describe('useConnectionFlow', () => {
     expect(flow.code()).toBe('654321')
   })
 
-  it('adds a manual connection code to recents and navigates to lobby only after the client connects', () => {
+  it('records a manual pairing after connection and leaves the redirect to global reconnect', () => {
     const flow = mountHook()
 
     vi.clearAllMocks()
@@ -294,8 +294,9 @@ describe('useConnectionFlow', () => {
     flush()
 
     expect(mocks.addRecentSession).toHaveBeenCalledWith('336077')
-    expect(mocks.clearPairingCode).toHaveBeenCalledTimes(1)
-    expect(mocks.replaceScreen).toHaveBeenCalledWith({ screen: 'lobby' })
+    expect(mocks.clearPairingCode).not.toHaveBeenCalled()
+    expect(mocks.replaceScreen).not.toHaveBeenCalled()
+    expect(mocks.setConnected).not.toHaveBeenCalled()
   })
 
   it('connects from recent sessions filling the form too', () => {

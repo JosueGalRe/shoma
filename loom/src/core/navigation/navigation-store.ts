@@ -1,7 +1,7 @@
 import { flush } from 'solid-js'
 
 import { createSolidStore } from '@/core/state/create-solid-store'
-import { useSessionStore } from '@/core/state/session-store'
+import { useRelayStore } from '@/core/state/relay-store'
 import { useUiStore } from '@/core/state/ui-store'
 import { QUICK_PLAY_PARTS, type QuickPlayPart } from '@/features/lobby/utils/quick-play-slots'
 import { isRecord } from '@/lib/type-guards'
@@ -11,6 +11,7 @@ import {
   areScreensEqual,
   isConnectedScreen,
   type NavigationHistoryState,
+  type NavigationState,
   type NavigationStore,
   type SocialHistoryLevel,
 } from './navigation-types'
@@ -23,6 +24,7 @@ interface PendingReplace {
 }
 
 let pendingReplace: PendingReplace | null = null
+let pendingScreen: NavigationState | null = null
 let pendingGoOver = false
 let socialListLevel: 0 | 1 = 1
 let socialWaiting = false
@@ -171,6 +173,18 @@ function runWithViewTransition(shouldTransition: boolean, update: () => void): v
   }
 }
 
+// History moves immediately. A later navigation can supersede the deferred screen update.
+function showScreen(next: NavigationState, shouldTransition: boolean): void {
+  pendingScreen = next
+
+  runWithViewTransition(shouldTransition, () => {
+    if (pendingScreen === next) {
+      pendingScreen = null
+      useNavigationStore.setState(next)
+    }
+  })
+}
+
 function writeHistory(mode: 'push' | 'replace', snapshot: NavigationHistoryState, url: string): void {
   if (typeof globalThis.history === 'undefined') {
     return
@@ -240,7 +254,7 @@ export const useNavigationStore = createSolidStore<NavigationStore>((set, get) =
     goBack(fallback) {
       const current = get()
 
-      if (current.historyIndex > 0 && typeof globalThis.history?.back === 'function') {
+      if ((pendingScreen ?? current).historyIndex > 0 && typeof globalThis.history?.back === 'function') {
         globalThis.history.back()
 
         return
@@ -254,7 +268,7 @@ export const useNavigationStore = createSolidStore<NavigationStore>((set, get) =
     historySocialLevel: 0,
     pairingCode: readCurrentPairingCode(),
     pushScreen(next, options) {
-      const current = get()
+      const current = pendingScreen ?? get()
 
       if (areScreensEqual(current.screen, next)) {
         return
@@ -265,13 +279,10 @@ export const useNavigationStore = createSolidStore<NavigationStore>((set, get) =
 
       lastKnownIndex = nextIndex
 
-      runWithViewTransition(shouldTransition, () => {
-        set({
-          historyIndex: nextIndex,
-          historySocialLevel: 0,
-          screen: next,
-        })
-      })
+      showScreen(
+        { historyIndex: nextIndex, historySocialLevel: 0, pairingCode: current.pairingCode, screen: next },
+        shouldTransition,
+      )
 
       writeHistory(
         'push',
@@ -285,17 +296,20 @@ export const useNavigationStore = createSolidStore<NavigationStore>((set, get) =
       )
     },
     replaceScreen(next, options) {
-      const current = get()
+      const current = pendingScreen ?? get()
       const url = buildAppUrl({ stripCode: options?.stripCode })
       const shouldTransition = options?.transition !== false && current.screen.screen !== next.screen
       const nextPairingCode = options?.stripCode ? undefined : current.pairingCode
 
-      runWithViewTransition(shouldTransition, () => {
-        set({
+      showScreen(
+        {
+          historyIndex: current.historyIndex,
+          historySocialLevel: current.historySocialLevel,
           pairingCode: nextPairingCode,
           screen: next,
-        })
-      })
+        },
+        shouldTransition,
+      )
 
       if (current.historySocialLevel > 0 && typeof globalThis.history?.go === 'function') {
         pendingReplace = { screen: next, url }
@@ -325,7 +339,7 @@ export const useNavigationStore = createSolidStore<NavigationStore>((set, get) =
     syncSocialHistory(targetLevel) {
       const current = get()
 
-      if (!isConnectedScreen(current.screen) || pendingReplace !== null || pendingGoOver) {
+      if (!isConnectedScreen(current.screen) || pendingScreen !== null || pendingReplace !== null || pendingGoOver) {
         return
       }
 
@@ -382,9 +396,27 @@ function scheduleSocialResync(): void {
 }
 
 function handlePopState(event: PopStateEvent): void {
-  const current = useNavigationStore.getState()
+  const current = pendingScreen ?? useNavigationStore.getState()
   const nextEntry = isNavigationHistoryState(event.state) ? event.state : null
   const previousIndex = current.historyIndex
+  const { status } = useRelayStore.getState()
+  const destination = pendingReplace?.screen ?? nextEntry?.screen
+
+  pendingScreen = null
+
+  // A saved code may still be waiting for approval.
+  if (destination && isConnectedScreen(destination) && status !== 'connected' && status !== 'lost') {
+    pendingGoOver = false
+    pendingReplace = null
+    lastKnownIndex = 0
+
+    const screen: AppScreen = { screen: 'connect' }
+
+    useNavigationStore.setState({ historyIndex: 0, historySocialLevel: 0, screen })
+    writeHistory('replace', { index: 0, screen, shomaNav: true, socialLevel: 0 }, buildAppUrl())
+
+    return
+  }
 
   if (nextEntry) {
     lastKnownIndex = Math.max(lastKnownIndex, nextEntry.index, previousIndex)
@@ -400,6 +432,7 @@ function handlePopState(event: PopStateEvent): void {
     useNavigationStore.setState({
       historyIndex: index,
       historySocialLevel: 0,
+      pairingCode: current.pairingCode,
       screen: queued.screen,
     })
 
@@ -420,30 +453,6 @@ function handlePopState(event: PopStateEvent): void {
   }
 
   if (!nextEntry) {
-    return
-  }
-
-  // Never restore a connected screen after logging out / disconnecting.
-  if (isConnectedScreen(nextEntry.screen) && useSessionStore.getState().connectionCode.length === 0) {
-    const connectScreen: AppScreen = { screen: 'connect' }
-
-    useNavigationStore.setState({
-      historyIndex: 0,
-      historySocialLevel: 0,
-      screen: connectScreen,
-    })
-
-    writeHistory(
-      'replace',
-      {
-        index: 0,
-        screen: connectScreen,
-        shomaNav: true,
-        socialLevel: 0,
-      },
-      buildAppUrl(),
-    )
-
     return
   }
 
@@ -472,13 +481,15 @@ function handlePopState(event: PopStateEvent): void {
 
   const shouldTransition = !wasGoOver && current.screen.screen !== nextEntry.screen.screen
 
-  runWithViewTransition(shouldTransition, () => {
-    useNavigationStore.setState({
+  showScreen(
+    {
       historyIndex: nextEntry.index,
       historySocialLevel: nextEntry.socialLevel,
+      pairingCode: current.pairingCode,
       screen: nextEntry.screen,
-    })
-  })
+    },
+    shouldTransition,
+  )
 
   if (nextEntry.socialLevel < uiLevel) {
     if (wasGoOver) {
@@ -523,6 +534,7 @@ export function initNavigationHistory(): void {
 
 export function resetNavigationForTest(options?: { pairingCode?: string; screen?: AppScreen }): void {
   pendingReplace = null
+  pendingScreen = null
   pendingGoOver = false
   socialListLevel = 1
   socialWaiting = false

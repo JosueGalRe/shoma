@@ -1,155 +1,70 @@
-import { createRoot, createSignal, flush } from 'solid-js'
+import { createComponent, render } from '@solidjs/web'
+import { flush } from 'solid-js'
 
+import { RelayOpcode } from '@shoma/protocol-contract'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { type AppScreen, pathToScreen, screenToPath } from '@/core/navigation/navigation-types'
+import { resetNavigationForTest, useNavigationStore } from '@/core/navigation'
 import { RelayClientState } from '@/core/relay/relay-client'
+import { RelayClientProvider } from '@/core/relay/relay-client-provider'
+import { type RelayStatus, useRelayStore } from '@/core/state/relay-store'
+import { useSessionStore } from '@/core/state/session-store'
+import { useConnectionFlow } from '@/features/connect/hooks/use-connection-flow'
+import { clearRecentSessions, getRecentSessions } from '@/features/connect/recent-sessions-store'
+import { installSimRelay, SIM_INVALID_CODE, SimRelay } from '@/sim/sim-relay'
+import { SimWorld } from '@/sim/sim-world'
 
-import { DEFAULT_CONNECTED_PATH, getReconnectErrorKey, isReconnectDevRoute } from './reconnect-utils'
+import { DEFAULT_CONNECTED_PATH, getReconnectErrorKey, isReconnectDevRoute, useGlobalSessionReconnect } from './reconnect-utils'
 
-import type { RelayStatus } from '@/core/state/relay-store'
+const RealWebSocket = globalThis.WebSocket
+let dispose: (() => void) | undefined
+let relay: SimRelay
+let flow: ReturnType<typeof useConnectionFlow>
 
-const [clientStateSignal, setClientStateSignal] = createSignal<RelayClientState>(RelayClientState.DISCONNECTED)
-let currentRelayStatus: RelayStatus = 'idle'
-const [screenSignal, setScreenSignal] = createSignal<AppScreen>({ screen: 'lobby' })
+function mountHooks() {
+  dispose = render(() => {
+    return createComponent(RelayClientProvider, {
+      get children() {
+        useGlobalSessionReconnect()
+        flow = useConnectionFlow()
 
-const mocks = vi.hoisted(() => {
-  return {
-    clearPersistedReturnUrl: vi.fn(),
-    code: '123456',
-    connect: vi.fn(),
-    disconnect: vi.fn(),
-    lose: vi.fn(),
-    readPersistedReturnUrl: vi.fn<() => string | null>(),
-    replaceScreen: vi.fn(),
-    setConnected: vi.fn(),
-    setError: vi.fn(),
-  }
-})
-
-// What the hook subscribed to the transport's notice that the client closed
-const clientClosed = vi.hoisted((): { listener: (() => void) | null } => {
-  return { listener: null }
-})
-
-vi.mock('@/core/navigation', () => {
-  const nav = {
-    replaceScreen: mocks.replaceScreen,
-    get screen() {
-      return screenSignal()
-    },
-  }
-
-  return {
-    pathToScreen,
-    screenToPath,
-    useNavigationStore: () => {
-      return nav
-    },
-  }
-})
-
-vi.mock('@/core/relay/use-relay-client', () => {
-  return {
-    useSharedRelayClient: () => {
-      return {
-        client: () => {
-          return null
-        },
-        state: clientStateSignal,
-      }
-    },
-  }
-})
-
-vi.mock('@/core/relay/use-relay-state', () => {
-  const transport = {
-    onClientClosed: (listener: () => void) => {
-      clientClosed.listener = listener
-
-      return () => {
-        clientClosed.listener = null
-      }
-    },
-  }
-
-  return {
-    useSharedLCUTransport: () => {
-      return () => {
-        return transport
-      }
-    },
-  }
-})
-
-vi.mock('@/core/state/relay-store', () => {
-  const store = {
-    get code() {
-      return mocks.code
-    },
-    connect: mocks.connect,
-    disconnect: mocks.disconnect,
-    lose: mocks.lose,
-    setConnected: mocks.setConnected,
-    setError: mocks.setError,
-    get status() {
-      return currentRelayStatus
-    },
-  }
-
-  const useRelayStore = Object.assign(
-    () => {
-      return store
-    },
-    {
-      getState: () => {
-        return store
+        return null
       },
-    },
-  )
-
-  return {
-    useRelayStore,
-  }
-})
-
-vi.mock('@/lib/session-utils', () => {
-  return {
-    clearPersistedReturnUrl: () => {
-      return mocks.clearPersistedReturnUrl()
-    },
-    readPersistedReturnUrl: () => {
-      return mocks.readPersistedReturnUrl()
-    },
-  }
-})
-
-const { useGlobalSessionReconnect } = await import('./reconnect-utils')
-
-let dispose: (() => void) | null = null
-
-function mountHook(): void {
-  createRoot((stop) => {
-    dispose = stop
-    useGlobalSessionReconnect()
-  })
+    })
+  }, document.createElement('div'))
 
   flush()
 }
 
+async function waitForStatus(status: RelayStatus) {
+  await vi.waitFor(
+    () => {
+      flush()
+      expect(useRelayStore.getState().status).toBe(status)
+    },
+    { timeout: 3000 },
+  )
+}
+
 beforeEach(() => {
-  vi.clearAllMocks()
-  setClientStateSignal(RelayClientState.DISCONNECTED)
-  currentRelayStatus = 'idle'
-  setScreenSignal({ screen: 'lobby' })
-  flush()
-  mocks.code = '123456'
-  mocks.readPersistedReturnUrl.mockReturnValue('/connected/champ-select')
+  relay = new SimRelay(new SimWorld({ captures: {} }))
+  relay.latencyMs = 0
+  installSimRelay(relay)
+  globalThis.history.replaceState(null, '', '/?sim=1&code=123456')
+  resetNavigationForTest()
+  useRelayStore.setState({ code: '', error: null, lostReason: null, status: 'idle' })
 })
 
 afterEach(() => {
   dispose?.()
-  dispose = null
+  dispose = undefined
+  globalThis.WebSocket = RealWebSocket
+  Reflect.deleteProperty(document, 'startViewTransition')
+  vi.restoreAllMocks()
+  useRelayStore.getState().disconnect()
+  clearRecentSessions()
+  globalThis.history.replaceState(null, '', '/')
+  flush()
 })
 
 describe('reconnect utils', () => {
@@ -166,100 +81,146 @@ describe('reconnect utils', () => {
     expect(getReconnectErrorKey(RelayClientState.FAILED_SESSION_EXPIRED)).toBe('connection.errors.sessionExpired')
   })
 
-  test('does not auto reconnect for a disconnected six-digit code', () => {
-    currentRelayStatus = 'disconnected'
+  test.each(['connect', 'lobby'] as const)('does not reopen a disconnected code on %s', (screen) => {
+    useRelayStore.setState({ code: '123456', status: 'disconnected' })
+    resetNavigationForTest({ screen: { screen } })
+    mountHooks()
 
-    mountHook()
-
-    expect(mocks.connect).not.toHaveBeenCalled()
+    expect(relay.sockets.size).toBe(0)
   })
 
-  test('does not auto reconnect on the connect screen', () => {
-    currentRelayStatus = 'disconnected'
-    setScreenSignal({ screen: 'connect' })
-    flush()
+  test('recovers a dropped connection before the pairing transition commits, with one redirect', async () => {
+    const updates: (() => void)[] = []
+    const replace = vi.spyOn(globalThis.history, 'replaceState')
 
-    mountHook()
+    Reflect.set(document, 'startViewTransition', (update: () => void) => {
+      updates.push(update)
 
-    expect(mocks.connect).not.toHaveBeenCalled()
+      return {}
+    })
+
+    useSessionStore.getState().setReturnUrl('/connected/champ-select')
+    mountHooks()
+    flow.handleConnect(flow.code())
+    await waitForStatus('connected')
+    expect(useNavigationStore.getState().screen).toEqual({ screen: 'connect' })
+    expect(relay.sockets.size).toBe(1)
+
+    flow.handleCancel()
+    expect(useRelayStore.getState().status).toBe('connected')
+    relay.dropConduit(false)
+    await waitForStatus('lost')
+    expect(useRelayStore.getState().lostReason).toBe('pc')
+    expect(useSessionStore.getState().connectionCode).toBe('123456')
+
+    expect(JSON.parse(localStorage.getItem('shoma:connection') ?? 'null')).toMatchObject({
+      state: { connectionCode: '123456' },
+    })
+
+    relay.restoreConduit()
+    await waitForStatus('connected')
+
+    expect(relay.sockets.size).toBe(1)
+    expect(updates).toHaveLength(1)
+    expect(replace).toHaveBeenCalledOnce()
+    expect(globalThis.location.search).toBe('?sim=1')
+    expect(useSessionStore.getState().returnUrl).toBe('')
+    expect(getRecentSessions()).toMatchObject([{ code: '123456' }])
+    updates[0]()
+    expect(useNavigationStore.getState()).toMatchObject({ pairingCode: undefined, screen: { screen: 'champ-select' } })
+    expect(globalThis.history.state.screen).toEqual({ screen: 'champ-select' })
   })
 
-  test('redirects to the persisted return url after connecting', () => {
-    setClientStateSignal(RelayClientState.CONNECTED)
+  test('replaces an in-flight code without losing the new socket and closes it on disposal', async () => {
+    mountHooks()
+    flow.handleConnect('123456')
     flush()
 
-    mountHook()
+    const [first] = relay.sockets
 
-    expect(mocks.setConnected).toHaveBeenCalledTimes(1)
-    expect(mocks.readPersistedReturnUrl).toHaveBeenCalledTimes(1)
-    expect(mocks.clearPersistedReturnUrl).toHaveBeenCalledTimes(1)
-    expect(mocks.replaceScreen).toHaveBeenCalledWith({ screen: 'champ-select' })
+    expect(first).toBeDefined()
+    flow.handleConnect('654321')
+    flush()
+    expect(relay.sockets.has(first)).toBe(false)
+    await waitForStatus('connected')
+    expect(relay.sockets.size).toBe(1)
+    expect(useSessionStore.getState().connectionCode).toBe('654321')
+    expect(getRecentSessions()).toMatchObject([{ code: '654321' }])
+    expect(useNavigationStore.getState().screen).toEqual({ screen: 'lobby' })
+
+    dispose?.()
+    dispose = undefined
+    flush()
+    expect(relay.sockets.size).toBe(0)
+    expect(useSessionStore.getState().connectionCode).toBe('654321')
   })
 
-  test('keeps the session lost when the relay drops while connected', () => {
-    setClientStateSignal(RelayClientState.DISCONNECTED)
-    currentRelayStatus = 'connected'
-    flush()
+  test('keeps the client-closed reason while retries find no desktop', async () => {
+    mountHooks()
+    flow.handleConnect('123456')
+    await waitForStatus('connected')
 
-    mountHook()
+    const opened = vi.spyOn(relay.sockets, 'add')
 
-    expect(mocks.lose).toHaveBeenCalledWith('pc')
-    expect(mocks.disconnect).not.toHaveBeenCalled()
-    expect(mocks.replaceScreen).not.toHaveBeenCalled()
+    relay.dropConduit(true)
+    await waitForStatus('lost')
+
+    await vi.waitFor(
+      () => {
+        expect(opened).toHaveBeenCalled()
+        expect(relay.sockets.size).toBe(0)
+      },
+      { timeout: 3000 },
+    )
+
+    expect(useRelayStore.getState()).toMatchObject({ lostReason: 'client-closed', status: 'lost' })
+    expect(useSessionStore.getState().connectionCode).toBe('123456')
+    relay.restoreConduit()
+    await waitForStatus('connected')
   })
 
-  test('keeps a lost session while its retries find no desktop', () => {
-    setClientStateSignal(RelayClientState.FAILED_RELAY_UNREACHABLE)
-    currentRelayStatus = 'lost'
-    flush()
+  test('ends a lost session when the relay refuses it for good', async () => {
+    mountHooks()
+    flow.handleConnect('123456')
+    await waitForStatus('connected')
+    useRelayStore.getState().lose('client-closed')
 
-    mountHook()
+    const [socket] = relay.sockets
 
-    expect(mocks.lose).not.toHaveBeenCalled()
-    expect(mocks.disconnect).not.toHaveBeenCalled()
+    const data = JSON.stringify([RelayOpcode.ERROR, { code: 'session_expired' }])
+
+    socket.dispatchEvent(new MessageEvent('message', { data }))
+    await waitForStatus('error')
+
+    expect(useRelayStore.getState().error).toBe('connection.errors.sessionExpired')
+    expect(useSessionStore.getState().connectionCode).toBe('')
+    expect(useNavigationStore.getState().screen).toEqual({ screen: 'connect' })
+    expect(relay.sockets.size).toBe(0)
   })
 
-  test('ends a lost session the relay refuses for good and returns to connect', () => {
-    setClientStateSignal(RelayClientState.FAILED_SESSION_EXPIRED)
-    currentRelayStatus = 'lost'
-    flush()
+  test('reports a rejected pairing without redirecting or saving the failed code', async () => {
+    mountHooks()
+    flow.handleConnect(SIM_INVALID_CODE)
+    await waitForStatus('error')
 
-    mountHook()
-
-    expect(mocks.disconnect).toHaveBeenCalledTimes(1)
-    expect(mocks.setError).toHaveBeenCalledWith('connection.errors.sessionExpired')
-    expect(mocks.replaceScreen).toHaveBeenCalledWith({ screen: 'connect' }, { stripCode: true })
+    expect(useRelayStore.getState().error).toBe('connection.errors.invalidCode')
+    expect(useSessionStore.getState().connectionCode).toBe('')
+    expect(useNavigationStore.getState().screen).toEqual({ screen: 'connect' })
+    expect(relay.sockets.size).toBe(0)
   })
 
-  test("loses the session on Conduit's notice and stays lost while the socket is still up", () => {
-    setClientStateSignal(RelayClientState.CONNECTED)
-    currentRelayStatus = 'connected'
+  test('ends an unaccepted pairing when the socket closes without a refusal', async () => {
+    relay.setApprovalMode('manual')
+    mountHooks()
+    flow.handleConnect('123456')
     flush()
+    expect(relay.sockets.size).toBe(1)
 
-    mountHook()
+    relay.dropConduit(false)
+    await waitForStatus('disconnected')
 
-    clientClosed.listener?.()
-    expect(mocks.lose).toHaveBeenCalledWith('client-closed')
-
-    currentRelayStatus = 'lost'
-
-    expect(mocks.setConnected).toHaveBeenCalledTimes(1)
-
-    setClientStateSignal(RelayClientState.DISCONNECTED)
-    flush()
-    setClientStateSignal(RelayClientState.CONNECTED)
-    flush()
-
-    expect(mocks.setConnected).toHaveBeenCalledTimes(2)
-  })
-
-  test('sets a reconnect error for failed relay states', () => {
-    setClientStateSignal(RelayClientState.FAILED_SESSION_EXPIRED)
-    flush()
-
-    mountHook()
-
-    expect(mocks.disconnect).toHaveBeenCalledTimes(1)
-    expect(mocks.setError).toHaveBeenCalledWith('connection.errors.sessionExpired')
+    expect(useSessionStore.getState().connectionCode).toBe('')
+    expect(useNavigationStore.getState().screen).toEqual({ screen: 'connect' })
+    expect(relay.sockets.size).toBe(0)
   })
 })

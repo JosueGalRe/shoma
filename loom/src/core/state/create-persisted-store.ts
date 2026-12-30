@@ -26,6 +26,7 @@ export interface SolidPersistedStore<T extends object> extends SolidStore<T> {
   persist: {
     getOptions: () => { name: `shoma:${string}` }
     rehydrate: () => void
+    save: () => void
   }
 }
 
@@ -253,6 +254,9 @@ export function createPersistedStore<T extends object>(
           return mergeHydratedIntoBase(current, hydrated)
         })
       }
+    },
+    save() {
+      writePersistedState(resolveStorage(storageKind), options, store.getState())
     },
   }
 
