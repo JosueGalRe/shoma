@@ -137,6 +137,34 @@ test('adds up what is at the bottom, and moves the toasts with it as it grows or
   Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
 })
 
+test('stops measuring an inactive footer and reads its current height when reactivated in place', async () => {
+  const [active, setActive] = createSignal(true)
+  const [height, setHeight] = createSignal(64)
+  const view = render(() => {
+    const ref = foot(active)
+
+    return <footer ref={ref} data-height={height()} />
+  })
+  const node = view.getByRole('contentinfo')
+
+  flush()
+  expect(readFoot()).toBe('64px')
+  setActive(false)
+  flush()
+  await Promise.resolve()
+  expect(readFoot()).toBe('0px')
+  expect(observers).toHaveLength(0)
+  setHeight(92)
+  flush()
+  expect(readFoot()).toBe('0px')
+  setActive(true)
+  flush()
+  expect(view.getByRole('contentinfo')).toBe(node)
+  expect(readFoot()).toBe('92px')
+  expect(observers).toHaveLength(1)
+  expect(observers[0]?.element).toBe(node)
+})
+
 test('follows a footer that only loses padding, as over an open keyboard', async () => {
   const [height, setHeight] = createSignal(80)
 
@@ -229,7 +257,9 @@ test('tells the height of the toast that shows, not of the one it replaced, and 
     return []
   }
 
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(54)
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function read(this: HTMLElement) {
+    return this.dataset.type === 'error' ? 86 : 54
+  })
 
   render(() => {
     return (
@@ -251,13 +281,18 @@ test('tells the height of the toast that shows, not of the one it replaced, and 
     expect(readHeight()).toBe('54px')
   })
 
-  const second = toast?.add({ title: 'Two', type: 'info' }) ?? ''
+  const second = toast?.add({ title: 'Two', type: 'error' }) ?? ''
 
   flush()
   await Promise.resolve()
   expect(readHeight()).toBe('54px')
 
   toast?.close(first)
+  flush()
+  await waitFor(() => {
+    expect(readHeight()).toBe('86px')
+  })
+
   toast?.close(second)
   flush()
 

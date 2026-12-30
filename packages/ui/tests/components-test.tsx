@@ -1,5 +1,6 @@
 import { createSignal, flush } from 'solid-js'
 
+import { Toast } from '@kobalte/core/toast'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -31,6 +32,38 @@ import { ToastProvider } from '../src/components/toast'
 import { OverlayContainer, OverlayCounter } from '../src/overlay-container'
 import { useToast } from '../src/use-toast'
 
+function renderToasts() {
+  let manager: ReturnType<typeof useToast> | undefined
+
+  function Driver() {
+    manager = useToast()
+
+    return null
+  }
+
+  const view = render(() => {
+    return (
+      <ToastProvider closeLabel="Close">
+        <Driver />
+      </ToastProvider>
+    )
+  })
+
+  if (!manager) {
+    throw new Error('Toast provider did not mount')
+  }
+
+  return { ...manager, unmount: view.unmount }
+}
+
+function swipeDown(node: HTMLElement) {
+  Object.assign(node, { hasPointerCapture: vi.fn().mockReturnValue(false), setPointerCapture: vi.fn() })
+  fireEvent.pointerDown(node, { button: 0, clientY: 0 })
+  fireEvent.pointerMove(node, { clientY: 20 })
+  fireEvent.pointerMove(node, { clientY: 90 })
+  fireEvent.pointerUp(node, { clientY: 90 })
+}
+
 beforeAll(() => {
   if (typeof globalThis.ResizeObserver === 'undefined') {
     globalThis.ResizeObserver = class {
@@ -43,6 +76,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
 })
 
 describe('@shoma/ui Solid 2 components', () => {
@@ -439,71 +473,163 @@ describe('@shoma/ui Solid 2 components', () => {
     portalHost.remove()
   })
 
-  it('shows, updates in place, and closes toasts through ToastProvider + useToast', async () => {
-    const onAction = vi.fn()
+  it('updates the same toast node, removes its old action, then dismisses it', () => {
+    const toast = renderToasts()
+    const id = toast.add({ action: { label: 'Undo', onClick: vi.fn() }, title: 'Saved runes', type: 'success' })
 
-    function ToastDriver() {
-      const toast = useToast()
+    flush()
 
-      return (
-        <div>
-          <Button
-            onClick={() => {
-              toast.add({
-                action: { label: 'Undo', onClick: onAction },
-                id: 'status',
-                title: 'Saved runes',
-                type: 'success',
-              })
-            }}
-          >
-            Show Toast
-          </Button>
+    const node = screen.getByRole('status')
 
-          <Button
-            onClick={() => {
-              toast.add({
-                id: 'status',
-                title: 'Updated runes',
-                type: 'info',
-              })
-            }}
-          >
-            Update Toast
-          </Button>
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy()
+    toast.add({ id, title: 'Updated runes', type: 'info' })
+    flush()
+    expect(screen.getByRole('status')).toBe(node)
+    expect(node.textContent).toBe('Updated runes')
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+    toast.close(id)
+    flush()
+    expect(node.isConnected).toBe(false)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
 
-          <Button
-            onClick={() => {
-              toast.close('status')
-            }}
-          >
-            Close Toast
-          </Button>
-        </div>
-      )
+  it('restores a pending invite after its error is dismissed', async () => {
+    const toast = renderToasts()
+    const answer = vi.fn()
+
+    const id = toast.add({
+      buttons: () => {
+        return <Button onClick={answer}>Accept</Button>
+      },
+      title: 'Invitation',
+      type: 'info',
+    })
+
+    flush()
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    toast.add({ title: 'Failed to accept', type: 'error' })
+
+    toast.add({
+      buttons: () => {
+        return <Button onClick={answer}>Retry</Button>
+      },
+      id,
+      title: 'Updated invitation',
+      type: 'info',
+    })
+
+    flush()
+    expect(screen.getByRole('status').textContent).toBe('Failed to accept')
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(answer).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets notices expire in order before returning to the next unanswered invite', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    try {
+      const toast = renderToasts()
+      const answer = vi.fn()
+      const buttons = () => {
+        return <Button onClick={answer}>Accept</Button>
+      }
+      const first = toast.add({ buttons, title: 'First invite', type: 'info' })
+
+      toast.add({ buttons, title: 'Next invite', type: 'info' })
+      flush()
+      expect(screen.getByText('First invite')).toBeTruthy()
+      toast.add({ timeout: 100, title: 'Notice one', type: 'info' })
+      toast.add({ timeout: 100, title: 'Notice two', type: 'info' })
+      toast.close(first)
+      flush()
+
+      for (const title of ['Notice one', 'Notice two']) {
+        expect(screen.getByRole('status').textContent).toBe(title)
+        await vi.advanceTimersByTimeAsync(100)
+        flush()
+      }
+
+      expect(screen.getByText('Next invite')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+      expect(answer).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never registers queued renderers with Kobalte, even when closed before display', () => {
+    const show = vi.spyOn(Toast.toaster, 'show')
+    const toast = renderToasts()
+    const first = toast.add({ title: 'First', type: 'info' })
+    const buttons = vi.fn()
+    const queued = toast.add({ buttons, title: 'Waiting', type: 'info' })
+
+    flush()
+    toast.close(queued)
+    toast.close(first)
+    flush()
+    expect(show).toHaveBeenCalledTimes(1)
+    expect(buttons).not.toHaveBeenCalled()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('releases the visible toast and never promotes pending callbacks after teardown', async () => {
+    const show = vi.spyOn(Toast.toaster, 'show')
+    const dismiss = vi.spyOn(Toast.toaster, 'dismiss')
+    const toast = renderToasts()
+    const buttons = vi.fn()
+
+    toast.add({ title: 'First', type: 'info' })
+    toast.add({ buttons, title: 'Waiting', type: 'info' })
+    flush()
+    toast.unmount()
+    await Promise.resolve()
+    toast.add({ buttons, title: 'Late answer', type: 'info' })
+    flush()
+    expect(show).toHaveBeenCalledTimes(1)
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith(show.mock.results[0]?.value)
+    expect(buttons).not.toHaveBeenCalled()
+  })
+
+  it.each(['Escape', 'swipe'])('blocks %s only for button toasts', async (gesture) => {
+    const toast = renderToasts()
+    const id = toast.add({
+      buttons: () => {
+        return <button type="button">Accept</button>
+      },
+      title: 'Invitation',
+      type: 'info',
+    })
+    const dismiss = () => {
+      const node = screen.getByRole('status')
+      const button = screen.getByRole('button')
+
+      button.focus()
+
+      if (gesture === 'Escape') {
+        fireEvent.keyDown(button, { key: 'Escape' })
+      } else {
+        swipeDown(node)
+      }
+
+      flush()
     }
 
-    const view = render(() => {
-      return (
-        <ToastProvider closeLabel="Close">
-          <ToastDriver />
-        </ToastProvider>
-      )
-    })
-
-    fireEvent.click(view.getByRole('button', { name: 'Show Toast' }))
-
-    await waitFor(() => {
-      expect(screen.getByText('Saved runes')).toBeTruthy()
-    })
-
-    fireEvent.click(view.getByRole('button', { name: 'Update Toast' }))
-
-    await waitFor(() => {
-      expect(screen.getByText('Updated runes')).toBeTruthy()
-    })
-
-    fireEvent.click(view.getByRole('button', { name: 'Close Toast' }))
     flush()
+    dismiss()
+    expect(screen.getByRole('status').hasAttribute('data-swipe')).toBe(false)
+    expect(screen.getByRole('status').hasAttribute('data-closed')).toBe(false)
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeTruthy()
+    toast.close(id)
+    toast.add({ title: 'Notice', type: 'info' })
+    flush()
+    expect(screen.getByRole('status').textContent).toBe('Notice')
+    dismiss()
+
+    await waitFor(() => {
+      expect(screen.queryByRole('status')).toBeNull()
+    })
   })
 })

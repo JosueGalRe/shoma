@@ -1,6 +1,15 @@
 import { Portal, Show } from '@solidjs/web'
 import type { JSX } from '@solidjs/web'
-import { type Accessor, createSignal, createUniqueId, onCleanup, type Setter } from 'solid-js'
+import {
+  type Accessor,
+  createContext,
+  createSignal,
+  createUniqueId,
+  onCleanup,
+  type Setter,
+  untrack,
+  useContext,
+} from 'solid-js'
 
 import { Toast } from '@kobalte/core/toast'
 import { attrs, create } from '@stylexjs/stylex'
@@ -16,6 +25,7 @@ import { FadeImage } from './fade-image'
 import { Icon } from './icon'
 import { IconButton } from './icon-button'
 
+import type { ToastComponent, ToastComponentProps } from '@kobalte/core/toast'
 import type { StyleXStyles } from '@stylexjs/stylex'
 
 export interface ToastProviderProps {
@@ -55,19 +65,30 @@ function ToastItem(props: ToastItemProps) {
 
   return (
     <Toast
-      ref={boxRef}
+      ref={(node) => {
+        boxRef(node)
+
+        // Kobalte closes on pointerup even if the custom swipe events were canceled.
+        node.addEventListener(
+          'pointermove',
+          (event) => {
+            if (props.options().buttons) {
+              event.stopPropagation()
+            }
+          },
+          { capture: true },
+        )
+      }}
       data-type={props.options().type}
       duration={duration()}
       persistent={isPersistent()}
       priority="low"
       toastId={props.toastId}
-      onSwipeMove={
-        props.options().buttons
-          ? (event) => {
-              event.preventDefault()
-            }
-          : undefined
-      }
+      onEscapeKeyDown={(event) => {
+        if (props.options().buttons) {
+          event.preventDefault()
+        }
+      }}
       {...attrs(styles.toast, bars[props.options().type], props.hiddenOnExit && styles.hideOnClose)}
     >
       <Show
@@ -116,74 +137,107 @@ function ToastItem(props: ToastItemProps) {
   )
 }
 
-interface ToastEntry {
+interface VisibleToast {
+  id: string
   numericId: number
   options: Accessor<ToastOptions>
   setOptions: Setter<ToastOptions>
 }
 
-// Figma "Snackbar" (UI KIT): one at a time at the bottom of the screen; a newer one fades over the older
+// Kobalte retains dismissed renderers. Keep the shared renderer free of provider and action closures.
+const ToastRenderer = createContext<ToastComponent>()
+
+function renderToast(props: ToastComponentProps) {
+  return useContext(ToastRenderer)?.(props)
+}
+
+// Show notices in order, then return to the oldest unanswered invite.
 export function ToastProvider(props: ToastProviderProps) {
   const container = useOverlayContainer()
   const regionId = createUniqueId()
-  const entries = new Map<string, ToastEntry>()
+  const entries = new Map<string, ToastOptions>()
+  let visible: VisibleToast | undefined
+  let disposed = false
   let sequence = 0
+
+  function showNext() {
+    const next =
+      [...entries].find(([, options]) => {
+        return !options.buttons
+      }) ?? entries.entries().next().value
+
+    if (visible) {
+      if (next?.[0] === visible.id) {
+        visible.setOptions(next[1])
+
+        return
+      }
+
+      Toast.toaster.dismiss(visible.numericId)
+      visible = undefined
+    }
+
+    if (next) {
+      const [id, initial] = next
+      const [options, setOptions] = createSignal(initial)
+      const numericId = Toast.toaster.show(renderToast, { region: regionId })
+
+      visible = { id, numericId, options, setOptions }
+    }
+  }
+
+  function renderVisible(toastProps: ToastComponentProps) {
+    const entry = visible
+    const toastId = untrack(() => {
+      return toastProps.toastId
+    })
+
+    if (!entry || entry.numericId !== toastId) {
+      return null
+    }
+
+    return (
+      <ToastItem
+        closeLabel={props.closeLabel}
+        hiddenOnExit={props.hideOnExit?.(entry.id) ?? false}
+        options={entry.options}
+        toastId={entry.numericId}
+        onUnmount={() => {
+          // Child cleanup runs before the provider's. Never promote a waiting entry during teardown.
+          queueMicrotask(() => {
+            if (visible === entry) {
+              visible = undefined
+              entries.delete(entry.id)
+              showNext()
+            }
+          })
+        }}
+      />
+    )
+  }
 
   const manager: ToastManager = {
     add(options) {
       const id = options.id ?? `toast-${(sequence += 1)}`
-      const existing = entries.get(id)
 
-      if (existing !== undefined) {
-        existing.setOptions(() => {
-          return options
-        })
-
-        return id
+      if (!disposed) {
+        entries.set(id, options)
+        showNext()
       }
-
-      const [readOptions, setOptions] = createSignal(options)
-      const numericId = Toast.toaster.show(
-        (toastProps) => {
-          return (
-            <ToastItem
-              closeLabel={props.closeLabel}
-              hiddenOnExit={props.hideOnExit?.(id) ?? false}
-              options={readOptions}
-              toastId={toastProps.toastId}
-              onUnmount={() => {
-                if (entries.get(id)?.numericId === numericId) {
-                  entries.delete(id)
-                }
-              }}
-            />
-          )
-        },
-        { region: regionId },
-      )
-
-      entries.set(id, { numericId, options: readOptions, setOptions })
 
       return id
     },
     close(id) {
-      const entry = entries.get(id)
-
-      if (entry === undefined) {
-        return
+      if (entries.delete(id) && visible?.id === id) {
+        showNext()
       }
-
-      entries.delete(id)
-      Toast.toaster.dismiss(entry.numericId)
     },
   }
 
   onCleanup(() => {
-    for (const entry of entries.values()) {
-      Toast.toaster.dismiss(entry.numericId)
-    }
-
+    disposed = true
     entries.clear()
+    showNext()
   })
 
   return (
@@ -191,9 +245,11 @@ export function ToastProvider(props: ToastProviderProps) {
       {props.children}
 
       <Portal mount={container() ?? undefined}>
-        <Toast.Region limit={1} regionId={regionId} swipeDirection="down" topLayer>
-          <Toast.List {...attrs(styles.viewport, props.style)} />
-        </Toast.Region>
+        <ToastRenderer value={renderVisible}>
+          <Toast.Region limit={1} regionId={regionId} swipeDirection="down" topLayer>
+            <Toast.List {...attrs(styles.viewport, props.style)} />
+          </Toast.Region>
+        </ToastRenderer>
       </Portal>
     </ToastContext>
   )

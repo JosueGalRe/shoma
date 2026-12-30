@@ -590,6 +590,38 @@ describe('received lobby invitations', () => {
     expect(writes).toEqual([])
   }
 
+  test('a failed answer shows an error, then restores the invite for a retry', async () => {
+    await openAt('/connected/lobby', { phase: 'Lobby' })
+
+    const request = transport.request.bind(transport)
+
+    transport.request = (url, method, body) => {
+      if (url.startsWith(`${path}/`) && method === LcuHttpMethod.POST) {
+        transport.request = request
+
+        return Promise.resolve({ content: null, status: 500 })
+      }
+
+      return request(url, method, body)
+    }
+
+    document.querySelector<HTMLButtonElement>(answers)?.click()
+    await settle(260)
+    expect(document.body.textContent).toContain(i18n.t('errors.generic'))
+    expect(document.querySelectorAll(answers)).toHaveLength(0)
+
+    document.querySelector<HTMLButtonElement>('[role="status"] button[aria-label="Close"]')?.click()
+    await settle(260)
+    expect(document.body.textContent).not.toContain(i18n.t('errors.generic'))
+    expect(document.body.textContent).toContain('Pilot invited you to Swiftplay')
+    expect(document.querySelectorAll(answers)).toHaveLength(2)
+
+    document.querySelector<HTMLButtonElement>(answers)?.click()
+    await settle(260)
+    expect(writes).toEqual([`POST ${path}/first/accept`])
+    expect(document.querySelectorAll(answers)).toHaveLength(0)
+  })
+
   test('a cache read of champ select invalidates the tap even if ReadyCheck returns before dispatch', async () => {
     await openAt('/connected/lobby', { phase: 'ReadyCheck' })
 
