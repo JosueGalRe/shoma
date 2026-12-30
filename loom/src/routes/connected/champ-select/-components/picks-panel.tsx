@@ -1,9 +1,6 @@
 import { Show } from '@solidjs/web'
 import { createMemo, createSignal } from 'solid-js'
 
-import { EmptySlot } from '@shoma/ui/empty-slot'
-import { FadeImage } from '@shoma/ui/fade-image'
-import { Icon } from '@shoma/ui/icon'
 import { ScrollArea } from '@shoma/ui/scroll-area'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
@@ -30,23 +27,10 @@ import { useTranslation } from '@/i18n'
 import { resolveSpellIcon } from '@/lib/asset-resolver'
 
 import { ChampSelectAction } from './champ-select-action'
+import { PickSlot } from './pick-slot'
 import { PicksDecoration } from './picks-decoration'
 
 import type { ChampSelectTab, PicksPanelProps } from './champ-select-screen-types'
-import type { IconName } from '@shoma/ui/icon'
-import type { StyleXStyles } from '@stylexjs/stylex'
-
-interface PickSlotProps {
-  icon: IconName
-  // Undefined with nothing picked, '' for what has no art to show
-  image: string | undefined
-  isPickingCards: boolean
-  isStarting: boolean
-  label: string
-  onOpenTab: (tab: ChampSelectTab) => void
-  style: StyleXStyles
-  tab: ChampSelectTab
-}
 
 // The Figma's sizes from 821px of height inside the safe area, down to 566: all together they give up each pixel the screen
 // Loses, so all of them show at once with what's above and below (318px). Under that, they scroll
@@ -58,49 +42,6 @@ const SQUARE_SIZE = `clamp(44px, 44px + ${SPARE} * 0.1412, 80px)`
 
 function tile(path: string | undefined) {
   return path ? communityDragonGameDataUrl(path) : undefined
-}
-
-function PickSlot(props: PickSlotProps) {
-  function open() {
-    props.onOpenTab(props.tab)
-  }
-
-  return (
-    <Show when={!props.isPickingCards || props.tab === 'champion'}>
-      <Show
-        when={props.image !== undefined}
-        fallback={
-          <EmptySlot
-            aria-label={props.label}
-            disabled={props.isStarting}
-            icon={<Icon name={props.icon} />}
-            style={props.style}
-            onClick={open}
-          />
-        }
-      >
-        <button
-          aria-label={props.label}
-          disabled={props.isStarting}
-          type="button"
-          {...attrs(styles.filled, props.style)}
-          onClick={open}
-        >
-          <Show when={props.image && props.image !== '' ? props.image : undefined} fallback={<Icon name={props.icon} />}>
-            {(src) => {
-              return (
-                <FadeImage
-                  fallback={props.tab === 'emote' ? <Icon name={props.icon} /> : undefined}
-                  src={src()}
-                  style={styles.image}
-                />
-              )
-            }}
-          </Show>
-        </button>
-      </Show>
-    </Show>
-  )
 }
 
 // Figma "Picks": what the player takes into the game, in the frame the Figma draws: the champion, its skin, the two
@@ -233,37 +174,17 @@ export function PicksPanel(props: PicksPanelProps) {
           <PicksDecoration />
         </Show>
 
-        <Show
-          when={championArt()}
-          fallback={
-            <EmptySlot
-              aria-label={t('champSelect.champion')}
-              disabled={props.isStarting}
-              icon={<Icon name="champion" />}
-              style={styles.champion}
-              variant="friend"
-              onClick={() => {
-                props.onOpenTab('champion')
-              }}
-            />
-          }
-        >
-          {(art) => {
-            return (
-              <button
-                aria-label={t('champSelect.champion')}
-                disabled={props.isStarting}
-                type="button"
-                {...attrs(styles.filled, styles.champion)}
-                onClick={() => {
-                  props.onOpenTab('champion')
-                }}
-              >
-                <FadeImage src={art()} style={styles.image} />
-              </button>
-            )
-          }}
-        </Show>
+        <PickSlot
+          emptyVariant="friend"
+          icon="champion"
+          image={championArt()}
+          isPickingCards={props.isPickingCards}
+          isStarting={props.isStarting}
+          label={t('champSelect.champion')}
+          style={styles.champion}
+          tab="champion"
+          onOpenTab={props.onOpenTab}
+        />
 
         {/* Valentía's champion, and so its skin, is revealed at the loading screen */}
         <Show when={championId() !== BRAVERY_CHAMPION_ID}>
@@ -416,35 +337,8 @@ const styles = create({
     paddingBlockEnd: EDGE,
     paddingBlockStart: EDGE,
   },
-  filled: {
-    WebkitTapHighlightColor: 'transparent',
-    alignItems: 'center',
-    backgroundColor: color.background,
-    borderColor: color.accent,
-    borderStyle: 'solid',
-    borderWidth: 2,
-    boxSizing: 'border-box',
-    color: color.icon,
-    cursor: { ':disabled': 'default', default: 'pointer' },
-    display: 'flex',
-    justifyContent: 'center',
-    opacity: { ':disabled': 0.4, default: 1 },
-    outlineColor: color.focusRing,
-    outlineOffset: 2,
-    outlineStyle: { ':focus-visible': 'solid', default: 'none' },
-    outlineWidth: 2,
-    padding: 0,
-    position: 'relative',
-    touchAction: 'manipulation',
-  },
   hidden: {
     display: 'none',
-  },
-  image: {
-    display: 'block',
-    height: '100%',
-    objectFit: 'cover',
-    width: '100%',
   },
   row: {
     display: 'flex',

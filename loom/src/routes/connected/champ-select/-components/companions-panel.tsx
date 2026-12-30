@@ -9,12 +9,11 @@ import { Radio, RadioGroup } from '@shoma/ui/radio-group'
 import { ScrollArea } from '@shoma/ui/scroll-area'
 import { text } from '@shoma/ui/text'
 import { TextField } from '@shoma/ui/text-field'
-import { Tile, TileGroup } from '@shoma/ui/tile'
+import { TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { useToast } from '@shoma/ui/use-toast'
 import { attrs, create } from '@stylexjs/stylex'
 
-import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import {
   companionInventoryDescriptor,
@@ -31,7 +30,6 @@ import { SortSheet } from '@/features/champ-select/components/sort-sheet'
 import {
   type CompanionSort,
   hasAcquiredDates,
-  type OwnedCompanion,
   readOwnedCompanions,
   searchCompanions,
   sortCompanions,
@@ -42,6 +40,7 @@ import { readQueryData } from '@/features/champ-select/query-utils'
 import { useTranslation } from '@/i18n'
 
 import { ChampSelectAction } from './champ-select-action'
+import { CompanionTile } from './companion-tile'
 import { readSaveNote } from './save-note'
 
 import type { CompanionsPanelProps } from './champ-select-screen-types'
@@ -49,49 +48,6 @@ import type { CompanionsPanelProps } from './champ-select-screen-types'
 const NONE = '0'
 // An event is newer than what was asked for before it
 const inventoryUpdates = { ...companionInventoryDescriptor, supersedesReads: true }
-
-interface CompanionTileProps {
-  disabledIds: ReadonlySet<string> | null
-  isSaving: boolean
-  onInfo: (companionId: number, opener: HTMLElement) => void
-  owner: OwnedCompanion
-  selectedId: number | null
-}
-
-function CompanionTile(props: CompanionTileProps) {
-  const { t } = useTranslation()
-  const allowed = createMemo(() => {
-    return props.owner.levels.filter(({ contentId }) => {
-      return !props.disabledIds?.has(contentId)
-    })
-  })
-  const shown = createMemo(() => {
-    return (
-      props.owner.levels.find(({ itemId }) => {
-        return itemId === props.selectedId
-      }) ??
-      allowed().at(-1) ??
-      props.owner.companion
-    )
-  })
-
-  return (
-    <Tile
-      disabled={props.isSaving || allowed().length === 0}
-      image={shown().loadoutsIcon ? communityDragonGameDataUrl(shown().loadoutsIcon) : ''}
-      infoLabel={t('champSelect.companions.about', { name: shown().name })}
-      label={shown().name}
-      loading="lazy"
-      style={styles.tile}
-      value={String(shown().itemId)}
-      onInfoClick={(event) => {
-        if (event.currentTarget instanceof HTMLElement) {
-          props.onInfo(props.owner.companion.itemId, event.currentTarget)
-        }
-      }}
-    />
-  )
-}
 
 // Figma "Tacticians" (343:28111, 345:28907): the player's own companions by family, each at its highest level the queue
 // Takes; its info has the others. Other modes share the one picked, which CONFIRM says before it's saved
@@ -507,10 +463,5 @@ const styles = create({
   subtitle: {
     color: color.text,
     margin: 0,
-  },
-  tile: {
-    aspectRatio: '1',
-    height: 'auto',
-    width: '100%',
   },
 })
