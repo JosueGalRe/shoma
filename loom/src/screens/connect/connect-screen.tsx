@@ -138,15 +138,15 @@ export function ConnectScreen(props: ConnectScreenProps) {
 
       <Show when={isConnecting() || !openView()}>
         <footer {...attrs(styles.footer)}>
-          <Show when={installLabel()}>
-            {(label) => {
-              return (
-                <Button size="medium" variant="tertiary" onClick={handleInstall}>
-                  {label()}
-                </Button>
-              )
-            }}
-          </Show>
+          <Button
+            disabled={!installLabel()}
+            size="medium"
+            style={!installLabel() && styles.unavailable}
+            variant="tertiary"
+            onClick={handleInstall}
+          >
+            {installLabel() ?? t('pwa.install')}
+          </Button>
 
           <a href={__GIT_COMMIT_URL__} rel="noopener noreferrer" target="_blank" {...attrs(text.body4, styles.build)}>
             Build {__GIT_COMMIT_SHORT__}
@@ -164,7 +164,7 @@ const fadeIn = keyframes({
 
 const styles = create({
   build: {
-    color: color.textMuted,
+    color: color.textSecondary,
     textDecoration: 'none',
   },
   connecting: {
@@ -206,5 +206,9 @@ const styles = create({
     flexGrow: 1,
     minHeight: 0,
     overflowY: 'auto',
+  },
+  // Keep the button's natural height before the browser offers installation.
+  unavailable: {
+    visibility: 'hidden',
   },
 })

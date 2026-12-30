@@ -187,7 +187,7 @@ describe('app installation', () => {
   it('offers the browser prompt once it is available and hides it after use', async () => {
     const prompt = vi.fn()
     await open('/')
-    expect(findButton('Install app')).toBeUndefined()
+    expect(findButton('Install app')?.disabled).toBe(true)
 
     globalThis.dispatchEvent(
       Object.assign(new Event('beforeinstallprompt'), { prompt, userChoice: Promise.resolve({ outcome: 'accepted' }) }),
@@ -197,7 +197,7 @@ describe('app installation', () => {
     await settle()
 
     expect(prompt).toHaveBeenCalledOnce()
-    expect(findButton('Install app')).toBeUndefined()
+    expect(findButton('Install app')?.disabled).toBe(true)
   })
 
   it('uses the supplied label and action without a browser prompt', async () => {
