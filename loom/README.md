@@ -18,7 +18,7 @@ Loom is the next-generation mobile web user interface for Sho'ma. It provides a 
 - `src/features/` — Domain-driven feature modules (e.g., lobby, champ-select)
 - `src/components/` — Shared UI components and primitives
 - `src/core/` — Cross-cutting runtime logic (relay, LCU parsers, navigation, query adapter, stores)
-- `src/routes/` — Screen entry components driven by the internal navigation state machine
+- `src/screens/` — Lazy screen entrypoints and the connected shell
 - `src/lib/` — Shared utilities and helper functions
 - `src/constants/` — Static constants and configuration values
 

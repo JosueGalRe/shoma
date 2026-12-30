@@ -360,7 +360,7 @@ export const lintConfig: UserConfig['lint'] = {
           '^pages',
           '^plugins',
           '^providers',
-          '^router',
+          '^screens',
           '^services',
           '^store',
           '^styles',

@@ -61,7 +61,7 @@ async function createKeyPair(): Promise<{ pem: string; privateKey: CryptoKey }> 
 
 /**
  * Leyline and Conduit in one: answers loom's relay socket with Conduit's handshake, approval and mobile frames,
- * and serves them from the simulated world. Every socket (the app's and each route loader's) shares the world.
+ * and serves them from the simulated world. Every socket shares the world.
  */
 export class SimRelay {
   readonly world: SimWorld

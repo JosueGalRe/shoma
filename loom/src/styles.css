@@ -131,7 +131,7 @@ body {
   color: #f0e6d2;
 }
 
-/* Page changes (the router's defaultViewTransition): a short cross-fade instead of a cut */
+/* Screen changes use a short cross-fade. */
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 200ms;

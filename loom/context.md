@@ -9,7 +9,7 @@ Loom follows a **feature-driven structure**. Logic is grouped by domain rather t
 - `src/features/`: Domain-driven modules (e.g., `lobby`, `champ-select`).
 - `src/components/`: Shared UI primitives and layout components.
 - `src/core/`: Cross-cutting runtime logic (relay, LCU parsers, navigation state machine, query adapter, global stores).
-- `src/routes/`: Screen entry components rendered by the internal navigation state machine.
+- `src/screens/`: Lazy screen entrypoints and the connected shell, rendered by `src/app.tsx`.
 - `src/lib/`: Shared utilities and helper functions.
 - `src/constants/`: Static domain constants and configuration.
 
@@ -76,7 +76,7 @@ Loom styles with **StyleX** (`attrs(...)` in Solid JSX so StyleX emits `class`) 
 Loom uses an internal history-backed navigation state machine (`src/core/navigation/`).
 
 - **URL Stability**: Screen transitions push entries onto `window.history` while keeping `pathname` at `/` (and preserving `?code=` / `?sim` query parameters).
-- **Private Helpers**: Files or folders within `src/routes/` that are screen-local helpers are prefixed with `-` (e.g., `-components/`, `-hooks/`).
+- **Screen-local helpers**: Keep `components/` and `hooks/` beside the screen that uses them.
 - **View Transitions**: Screen changes run through `document.startViewTransition` when supported, with overlay history (Social) coordinated via `useSocialHistory`.
 
 ## Data Validation

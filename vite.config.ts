@@ -8,14 +8,12 @@ const ignorePatterns = [
   '**/dist/**',
   '**/*.d.ts',
   '**/bun-test.d.ts',
-  '**/routeTree.gen.ts',
   '**/tsconfig.tsbuildinfo',
   'leyline/**',
   'loom/tests/**',
   'loom/src/**/*.test.ts',
   'loom/src/testing/**',
   'legacy/**',
-  '**/routeTree.gen.ts',
 ]
 
 export default defineConfig({

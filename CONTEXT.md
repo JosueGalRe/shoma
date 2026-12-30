@@ -25,7 +25,7 @@ Loom has undergone a significant structural refactor to a domain-driven architec
 - `src/features/`: Domain-driven feature folders (e.g., `lobby`, `champ-select`, `social`).
   - Each feature folder typically contains `components/`, `hooks/`, `utils/`, and `types/`.
 - `src/core/`: Cross-cutting runtime modules (`relay`, `lcu`, `navigation`, `state`, `http`, `query`).
-- `src/routes/`: Screen entry components (`index`, `connected/*`), rendered via `src/app.tsx` and the internal navigation state machine (`src/core/navigation/`).
+- `src/screens/`: Lazy screen entrypoints and the connected shell, rendered by `src/app.tsx` using `src/core/navigation/`.
   - Screen-local helpers and components are prefixed with `-`.
 - `src/components/`: The app shell (layout), logo and PWA update prompt; UI primitives come from `@shoma/ui`.
 - `src/lib/`: Shared utilities (asset-resolver, fuzzy-search, normalizers).

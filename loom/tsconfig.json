@@ -9,8 +9,7 @@
       "@/*": ["./src/*"],
       "@components/*": ["./src/components/*"],
       "@core/*": ["./src/core/*"],
-      "@features/*": ["./src/features/*"],
-      "@routes/*": ["./src/routes/*"]
+      "@features/*": ["./src/features/*"]
     }
   },
   "include": ["src", "tests", "vite.config.ts"]
