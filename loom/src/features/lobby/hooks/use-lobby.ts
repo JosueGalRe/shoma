@@ -37,7 +37,7 @@ import { RelayClientState } from '@/core/relay/relay-client'
 import { useSharedRelayClient } from '@/core/relay/use-relay-client'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
-import { emptyLobbyQueueStatus, type LobbyRolePreferences, useStickyLobbyStore } from '../lobby-store'
+import { emptyLobbyQueueStatus, type LobbyRolePreferences, type StickyLobbyState, useStickyLobbyStore } from '../lobby-store'
 import { readSelectorFlags } from '../utils/lobby-selectors'
 import { writeToLobby } from '../utils/lobby-write'
 import { getQuickPlayAction } from '../utils/quick-play-slots'
@@ -205,9 +205,46 @@ export function useLobby(): UseLobbyResult {
   const lobbyMembers = createMemo(() => {
     return lobbyData()?.members ?? null
   })
-  const stickyLobby = useStickyLobbyStore()
+  // Derive the sticky lobby snapshot synchronously so readers never see a one-flush tear behind an effect write
+  const effectiveSticky = createMemo<StickyLobbyState>((previous) => {
+    const base = previous ?? useStickyLobbyStore.getState()
+    const phase = gameflowPhase()
+
+    if (phase === 'None' || phase === 'ChampSelect' || phase === 'InProgress') {
+      if (base.stickyMembers.length === 0 && base.lobbyCreationTime === null && base.stickyMode === 'normal-draft') {
+        return base
+      }
+
+      return {
+        lobbyCreationTime: null,
+        stickyMembers: [],
+        stickyMode: 'normal-draft',
+      }
+    }
+
+    const members = lobbyMembers()
+    const liveMode = lobbyData()?.mode
+    const hasActiveLobby = Boolean(members?.length) || queueStatus().isSearching || isLobbyGracePeriodActive()
+    const nextLobbyCreationTime = hasActiveLobby ? (base.lobbyCreationTime ?? Date.now()) : null
+    const nextStickyMembers = members?.length ? members : base.stickyMembers
+    const nextStickyMode = members?.length && liveMode ? liveMode : base.stickyMode
+
+    if (
+      nextLobbyCreationTime === base.lobbyCreationTime &&
+      nextStickyMembers === base.stickyMembers &&
+      nextStickyMode === base.stickyMode
+    ) {
+      return base
+    }
+
+    return {
+      lobbyCreationTime: nextLobbyCreationTime,
+      stickyMembers: nextStickyMembers,
+      stickyMode: nextStickyMode,
+    }
+  })
   const lookupMembers = createMemo(() => {
-    return lobbyMembers() ?? stickyLobby.stickyMembers
+    return lobbyMembers() ?? effectiveSticky().stickyMembers
   })
   const summonerIds = createMemo(() => {
     return [
@@ -295,48 +332,34 @@ export function useLobby(): UseLobbyResult {
     return nextIconUrls
   })
 
-  createEffect(
-    () => {
-      return {
-        creationTime: stickyLobby.lobbyCreationTime,
-        graceActive: isLobbyGracePeriodActive(),
-        liveMode: lobbyData()?.mode,
-        members: lobbyMembers(),
-        phase: gameflowPhase(),
-        searching: queueStatus().isSearching,
-        stickyMembers: stickyLobby.stickyMembers,
-        stickyMode: stickyLobby.stickyMode,
-      }
-    },
-    ({ creationTime, graceActive, liveMode, members, phase, searching, stickyMembers, stickyMode }) => {
-      if (phase === 'None' || phase === 'ChampSelect' || phase === 'InProgress') {
-        if (stickyMembers.length > 0 || creationTime !== null || stickyMode !== 'normal-draft') {
-          stickyLobby.clearStickyLobby()
-        }
+  // External persistence sync: mirror derived sticky lobby state into sessionStorage-backed store
+  createEffect(effectiveSticky, (next) => {
+    const current = useStickyLobbyStore.getState()
 
-        return
-      }
+    if (
+      current.lobbyCreationTime === next.lobbyCreationTime &&
+      current.stickyMembers === next.stickyMembers &&
+      current.stickyMode === next.stickyMode
+    ) {
+      return
+    }
 
-      const hasActiveLobby = Boolean(members?.length) || searching || graceActive
-      const nextLobbyCreationTime = hasActiveLobby ? (creationTime ?? Date.now()) : null
-      const nextStickyMembers = members?.length ? members : stickyMembers
-      const nextStickyMode = members?.length && liveMode ? liveMode : stickyMode
+    if (next.stickyMembers.length === 0 && next.lobbyCreationTime === null && next.stickyMode === 'normal-draft') {
+      current.clearStickyLobby()
 
-      if (nextLobbyCreationTime !== creationTime || nextStickyMembers !== stickyMembers || nextStickyMode !== stickyMode) {
-        stickyLobby.syncStickyLobby({
-          lobbyCreationTime: nextLobbyCreationTime,
-          stickyMembers: nextStickyMembers,
-          stickyMode: nextStickyMode,
-        })
-      }
-    },
-  )
+      return
+    }
+
+    current.syncStickyLobby(next)
+  })
 
   const lobbyInputs = createMemo(() => {
     return readLobbyInputs(lobbyData(), readQueryData(gameQueuesQuery) ?? [])
   })
 
   const viewModelInputs = createMemo<LobbyViewModelInputs>(() => {
+    const sticky = effectiveSticky()
+
     return {
       ...lobbyInputs(),
       currentSummoner: parseCurrentSummonerPayload(readQueryData(currentSummonerQuery)),
@@ -346,11 +369,11 @@ export function useLobby(): UseLobbyResult {
       invites: readQueryData(invitesQuery) ?? null,
       isConnected: isConnected(),
       isLobbyGracePeriodActive: isLobbyGracePeriodActive(),
-      lobbyCreationTime: stickyLobby.lobbyCreationTime,
+      lobbyCreationTime: sticky.lobbyCreationTime,
       queueStatus: queueStatus(),
       sentInvites: readQueryData(sentInvitesQuery) ?? null,
-      stickyMembers: stickyLobby.stickyMembers,
-      stickyMode: stickyLobby.stickyMode,
+      stickyMembers: sticky.stickyMembers,
+      stickyMode: sticky.stickyMode,
       summonersById: readQueryData(summonersQuery) ?? {},
     }
   })

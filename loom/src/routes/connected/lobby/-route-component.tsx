@@ -12,7 +12,7 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { useToast } from '@shoma/ui/use-toast'
 import { attrs, create } from '@stylexjs/stylex'
 
-import { screenFoot } from '@/components/layout/toast-feet'
+import { screenFoot, useScreenFoot } from '@/components/layout/toast-feet'
 import { TopBar } from '@/components/layout/top-bar'
 import { useSetLobbySubteam } from '@/core/lcu/lcu-mutations'
 import { createLcuQueryOptions, lobbySessionDescriptor } from '@/core/lcu/queries'
@@ -73,8 +73,6 @@ export function LobbyRouteComponent() {
     return createLcuQueryOptions(lobbySessionDescriptor, transport())
   })
   const footRef = screenFoot()
-  const inQueueFootRef = screenFoot()
-  const [inQueueEl, setInQueueEl] = createSignal<HTMLDivElement | null>(null)
 
   const lobby = createMemo(() => {
     return readQueryData(lobbyQuery)
@@ -106,15 +104,9 @@ export function LobbyRouteComponent() {
   const isSearching = createMemo(() => {
     return lobbyState.viewModel.queueStatus.isSearching && queue.gameflowPhase !== 'ReadyCheck'
   })
-
-  createEffect(
-    () => {
-      return isSearching() ? inQueueEl() : null
-    },
-    (el) => {
-      inQueueFootRef(el)
-    },
-  )
+  const inQueueFootRef = useScreenFoot(() => {
+    return isSearching()
+  })
 
   const isOpenParty = () => {
     return lobbyState.viewModel.partyType === 'open'
@@ -392,7 +384,7 @@ export function LobbyRouteComponent() {
                   {/* Figma "Contador": IN QUEUE over QUIT. It rises over the arch's empty bottom instead of growing the footer, so
                       Nothing above moves, and stays mounted to fade both ways */}
                   <div
-                    ref={setInQueueEl}
+                    ref={inQueueFootRef}
                     inert={!isSearching()}
                     {...attrs(styles.inQueue, isSearching() && styles.inQueueShown)}
                   >

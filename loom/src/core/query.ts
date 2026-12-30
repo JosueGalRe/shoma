@@ -1,4 +1,15 @@
-import { type Accessor, createEffect, createMemo, createSignal, onCleanup, repeat, runWithOwner, untrack } from 'solid-js'
+import {
+  type Accessor,
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  getOwner,
+  onCleanup,
+  repeat,
+  runWithOwner,
+  untrack,
+} from 'solid-js'
 
 import {
   type DefaultError,
@@ -23,6 +34,27 @@ notifyManager.setScheduler((callback) => {
 interface SignalEntry {
   read: () => unknown
   write: (next: () => unknown) => void
+}
+
+function areQueryResultsShallowEqual<T extends object>(previous: T, next: T): boolean {
+  if (Object.is(previous, next)) {
+    return true
+  }
+
+  const previousKeys = Reflect.ownKeys(previous)
+  const nextKeys = Reflect.ownKeys(next)
+
+  if (previousKeys.length !== nextKeys.length) {
+    return false
+  }
+
+  for (const key of previousKeys) {
+    if (!Object.is(Reflect.get(previous, key), Reflect.get(next, key))) {
+      return false
+    }
+  }
+
+  return true
 }
 
 function createReactiveResultProxy<T extends object>(
@@ -132,16 +164,82 @@ export function useQuery<
   })
   const observer = new QueryObserver<TQueryFnData, TError, TData, TQueryFnData, TQueryKey>(client, initialOptions)
   const initialResult = observer.getOptimisticResult(initialOptions)
-  const { proxy, update } = createReactiveResultProxy<QueryObserverResult<TData, TError>>(initialResult)
+  const propScope = createRoot(() => {
+    return getOwner()
+  })
+  const [version, setVersion] = runWithOwner(null, () => {
+    return createSignal(0, { ownedWrite: true })
+  })
 
   let appliedOptions = initialOptions
+  let committedResult = initialResult
+  let isApplyingOptions = false
+
+  // Derive the optimistic result synchronously when options change so readers never see a one-flush tear
+  // Behind the `observer.setOptions` effect below, while keeping cache updates gated by `notifyManager`.
+  const currentResult = createMemo<QueryObserverResult<TData, TError>>(
+    () => {
+      const nextOptions = defaultedOptions()
+
+      version()
+
+      return Object.is(nextOptions, appliedOptions) ? committedResult : observer.getOptimisticResult(nextOptions)
+    },
+    { equals: areQueryResultsShallowEqual },
+  )
+
+  const propMemos = new Map<PropertyKey, Accessor<unknown>>()
+
+  const proxy = new Proxy(initialResult, {
+    get(_target, property, receiver) {
+      const latest = untrack(currentResult)
+      const currentValue = Reflect.get(latest, property, receiver)
+
+      // Never wrap observer methods (e.g. `refetch`) in memos.
+      if (typeof currentValue === 'function') {
+        return currentValue
+      }
+
+      let memo = propMemos.get(property)
+
+      if (!memo) {
+        memo = runWithOwner(propScope, () => {
+          return createMemo(
+            () => {
+              return Reflect.get(currentResult(), property)
+            },
+            { equals: Object.is },
+          )
+        })
+
+        propMemos.set(property, memo)
+      }
+
+      return memo()
+    },
+    getOwnPropertyDescriptor(_target, property) {
+      return Reflect.getOwnPropertyDescriptor(untrack(currentResult), property)
+    },
+    has(_target, property) {
+      return property in untrack(currentResult)
+    },
+    ownKeys() {
+      return Reflect.ownKeys(untrack(currentResult))
+    },
+  })
 
   // Subscribe outside the component's owned scope so synchronous fetch notifications on sibling
   // Observers during mount never trip Solid 2's owned-scope write guard.
   const unsubscribe = runWithOwner(null, () => {
     return observer.subscribe(
       notifyManager.batchCalls(() => {
-        update(observer.getCurrentResult())
+        if (!isApplyingOptions) {
+          committedResult = observer.getCurrentResult()
+
+          setVersion((count) => {
+            return count + 1
+          })
+        }
       }),
     )
   })
@@ -150,8 +248,19 @@ export function useQuery<
   // Re-bind the observer immediately so removed LCU queries clear stale data synchronously.
   const unsubscribeCache = client.getQueryCache().subscribe((event) => {
     if (event.type === 'removed' && event.query.queryHash === appliedOptions.queryHash) {
-      observer.setOptions(appliedOptions)
-      update(observer.getOptimisticResult(appliedOptions))
+      isApplyingOptions = true
+
+      try {
+        observer.setOptions(appliedOptions)
+      } finally {
+        isApplyingOptions = false
+      }
+
+      committedResult = observer.getOptimisticResult(appliedOptions)
+
+      setVersion((count) => {
+        return count + 1
+      })
     }
   })
 
@@ -165,9 +274,26 @@ export function useQuery<
       return
     }
 
+    const previousResult = untrack(currentResult)
+
     appliedOptions = nextOptions
-    observer.setOptions(nextOptions)
-    update(observer.getOptimisticResult(nextOptions))
+    isApplyingOptions = true
+
+    try {
+      observer.setOptions(nextOptions)
+    } finally {
+      isApplyingOptions = false
+    }
+
+    const settled = observer.getCurrentResult()
+
+    committedResult = settled
+
+    if (!areQueryResultsShallowEqual(previousResult, settled)) {
+      setVersion((count) => {
+        return count + 1
+      })
+    }
   })
 
   return proxy

@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test'
 interface SimGlobal {
   world: {
     jumpToChampSelect: (target: 'ban' | 'finalization' | 'pick' | 'planning') => void
+    request: (method: string, path: string, body?: unknown) => Promise<unknown>
   }
 }
 
@@ -15,12 +16,15 @@ declare global {
 }
 
 const DOCKED_MIN_WIDTH = 740
+const SOLID_DIAGNOSTIC_WARNING = /^\[[A-Z][A-Z0-9_]+\]/
 
 function collectRuntimeErrors(page: Page): string[] {
   const errors: string[] = []
 
   page.on('console', (message) => {
     if (message.type() === 'error') {
+      errors.push(message.text())
+    } else if (message.type() === 'warning' && SOLID_DIAGNOSTIC_WARNING.test(message.text())) {
       errors.push(message.text())
     }
   })
@@ -107,6 +111,34 @@ test('champ select renders picks and switches to the rune tab in simulated mode'
 
   await runeTab.click()
   await expect(runeTab).toHaveAttribute('aria-selected', 'true')
+  expect(errors).toEqual([])
+})
+
+test('lobby queue search toggles cleanly without Solid reactivity warnings', async ({ page }) => {
+  const errors = collectRuntimeErrors(page)
+
+  await page.goto('/?sim')
+  await expect(page.getByRole('button', { name: /create new lobby/i })).toBeVisible()
+
+  await page.waitForFunction(() => {
+    return typeof window.__shomaSim?.world.request === 'function'
+  })
+
+  await page.evaluate(async () => {
+    await window.__shomaSim?.world.request('POST', '/lol-lobby/v2/lobby', { queueId: 450 })
+  })
+
+  const findMatch = page.getByRole('button', { name: /find match/i })
+
+  await expect(findMatch).toBeEnabled()
+  await findMatch.click()
+
+  const quit = page.getByRole('button', { name: /quit/i })
+
+  await expect(quit).toBeVisible()
+  await quit.click()
+
+  await expect(findMatch).toBeEnabled()
   expect(errors).toEqual([])
 })
 

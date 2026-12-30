@@ -57,37 +57,30 @@ export function useQueue(): UseQueueResult {
     return readQueryData(gameflowQuery) ?? null
   })
 
-  const [anchor, setAnchor] = createSignal<{ base: number; startedAt: number } | null>(null)
+  // Anchor the local 1s ticker to the first timeInQueue snapshot. The matchmaking search endpoint
+  // 404s transiently at queue start, so the anchor only clears when gameflow leaves Matchmaking.
+  const anchor = createMemo<{ base: number; startedAt: number } | null>((previous) => {
+    if (!isInQueue()) {
+      return nextPhase() === 'Matchmaking' ? (previous ?? null) : null
+    }
+
+    return previous ?? { base: untrack(snapshotTimer), startedAt: Date.now() }
+  })
   const [tickNow, setTickNow] = createSignal<number | null>(null)
 
-  // Local 1s ticker anchored to the first timeInQueue snapshot. The matchmaking search endpoint
-  // 404s transiently at queue start, so the anchor only clears when gameflow leaves Matchmaking.
-  createEffect(
-    () => {
-      return { inQueue: isInQueue(), phase: nextPhase() }
-    },
-    ({ inQueue, phase }) => {
-      if (!inQueue) {
-        if (phase !== 'Matchmaking') {
-          setAnchor(null)
-        }
+  createEffect(isInQueue, (inQueue) => {
+    if (!inQueue) {
+      return undefined
+    }
 
-        return undefined
-      }
+    const interval = globalThis.setInterval(() => {
+      setTickNow(Date.now())
+    }, 1000)
 
-      if (!untrack(anchor)) {
-        setAnchor({ base: untrack(snapshotTimer), startedAt: Date.now() })
-      }
-
-      const interval = globalThis.setInterval(() => {
-        setTickNow(Date.now())
-      }, 1000)
-
-      return () => {
-        globalThis.clearInterval(interval)
-      }
-    },
-  )
+    return () => {
+      globalThis.clearInterval(interval)
+    }
+  })
 
   const timer = createMemo(() => {
     const currentAnchor = anchor()

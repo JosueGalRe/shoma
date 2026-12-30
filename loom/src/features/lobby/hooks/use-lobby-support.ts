@@ -58,27 +58,20 @@ export function readQueryData<T>(query: { data: T | undefined; isRefetchError: b
 // Each action's error, until the next one, and only while it's about what's on screen: once the lobby is as it was asked
 // To be, however it got there, or is another one, its answer has nothing left to say, however late it comes
 export function useLobbyActionErrors(lobbyKey: Accessor<string>, state: Accessor<Required<LobbyGoal>>): LobbyActionErrors {
-  const [asked, setAsked] = createSignal<AskedAction[]>([])
-
-  const current = createMemo(() => {
+  const [asked, setAsked] = createSignal<AskedAction[]>((previous) => {
     const key = lobbyKey()
     const currentState = state()
 
-    return asked().filter(({ goal, ...action }) => {
+    if (!previous || previous.length === 0) {
+      return previous ?? []
+    }
+
+    const filtered = previous.filter(({ goal, ...action }) => {
       return action.lobbyKey === key && goal.isReady !== currentState.isReady && goal.isSearching !== currentState.isSearching
     })
-  })
 
-  createEffect(
-    () => {
-      return { currentActions: current(), total: asked().length }
-    },
-    ({ currentActions, total }) => {
-      if (currentActions.length !== total) {
-        setAsked(currentActions)
-      }
-    },
-  )
+    return filtered.length === previous.length ? previous : filtered
+  })
 
   function add(action: Pick<AskedAction, 'errorKey' | 'goal'>): symbol {
     const id = Symbol('lobby action')
@@ -109,7 +102,7 @@ export function useLobbyActionErrors(lobbyKey: Accessor<string>, state: Accessor
     },
     get errorKey() {
       return (
-        current().findLast(({ errorKey }) => {
+        asked().findLast(({ errorKey }) => {
           return errorKey !== null
         })?.errorKey ?? null
       )

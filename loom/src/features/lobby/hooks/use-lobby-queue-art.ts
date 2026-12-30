@@ -18,8 +18,12 @@ export function useLobbyQueueArt(queueId: Accessor<number | null> | number | nul
     return createLcuQueryOptions(gameMapsDescriptor, transport())
   })
 
+  const resolvedQueueId = createMemo(() => {
+    return typeof queueId === 'function' ? queueId() : queueId
+  })
+
   const art = createMemo(() => {
-    const id = typeof queueId === 'function' ? queueId() : queueId
+    const id = resolvedQueueId()
     const queue = readQueryData(queuesQuery)?.find((entry) => {
       return entry.id === id
     })

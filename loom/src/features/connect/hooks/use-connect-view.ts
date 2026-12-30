@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal } from 'solid-js'
+import { createMemo, createSignal } from 'solid-js'
 
 import { useNavigationStore } from '@/core/navigation'
 
@@ -9,25 +9,26 @@ export function useConnectView() {
   const view = createMemo<ConnectView | undefined>(() => {
     return navigation.screen.screen === 'connect' ? navigation.screen.view : undefined
   })
-  const [closedView, setClosedView] = createSignal<ConnectView | undefined>(undefined)
-  const [isScanTapped, setIsScanTapped] = createSignal(false)
-  const initialScreen = useNavigationStore.getState().screen
-  let shownView: ConnectView | undefined = initialScreen.screen === 'connect' ? initialScreen.view : undefined
 
   // However it closed (the arrow, the browser's Back), the form knows where the focus was and a Forward isn't a tap
-  createEffect(view, (nextView) => {
-    if (nextView === shownView) {
-      return
+  const viewTransition = createMemo<{ closed: ConnectView | undefined; current: ConnectView | undefined }>((previous) => {
+    const current = view()
+
+    if (!previous) {
+      return { closed: undefined, current }
     }
 
-    const previous = shownView
-
-    shownView = nextView
-    setClosedView(previous)
-
-    if (previous === 'scan') {
-      setIsScanTapped(false)
+    if (previous.current === current) {
+      return previous
     }
+
+    return { closed: previous.current, current }
+  })
+  const closedView = createMemo(() => {
+    return viewTransition().closed
+  })
+  const [isScanTapped, setIsScanTapped] = createSignal<boolean>((previous) => {
+    return closedView() === 'scan' ? false : (previous ?? false)
   })
 
   const open = (nextView: ConnectView) => {

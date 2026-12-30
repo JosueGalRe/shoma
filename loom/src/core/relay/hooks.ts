@@ -17,9 +17,8 @@ export interface UseRelayClientResult {
 }
 
 export function useRelayClient(options: Accessor<UseRelayClientOptions> | UseRelayClientOptions): UseRelayClientResult {
-  const [state, setState] = createSignal<RelayClientStateValue>(RelayClientState.DISCONNECTED)
-  const [client, setClient] = createSignal<RelayClient | null>(null)
-  let currentClient: RelayClient | null = null
+  let activeClient: RelayClient | null = null
+  let setStateRef: ((next: RelayClientStateValue) => void) | null = null
 
   let latestOptions: UseRelayClientOptions = typeof options === 'function' ? { code: '' } : options
 
@@ -40,11 +39,11 @@ export function useRelayClient(options: Accessor<UseRelayClientOptions> | UseRel
     },
   )
 
-  // External system sync: Relay client lifecycle (WebSocket connection). Disabling closes the last client in its
-  // Cleanup, and readers observe disconnected meanwhile.
-  createEffect(connectionKey, ({ code, isEnabled }) => {
+  const client = createMemo<RelayClient | null>(() => {
+    const { code, isEnabled } = connectionKey()
+
     if (!isEnabled) {
-      return undefined
+      return null
     }
 
     const relayClient = new RelayClient({
@@ -52,30 +51,45 @@ export function useRelayClient(options: Accessor<UseRelayClientOptions> | UseRel
       autoConnect: false,
       autoReconnect: true,
       code,
-      onStateChange: setState,
+      onStateChange(nextState) {
+        if (activeClient === relayClient) {
+          setStateRef?.(nextState)
+        }
+      },
     })
 
-    currentClient = relayClient
-    setClient(relayClient)
+    return relayClient
+  })
+
+  // Derived from `client` so enabling/disabling transitions state in the same flush as the client memo.
+  const [state, setState] = createSignal<RelayClientStateValue>(() => {
+    return client() ? RelayClientState.CONNECTING : RelayClientState.DISCONNECTED
+  })
+
+  setStateRef = setState
+
+  // External system sync: Relay client lifecycle (WebSocket connection).
+  createEffect(client, (relayClient) => {
+    if (!relayClient) {
+      activeClient = null
+
+      return undefined
+    }
+
+    activeClient = relayClient
     relayClient.connect()
 
     return () => {
-      relayClient.close()
-
-      if (currentClient === relayClient) {
-        currentClient = null
-        setClient(null)
-        setState(RelayClientState.DISCONNECTED)
+      if (activeClient === relayClient) {
+        activeClient = null
       }
+
+      relayClient.close()
     }
   })
 
   return {
-    client() {
-      return connectionKey().isEnabled ? client() : null
-    },
-    state() {
-      return connectionKey().isEnabled ? state() : RelayClientState.DISCONNECTED
-    },
+    client,
+    state,
   }
 }
