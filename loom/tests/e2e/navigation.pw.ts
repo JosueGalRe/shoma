@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test'
 interface SimGlobal {
   world: {
     jumpToChampSelect: (target: 'ban' | 'finalization' | 'pick' | 'planning') => void
+    popMatch: () => void
     request: (method: string, path: string, body?: unknown) => Promise<unknown>
   }
 }
@@ -114,9 +115,7 @@ test('champ select renders picks and switches to the rune tab in simulated mode'
   expect(errors).toEqual([])
 })
 
-test('lobby queue search toggles cleanly without Solid reactivity warnings', async ({ page }) => {
-  const errors = collectRuntimeErrors(page)
-
+async function startMatchmaking(page: Page) {
   await page.goto('/?sim')
   await expect(page.getByRole('button', { name: /create new lobby/i })).toBeVisible()
 
@@ -132,13 +131,37 @@ test('lobby queue search toggles cleanly without Solid reactivity warnings', asy
 
   await expect(findMatch).toBeEnabled()
   await findMatch.click()
+  await expect(page.getByRole('button', { name: /quit/i })).toBeVisible()
 
-  const quit = page.getByRole('button', { name: /quit/i })
+  return findMatch
+}
 
-  await expect(quit).toBeVisible()
-  await quit.click()
+test('lobby queue search toggles cleanly without Solid reactivity warnings', async ({ page }) => {
+  const errors = collectRuntimeErrors(page)
+  const findMatch = await startMatchmaking(page)
+
+  await page.getByRole('button', { name: /quit/i }).click()
 
   await expect(findMatch).toBeEnabled()
+  expect(errors).toEqual([])
+})
+
+test('accepting a match closes the ready check and opens champ select', async ({ page }) => {
+  const errors = collectRuntimeErrors(page)
+
+  await startMatchmaking(page)
+
+  await page.evaluate(() => {
+    window.__shomaSim?.world.popMatch()
+  })
+
+  const readyCheck = page.getByRole('alertdialog', { name: /match found/i })
+
+  await expect(readyCheck).toBeVisible()
+  await readyCheck.getByRole('button', { exact: true, name: 'Accept' }).click()
+
+  await expect(page.getByRole('tab', { name: 'Picks' })).toBeVisible({ timeout: 10_000 })
+  await expect(readyCheck).toBeHidden()
   expect(errors).toEqual([])
 })
 

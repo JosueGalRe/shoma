@@ -174,7 +174,7 @@ export function ReadyCheckOverlay() {
         open={isOpen()}
         style={[styles.panel, queueArt.readyCheckUrl ? styles.art(`url("${queueArt.readyCheckUrl}")`) : undefined]}
         title={
-          <ReadyCheckRing clock={readyCheck.clock} elapsedSeconds={readyCheck.elapsedSeconds}>
+          <ReadyCheckRing clock={readyCheck.clock} elapsedSeconds={readyCheck.elapsedSeconds} running={isOpen()}>
             <Show when={queueArt.iconUrl}>
               {(iconUrl) => {
                 return (

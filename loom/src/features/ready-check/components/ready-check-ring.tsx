@@ -12,6 +12,7 @@ interface ReadyCheckRingProps {
   clock: number
   // Since the match popped
   elapsedSeconds: number
+  running: boolean
 }
 
 // The Figma's arc around "Match found" (309:60128): a mana-to-white band edged in white, from 3 o'clock clockwise. It
@@ -54,7 +55,7 @@ export function ReadyCheckRing(props: ReadyCheckRingProps) {
                 r={radius}
                 stroke="#fff"
                 stroke-width={band + 2}
-                {...attrs(styles.arc, timing)}
+                {...attrs(styles.arc, timing, !props.running && styles.paused)}
               />
 
               <circle
@@ -65,7 +66,7 @@ export function ReadyCheckRing(props: ReadyCheckRingProps) {
                 r={radius}
                 stroke={`url(#${gradientId})`}
                 stroke-width={band}
-                {...attrs(styles.arc, timing)}
+                {...attrs(styles.arc, timing, !props.running && styles.paused)}
               />
             </svg>
           )
@@ -97,6 +98,10 @@ const styles = create({
   arcs: {
     inset: 0,
     position: 'absolute',
+  },
+  // Dialog presence waits for running child animations, including the rest of the countdown.
+  paused: {
+    animationPlayState: 'paused',
   },
   ring: {
     alignItems: 'center',
