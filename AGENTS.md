@@ -189,15 +189,10 @@ The following skills are available for this project. Agents should load relevant
 
 ### Frontend (`loom`)
 
-| Skill                            | When to Use                                                |
-| -------------------------------- | ---------------------------------------------------------- |
-| `react-patterns`                 | React 19 code, hooks, Server Components, Suspense, Actions |
-| `tanstack-query-best-practices`  | Data fetching, caching, mutations, server state            |
-| `tanstack-router-best-practices` | Routing, navigation, data loading                          |
-| `zustand`                        | Store code, state management, slices                       |
-| `vercel-react-best-practices`    | Performance optimization, bundle size, rendering           |
-| `vercel-composition-patterns`    | Component design, compound components, render props        |
-| `web-design-guidelines`          | UI/UX review, accessibility audit                          |
+| Skill                           | When to Use                                                 |
+| ------------------------------- | ----------------------------------------------------------- |
+| `tanstack-query-best-practices` | Query caching, invalidation, and mutations (`@/core/query`) |
+| `web-design-guidelines`         | UI/UX review, accessibility audit                           |
 
 ### Backend (`leyline`)
 

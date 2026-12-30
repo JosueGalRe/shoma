@@ -58,9 +58,9 @@ leyline/
 
 ## CONVENTIONS
 - **Runtime:** Bun (`bun src/index.ts`, `bun --watch src/index.ts`)
-- **Build:** `pnpm exec tsc -p tsconfig.json`
+- **Build:** `pnpm exec tsrs -p tsconfig.json`
 - **Framework:** Elysia for HTTP and WebSocket handling
-- **State/runtime:** Effect-TS (`effect` 4.0.0-beta.65) for layers, services, and error handling
+- **State/runtime:** Effect-TS (`effect` 4.x) for layers, services, and error handling
 - **DB:** SQLite via Bun native `bun:sqlite`
 - **Logging:** `pino` with `pino-pretty` for local output
 - **Auth:** `jsonwebtoken` for JWT signing and verification

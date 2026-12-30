@@ -10,7 +10,7 @@ This repository contains the source code for Sho'ma. [Looking for the page with 
 
 Sho'ma is composed of three different components: **Loom**, **Conduit** and **Leyline**. Please read the appropriate READMEs in the subdirectories for information on how to develop for the platform.
 
-- [**Loom**](/loom) is the mobile-first web user interface. Built with React 19, TanStack Router, and Tailwind CSS v4. Follows a domain-driven feature structure.
+- [**Loom**](/loom) is the mobile-first web user interface. Built with SolidJS 2, StyleX, and `@shoma/ui` (Kobalte 2). Follows a domain-driven feature structure.
 
 - [**Conduit**](/conduit) is the cross-platform desktop bridge. A native Rust app (NSH and Tao), it connects to the League Client (LCU) and securely relays traffic to your phone. Uses a modular Rust backend in `src-tauri/src/`.
 
@@ -65,7 +65,7 @@ pnpm run agents:update  # regenerates AGENTS.md files from source
 - **WJZ-P** ([@WJZ-P](https://github.com/WJZ-P)) — for [Sona](https://github.com/WJZ-P/sona); we integrated and adapted several of its patterns including the asset resolver, fuzzy search, LCU normalizers, and deduped-query store pattern.
 - **CommunityDragon** ([@CommunityDragon](https://github.com/communitydragon)) — for maintaining the community-driven [CDTB](https://github.com/communitydragon/CDTB) and [CDN services](https://communitydragon.org), which provide essential League of Legends static data and assets used throughout the ecosystem.
 - **Riot Games** — for the League Client Update (LCU) API that powers this entire ecosystem of third-party tools.
-- All open-source maintainers behind React, Vite, TanStack, Tauri, Elysia, Effect-TS, Tailwind CSS, Bun, and Vitest — this project stands on the shoulders of giants.
+- All open-source maintainers behind SolidJS, Kobalte, StyleX, Vite+, TanStack, NSH, Elysia, Effect-TS, Bun, and Vitest — this project stands on the shoulders of giants.
 
 ## License
 

@@ -4,20 +4,21 @@ Loom is the next-generation mobile web user interface for Sho'ma. It provides a 
 
 ## Technology Stack
 
-- **Framework:** React 19
-- **Routing:** TanStack Router (file-based)
-- **Styling:** Tailwind CSS v4
+- **Framework:** SolidJS 2 (`solid-js` + `@solidjs/web`)
+- **Navigation:** Internal history-backed state machine (`src/core/navigation/`)
+- **Styling:** StyleX + `@shoma/ui` (Kobalte 2)
 - **Build Tool:** Vite (via `vite-plus`)
-- **State Management:** Zustand
-- **Data Fetching:** TanStack Query (React Query)
+- **State Management:** Solid signal stores (`createSolidStore` / `createPersistedStore`)
+- **Data Fetching:** TanStack Query (non-suspending Solid 2 adapter in `src/core/query.ts`)
 - **Validation:** Valibot
+- **Type Checking:** `tsrs`
 
 ## Directory Structure
 
 - `src/features/` — Domain-driven feature modules (e.g., lobby, champ-select)
 - `src/components/` — Shared UI components and primitives
-- `src/core/` — Cross-cutting runtime logic (relay, LCU parsers, state)
-- `src/routes/` — File-based route definitions
+- `src/core/` — Cross-cutting runtime logic (relay, LCU parsers, navigation, query adapter, stores)
+- `src/routes/` — Screen entry components driven by the internal navigation state machine
 - `src/lib/` — Shared utilities and helper functions
 - `src/constants/` — Static constants and configuration values
 
