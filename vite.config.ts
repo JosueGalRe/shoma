@@ -9,7 +9,6 @@ const ignorePatterns = [
   '**/*.d.ts',
   '**/bun-test.d.ts',
   '**/tsconfig.tsbuildinfo',
-  'leyline/**',
   'loom/tests/**',
   'loom/src/**/*.test.ts',
   'loom/src/testing/**',

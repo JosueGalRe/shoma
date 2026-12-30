@@ -108,6 +108,26 @@ export const lintConfig: UserConfig['lint'] = {
       },
     },
     {
+      files: ['leyline/**/*.{js,ts,mts,cts}'],
+      globals: { Bun: 'readonly' },
+      rules: {
+        'arrow-body-style': ['error', 'as-needed'],
+        'eslint/no-underscore-dangle': ['error', { allow: ['_tag', '_op', '_id'] }],
+        'no-shadow': 'off',
+        'style/padding-line-between-statements': 'warn',
+        'typescript/triple-slash-reference': 'error',
+        // Effect's tagged error factories return constructors.
+        'unicorn/throw-new-error': 'off',
+      },
+    },
+    {
+      files: ['leyline/tests/**/*', 'leyline/**/*.test.ts', 'leyline/**/*-test.ts'],
+      rules: {
+        'no-useless-assignment': 'off',
+        'typescript/consistent-type-assertions': 'off',
+      },
+    },
+    {
       files: ['packages/ui/src/**/*.{ts,tsx}', '**/*-styles.ts'],
       rules: {
         // StyleX only compiles dynamic styles written as `(x) => ({ ... })`; a block body fails the build.

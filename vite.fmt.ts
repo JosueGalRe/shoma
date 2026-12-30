@@ -7,6 +7,12 @@ export const fmtConfig: UserConfig['fmt'] = {
   endOfLine: 'lf',
   insertFinalNewline: true,
   jsxSingleQuote: false,
+  overrides: [
+    {
+      files: ['leyline/{src,tests}/**/*.ts'],
+      options: { printWidth: 100, semi: true, singleQuote: false },
+    },
+  ],
   printWidth: 128,
   quoteProps: 'as-needed',
   semi: false,

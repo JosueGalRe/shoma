@@ -46,8 +46,8 @@ Loom has undergone a significant structural refactor to a domain-driven architec
 ### Build & Linting
 
 - **Vite+ (vite-plus):** A unified toolchain for build, lint, and format.
-- **Linter:** `oxlint` via vite-plus, with ESLint-compatible JS plugins (no ESLint).
-- **Formatter:** `oxfmt` (via `vite-plus fmt`).
+- **Linter:** `vp lint` uses the root `vite.lint.ts` for Loom, Leyline and shared packages.
+- **Formatter:** `vp fmt` uses the root `vite.fmt.ts`.
 
 ### Testing
 
@@ -69,6 +69,6 @@ Loom has undergone a significant structural refactor to a domain-driven architec
 
 - `pnpm run dev:loom`: Start Loom dev server.
 - `pnpm run dev:leyline`: Start Leyline dev server.
-- `pnpm run lint`: Run linter across all workspaces.
+- `pnpm run lint`: Lint Loom, Leyline and shared packages with zero warnings allowed.
 - `pnpm run fmt`: Format code across all workspaces.
 - `pnpm run test`: Run tests across all workspaces.

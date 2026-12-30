@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { Effect } from "effect";
 
+import { runRealtime } from "../../src/core/runtime";
+
 describe("runRealtime boundary", () => {
   it("resolves when the Effect succeeds", async () => {
-    expect(Effect.runPromise(Effect.succeed("ok"))).resolves.toBe("ok");
+    await expect(runRealtime(Effect.succeed("ok"))).resolves.toBeUndefined();
   });
 
   it("rejects with the failed error when the Effect fails", async () => {

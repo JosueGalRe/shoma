@@ -25,7 +25,7 @@ export interface RealtimeDependencies {
     code: string,
   ): Effect.Effect<{ code: string; public_key: string } | null, RealtimeDatabaseError>;
   potentiallyUpdate(code: string, pubkey: string): Effect.Effect<boolean, RealtimeDatabaseError>;
-  verifyToken(token: string): Effect.Effect<TokenPayload | null, never>;
+  verifyToken(token: string): Effect.Effect<TokenPayload | null>;
   createConnectionId(): string;
 }
 

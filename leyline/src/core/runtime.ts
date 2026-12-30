@@ -28,7 +28,7 @@ import type { RealtimeDependencies } from "./realtime/realtime-types";
 import type { Elysia } from "elysia";
 
 export function runRealtime<A, E>(program: Effect.Effect<A, E>) {
-  Effect.runPromiseExit(program).then((exit) => {
+  return Effect.runPromiseExit(program).then((exit) => {
     Exit.match(exit, {
       onFailure: (cause) => {
         logger.error("realtime_effect_failed", { err: Cause.squash(cause) });
@@ -193,7 +193,7 @@ export async function startRuntime({
   app: Elysia;
   getDatabase: () => DatabaseServiceShape;
   getRealtime: () => RealtimeServiceShape | null;
-  initializeApp: (databasePath?: string) => Effect.Effect<void, unknown, never>;
+  initializeApp: (databasePath?: string) => Effect.Effect<void, unknown>;
   options?: StartRuntimeOptions;
 }) {
   const port = env.PORT;

@@ -9,8 +9,8 @@
     "build": "pnpm exec tsrs -p tsconfig.json",
     "typecheck": "tsrs --noEmit --fast -p tsconfig.json",
     "test": "bun test",
-    "lint": "oxlint -c oxlint.config.js src tests",
-    "fmt": "oxfmt src tests"
+    "lint": "cd .. && vp lint --max-warnings=0 leyline/src leyline/tests",
+    "fmt": "cd .. && vp fmt leyline/src leyline/tests"
   },
   "dependencies": {
     "@shoma/protocol-contract": "workspace:*",
@@ -23,8 +23,6 @@
   "devDependencies": {
     "@types/bun": "catalog:",
     "@types/jsonwebtoken": "^9.0.10",
-    "oxfmt": "0.85.0",
-    "oxlint": "1.100.0",
     "tsrs": "catalog:"
   }
 }

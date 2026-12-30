@@ -53,7 +53,7 @@ This repo uses `vite-plus` (aliased as `vp`), a unified toolchain that wraps Vit
 - `vp lint` — run oxlint
 - `vp fmt` — run oxfmt (or `vp fmt --check`)
 
-These commands are used in `loom/`; `conduit/` only uses `vp fmt`, for its JSON and Markdown. `leyline/` does not use `vp`; it runs `bun` directly.
+Loom uses the full toolchain. Leyline uses the root `vp lint` and `vp fmt` configs and runs on Bun. Conduit uses `vp fmt` for JSON and Markdown.
 
 ### Package Manager
 

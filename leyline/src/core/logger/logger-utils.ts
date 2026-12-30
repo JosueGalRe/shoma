@@ -19,8 +19,7 @@ export class LoggerService extends Context.Service<LoggerService, LoggerServiceS
   "relay/Log",
 ) {}
 
-// Narrow structural subset of pino.Logger — keeps makeShape independent of pino's generics
-// and lets child() results flow through.
+// Keep makeShape independent of Pino's generics, including child loggers.
 interface PinoLike {
   debug(obj: object, msg?: string): void;
   error(obj: object, msg?: string): void;
@@ -29,9 +28,7 @@ interface PinoLike {
   child(bindings: Record<string, unknown>): PinoLike;
 }
 
-// Railway's Log Explorer parses one JSON object per line and filters on TOP-LEVEL attributes
-// only (@level:error, @code:ABC123) — the pretty transport stays dev-only, the level is
-// emitted as a string, and the event name doubles as `message` (required by Railway).
+// Railway filters top-level JSON fields and requires a message and string level.
 const isProduction = Bun.env.RAILWAY_ENVIRONMENT !== undefined || Bun.env.NODE_ENV === "production";
 
 const deploymentContext: Record<string, string> = {
@@ -65,28 +62,26 @@ const pinoLogger = pino({
       }),
 });
 
-const emit = Effect.fn("Logger.emit")((
-  instance: PinoLike,
-  level: LogLevel,
-  event: string,
-  context: LogContext = {},
-) => {
-  return Effect.sync(() => {
-    instance[level]({ event, ...context }, event);
-  });
-});
-
 function makeShape(instance: PinoLike): LoggerServiceShape {
+  const emit = Effect.fn("Logger.emit")(
+    (level: LogLevel, event: string, context: LogContext = {}) =>
+      Effect.sync(() => {
+        instance[level]({ event, ...context }, event);
+      }),
+  );
+
   return {
     child: (bindings) => makeShape(instance.child(bindings)),
-    debug: (event, context) => emit(instance, "debug", event, context),
-    error: (event, context) => emit(instance, "error", event, context),
-    info: (event, context) => emit(instance, "info", event, context),
-    warn: (event, context) => emit(instance, "warn", event, context),
+    debug: (event, context) => emit("debug", event, context),
+    error: (event, context) => emit("error", event, context),
+    info: (event, context) => emit("info", event, context),
+    warn: (event, context) => emit("warn", event, context),
   };
 }
 
-export const LoggerLive = Layer.succeed(LoggerService, makeShape(pinoLogger));
+const rootLogger = makeShape(pinoLogger);
+
+export const LoggerLive = Layer.succeed(LoggerService, rootLogger);
 
 /**
  * @deprecated Legacy sync compatibility facade.
@@ -94,15 +89,15 @@ export const LoggerLive = Layer.succeed(LoggerService, makeShape(pinoLogger));
  */
 export const logger = {
   debug(event: string, context?: LogContext) {
-    return Effect.runSync(emit(pinoLogger, "debug", event, context));
+    return Effect.runSync(rootLogger.debug(event, context));
   },
   error(event: string, context?: LogContext) {
-    return Effect.runSync(emit(pinoLogger, "error", event, context));
+    return Effect.runSync(rootLogger.error(event, context));
   },
   info(event: string, context?: LogContext) {
-    return Effect.runSync(emit(pinoLogger, "info", event, context));
+    return Effect.runSync(rootLogger.info(event, context));
   },
   warn(event: string, context?: LogContext) {
-    return Effect.runSync(emit(pinoLogger, "warn", event, context));
+    return Effect.runSync(rootLogger.warn(event, context));
   },
 };

@@ -164,7 +164,7 @@ export function makeConduitHandlers({ deps, log, serviceEffect, state }: Realtim
         state.conduitConnections.set(code, socket);
         state.conduitSocketToCode.set(conduitIdentity, code);
         state.conduitToMobileMap.set(conduitIdentity, []);
-        yield* connLog.info("conduit_open", { conduitCount: state.conduitSockets.size });
+        return yield* connLog.info("conduit_open", { conduitCount: state.conduitSockets.size });
       }),
     );
 

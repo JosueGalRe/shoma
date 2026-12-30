@@ -59,6 +59,7 @@ leyline/
 ## CONVENTIONS
 - **Runtime:** Bun (`bun src/index.ts`, `bun --watch src/index.ts`)
 - **Build:** `pnpm exec tsrs -p tsconfig.json`
+- **Lint and format:** `pnpm run lint` and `pnpm run fmt` use the workspace root's `vite.lint.ts` and `vite.fmt.ts` for `src/` and `tests/`.
 - **Framework:** Elysia for HTTP and WebSocket handling
 - **State/runtime:** Effect-TS (`effect` 4.x) for layers, services, and error handling
 - **DB:** SQLite via Bun native `bun:sqlite`
@@ -90,7 +91,7 @@ leyline/
 ### 3. Functions & Control Flow
 - **Declarations**: Prefer `function` declarations for top-level logic.
 - **Effect Functions**: `Effect.fn('Name')((...) => ...)` is the canonical pattern for Effect-based helpers and is exempt from the function declaration rule.
-- **Arrow Functions**: Must use curly braces `{}` and explicit `return`. Implicit returns are only allowed for very short, single-line Effect pipes.
+- **Arrow Functions**: Use expression bodies for single returns and braces for multi-statement bodies.
 - **Conditionals**:
   - Curly braces `{}` are required for all blocks (`if`, `else`, `for`).
   - No nested ternaries. Use `Match.value` from Effect for complex branching.

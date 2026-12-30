@@ -18,7 +18,7 @@ This document provides a high-level overview of the coding standards for Leyline
 - Always use curly braces `{}` for all blocks (`if`, `else`, `for`, `while`).
 - Prefer explicit early-return blocks over inline single-line branches.
 - No nested ternaries. Use `Match.value` from Effect for complex branching.
-- Arrow functions must use curly braces `{}` and explicit `return` (except for short Effect pipes).
+- Use expression bodies for single-return arrows and braces for multi-statement bodies.
 
 ## Types
 

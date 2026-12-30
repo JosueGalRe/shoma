@@ -11,7 +11,7 @@ export interface RealtimeState {
   mobileSockets: Map<object, RealtimeSocket>;
   conduitSockets: Map<object, RealtimeSocket>;
   keepAliveInterval: ReturnType<typeof setInterval> | null;
-  keepAliveFiber: Fiber.Fiber<void, never> | null;
+  keepAliveFiber: Fiber.Fiber<void> | null;
 }
 
 export type RealtimeStateServiceShape = RealtimeState;
