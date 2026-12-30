@@ -1,50 +1,44 @@
-import { act } from 'react'
+import { flush } from 'solid-js'
 
 import { BottomNav, BottomNavTab } from '@shoma/ui/bottom-nav'
 import { Tabs, TabsPanel } from '@shoma/ui/tabs'
-import { createRoot } from 'react-dom/client'
+import { cleanup, fireEvent, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it } from 'vitest'
 
-let root: ReturnType<typeof createRoot> | null = null
-
 afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-  root = null
-  document.body.replaceChildren()
+  cleanup()
 })
 
 describe('@shoma/ui BottomNav', () => {
   it('switches the section with the selected tab', () => {
-    const container = document.createElement('div')
-
-    document.body.append(container)
-    root = createRoot(container)
-    act(() => {
-      root?.render(
+    const view = render(() => {
+      return (
         <Tabs defaultValue="champion">
           <TabsPanel value="champion">Champion grid</TabsPanel>
+
           <TabsPanel value="spell">Spell picker</TabsPanel>
+
           <BottomNav aria-label="Champ select">
             <BottomNavTab icon={null} value="champion">
               Champion
             </BottomNavTab>
+
             <BottomNavTab icon={null} value="spell">
               Spell
             </BottomNavTab>
           </BottomNav>
-        </Tabs>,
+        </Tabs>
       )
     })
 
-    const spell = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === 'Spell')
+    const spell = view.getByRole('tab', { name: 'Spell' })
 
-    expect(container.querySelector('[role="tablist"]')?.getAttribute('aria-label')).toBe('Champ select')
-    act(() => {
-      spell?.click()
-    })
-    expect(spell?.getAttribute('aria-selected')).toBe('true')
-    expect(container.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toBe('Spell picker')
+    expect(view.container.querySelector('[role="tablist"]')?.getAttribute('aria-label')).toBe('Champ select')
+
+    fireEvent.click(spell)
+    flush()
+
+    expect(spell.getAttribute('aria-selected')).toBe('true')
+    expect(view.container.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toBe('Spell picker')
   })
 })

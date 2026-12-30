@@ -1,31 +1,19 @@
-import { act } from 'react'
-
 import { Avatar } from '@shoma/ui/avatar'
-import { createRoot } from 'react-dom/client'
+import { cleanup, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { AvatarProps } from '@shoma/ui/avatar'
 
-let root: ReturnType<typeof createRoot> | null = null
-
 function renderAvatar(avatarProps: AvatarProps) {
-  const container = document.createElement('div')
-
-  document.body.append(container)
-  root = createRoot(container)
-  act(() => {
-    root?.render(<Avatar {...avatarProps} />)
+  const view = render(() => {
+    return <Avatar {...avatarProps} />
   })
 
-  return container
+  return view.container
 }
 
 afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-  root = null
-  document.body.replaceChildren()
+  cleanup()
 })
 
 describe('@shoma/ui Avatar', () => {

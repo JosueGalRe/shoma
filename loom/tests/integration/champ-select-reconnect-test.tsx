@@ -1,9 +1,9 @@
-import { act } from 'react'
+import { render } from '@solidjs/web'
+import { flush } from 'solid-js'
 
 import { LcuPaths, type LcuResult } from '@shoma/protocol-contract'
 import { ToastProvider } from '@shoma/ui/toast'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createRoot, type Root } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { EMOTE_SLOTS } from '@/core/lcu/parsers/cosmetics'
@@ -20,7 +20,7 @@ import {
 import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
 import { useAccountStore } from '@/core/state/account-store'
 import { useRelayStore } from '@/core/state/relay-store'
-import { i18n } from '@/i18n/config'
+import { i18n } from '@/i18n'
 import { ChampSelectRouteComponent } from '@/routes/connected/champ-select/-route-component'
 import { createMockLcuTransport } from '@/testing/lcu-mock'
 
@@ -32,7 +32,8 @@ const selection = LcuPaths.champSelect.mySelection
 const spells = { Barrier: 21, Flash: 4, Ghost: 6, Heal: 7, Mark: 32 }
 const reconnect = new Set<() => void>()
 let transport: ReturnType<typeof createMockLcuTransport>
-let root: Root
+let container: HTMLDivElement
+let dispose: (() => void) | null = null
 let queueId: number
 
 vi.mock('@/components/layout/chat-button', () => {
@@ -46,7 +47,9 @@ vi.mock('@/components/layout/chat-button', () => {
 vi.mock('@/core/relay/use-relay-state', () => {
   return {
     useSharedLCUTransport() {
-      return transport
+      return () => {
+        return transport
+      }
     },
   }
 })
@@ -80,16 +83,15 @@ function enter(player: typeof A, spell1Id: number, gameId = 10) {
 
 async function settle(change?: () => void) {
   if (change) {
-    await act(async () => {
-      change()
-    })
+    change()
+    flush()
   }
 
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, 60)
-    })
+  await new Promise((resolve) => {
+    setTimeout(resolve, 60)
   })
+
+  flush()
 }
 
 function find(name: string) {
@@ -110,43 +112,45 @@ async function click(name: string) {
   })
 }
 
+function Screen() {
+  useLcuCacheClear()
+
+  return <ChampSelectRouteComponent />
+}
+
 async function open() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const screen = <ChampSelectRouteComponent />
-
-  function Screen() {
-    useLcuCacheClear()
-
-    return screen
-  }
 
   await settle(() => {
-    root.render(
-      <QueryClientProvider client={client}>
-        <ToastProvider closeLabel="Close">
-          <Screen />
-        </ToastProvider>
-      </QueryClientProvider>,
-    )
+    dispose?.()
+
+    dispose = render(() => {
+      return (
+        <QueryClientProvider client={client}>
+          <ToastProvider closeLabel="Close">
+            <Screen />
+          </ToastProvider>
+        </QueryClientProvider>
+      )
+    }, container)
   })
 
   return client
 }
 
 async function switchTo(player: typeof A, spell: number, gameId = 10) {
-  await act(async () => {
-    useRelayStore.setState({ status: 'lost' })
-  })
+  useRelayStore.setState({ status: 'lost' })
+  flush()
 
   expect(useAccountStore.getState().puuid).toBeUndefined()
   expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull()
   enter(player, spell, gameId)
 
-  await act(async () => {
-    for (const listener of reconnect) {
-      listener()
-    }
-  })
+  for (const listener of reconnect) {
+    listener()
+  }
+
+  flush()
 
   expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull()
 
@@ -156,15 +160,13 @@ async function switchTo(player: typeof A, spell: number, gameId = 10) {
 }
 
 beforeEach(async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-
   vi.stubGlobal('fetch', async () => {
     return Response.json([])
   })
 
   await i18n.changeLanguage('en')
-  useAccountStore.setState(useAccountStore.getInitialState())
-  useRelayStore.setState({ ...useRelayStore.getInitialState(), status: 'connected' })
+  useAccountStore.setState({ puuid: undefined })
+  useRelayStore.setState({ code: '', error: null, lostReason: null, status: 'connected' })
 
   transport = createMockLcuTransport({
     [companionPickerDescriptor.path]: true,
@@ -185,13 +187,12 @@ beforeEach(async () => {
 
   queueId = 450
   enter(A, 4)
-  root = createRoot(document.body.appendChild(document.createElement('div')))
+  container = document.body.appendChild(document.createElement('div'))
 })
 
 afterEach(() => {
-  act(() => {
-    root.unmount()
-  })
+  dispose?.()
+  dispose = null
 
   transport.close()
   reconnect.clear()

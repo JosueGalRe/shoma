@@ -1,22 +1,20 @@
-import { act } from 'react'
+import { flush } from 'solid-js'
 
 import { ToastProvider } from '@shoma/ui/toast'
 import { useToast } from '@shoma/ui/use-toast'
-import { createRoot } from 'react-dom/client'
+import { cleanup, fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ToastOptions } from '@shoma/ui/use-toast'
 
-let root: ReturnType<typeof createRoot> | null = null
-
-function Trigger({ options }: { options: ToastOptions }) {
+function Trigger(props: { options: ToastOptions }) {
   const toast = useToast()
 
   return (
     <button
       type="button"
       onClick={() => {
-        toast.add(options)
+        toast.add(props.options)
       }}
     >
       show
@@ -24,34 +22,36 @@ function Trigger({ options }: { options: ToastOptions }) {
   )
 }
 
-function showToast(options: ToastOptions) {
-  const container = document.createElement('div')
-
-  document.body.append(container)
-  root = createRoot(container)
-  act(() => {
-    root?.render(
+async function showToast(options: ToastOptions) {
+  const view = render(() => {
+    return (
       <ToastProvider closeLabel="Close">
         <Trigger options={options} />
-      </ToastProvider>,
+      </ToastProvider>
     )
   })
-  act(() => {
-    container.querySelector('button')?.click()
+
+  const trigger = view.container.querySelector('button')
+
+  if (!trigger) {
+    throw new Error('Trigger button did not render')
+  }
+
+  fireEvent.click(trigger)
+  flush()
+
+  await waitFor(() => {
+    expect(document.body.textContent).toContain(options.title)
   })
 }
 
 afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-  root = null
-  document.body.replaceChildren()
+  cleanup()
 })
 
 describe('@shoma/ui Toast', () => {
-  it('announces the title with a named close button', () => {
-    showToast({ title: 'Champion Locked', type: 'success' })
+  it('announces the title with a named close button', async () => {
+    await showToast({ title: 'Champion Locked', type: 'success' })
 
     expect(document.body.textContent).toContain('Champion Locked')
     expect(document.querySelector('button[aria-label="Close"]')).not.toBeNull()
@@ -59,16 +59,22 @@ describe('@shoma/ui Toast', () => {
     expect(document.querySelectorAll('button')).toHaveLength(2)
   })
 
-  it('renders the action only when given, and runs it', () => {
+  it('renders the action only when given, and runs it', async () => {
     const onClick = vi.fn()
 
-    showToast({ action: { label: 'Retry', onClick }, title: 'Could not send the invite', type: 'error' })
+    await showToast({ action: { label: 'Retry', onClick }, title: 'Could not send the invite', type: 'error' })
 
-    const action = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Retry')
-
-    act(() => {
-      action?.click()
+    const action = [...document.querySelectorAll('button')].find((button) => {
+      return button.textContent === 'Retry'
     })
+
+    if (!action) {
+      throw new Error('Toast did not render the action button')
+    }
+
+    fireEvent.click(action)
+    flush()
+
     expect(onClick).toHaveBeenCalledOnce()
   })
 })

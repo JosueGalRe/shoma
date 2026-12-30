@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs'
 
-import { act } from 'react'
+import { render } from '@solidjs/web'
+import { flush } from 'solid-js'
 
 import { LcuPaths } from '@shoma/protocol-contract'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createRoot, type Root } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { RelayClientState } from '@/core/relay/relay-client'
@@ -18,22 +18,27 @@ import { createMockLcuTransport, type MockLcuTransport } from '@/testing/lcu-moc
 
 const events = readFileSync('tests/fixtures/champ-select/20260803-212722-ws-events.jsonl', 'utf8').split('\n')
 
-let root: Root | null = null
+let dispose: (() => void) | null = null
 let transport: MockLcuTransport
 
 vi.mock('@/features/notifications/notification-manager', () => {
   return { closeNotification: vi.fn(), notify: vi.fn() }
 })
+
 vi.mock('@/core/relay/use-relay-state', () => {
   return {
     useSharedLCUTransport: () => {
-      return transport
+      return () => {
+        return transport
+      }
     },
   }
 })
 
 function Counter() {
-  return <output>{useChampSelect().timer}</output>
+  const champSelect = useChampSelect()
+
+  return <output>{champSelect.timer}</output>
 }
 
 // The session of that line of a recorded game, with it being the turn of whoever acts then
@@ -46,16 +51,15 @@ async function play(line: number, change: Record<string, unknown> = {}): Promise
 
   const session = { ...event.data, ...change }
 
-  await act(async () => {
-    transport.emitUpdate(LcuPaths.champSelect.session, session)
-    await vi.advanceTimersByTimeAsync(0)
-  })
+  transport.emitUpdate(LcuPaths.champSelect.session, session)
+  flush()
+  await vi.advanceTimersByTimeAsync(0)
+  flush()
 }
 
 async function pass(ms: number): Promise<void> {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(ms)
-  })
+  await vi.advanceTimersByTimeAsync(ms)
+  flush()
 }
 
 function readCounter(): number {
@@ -70,35 +74,52 @@ function readToldLowTimers() {
 
 beforeEach(async () => {
   vi.useFakeTimers()
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
   vi.stubGlobal('fetch', async () => {
     throw new Error('offline')
   })
+
   vi.mocked(notify).mockClear()
-  useRelayStore.setState({ code: '111111', status: 'connected' })
+  useRelayStore.setState({ code: '111111', error: null, lostReason: null, status: 'connected' })
   transport = createMockLcuTransport()
 
   const container = document.createElement('div')
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
   document.body.append(container)
-  root = createRoot(container)
-  await act(async () => {
-    root?.render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <RelayClientContext value={{ client: null, state: RelayClientState.CONNECTED, transport: null }}>
+
+  dispose = render(() => {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <RelayClientContext
+          value={{
+            client: () => {
+              return null
+            },
+            state: () => {
+              return RelayClientState.CONNECTED
+            },
+            transport: () => {
+              return null
+            },
+          }}
+        >
           <TurnNotifications />
+
           <Counter />
         </RelayClientContext>
-      </QueryClientProvider>,
+      </QueryClientProvider>
     )
-    await vi.advanceTimersByTimeAsync(0)
-  })
+  }, container)
+
+  flush()
+  await vi.advanceTimersByTimeAsync(0)
+  flush()
 })
 
 afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
+  dispose?.()
+  dispose = null
   document.body.replaceChildren()
   vi.unstubAllGlobals()
   vi.useRealTimers()

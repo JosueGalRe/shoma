@@ -1,10 +1,9 @@
-import { act } from 'react'
+import { render, Show } from '@solidjs/web'
+import { createSignal, flush } from 'solid-js'
 
 import { LcuPaths, type LcuResult, MobileOpcode } from '@shoma/protocol-contract'
 import { ToastProvider } from '@shoma/ui/toast'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { createRoot, type Root } from 'react-dom/client'
+import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import {
@@ -18,12 +17,13 @@ import {
   gameflowSessionDescriptor,
 } from '@/core/lcu/queries'
 import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
+import { resetNavigationForTest, useNavigationStore } from '@/core/navigation'
 import { LcuTransport, pathToObservePattern } from '@/core/relay/lcu-transport'
-import { RelayClientState } from '@/core/relay/relay-client'
+import { type RelayClient, RelayClientState } from '@/core/relay/relay-client'
 import { RelayClientContext } from '@/core/relay/relay-client-context'
 import { useAccountStore } from '@/core/state/account-store'
-import { useRelayStore } from '@/core/state/relay-store'
-import { i18n } from '@/i18n/config'
+import { createInitialRelayStoreState, useRelayStore } from '@/core/state/relay-store'
+import { i18n } from '@/i18n'
 import { ChampSelectRouteComponent } from '@/routes/connected/champ-select/-route-component'
 import { SIM_COSMETICS, withSimCompanion } from '@/sim/sim-cosmetics'
 import { SimWorld } from '@/sim/sim-world'
@@ -34,6 +34,7 @@ const DRAFT = 400
 // A queue of Summoner's Rift players on a map of its own, neither ARAM nor Arena
 const OTHER_MAP = 1900
 const SHEET = '[role="dialog"]'
+const RADIO = '[role="radio"], input[type="radio"]'
 const SAVE = `PATCH ${LcuPaths.loadouts.loadout('sim-loadout')}`
 const TAKE = `PUT ${COMPANION_SELECTION_PATH}`
 const CHAMPIONS = Array.from({ length: 60 }, (_, index) => {
@@ -61,7 +62,7 @@ const captures = {
   [LcuPaths.summoner.currentSummoner]: { content: { gameName: 'Local', puuid: 'sim-me', summonerId: 42 }, status: 200 },
 }
 
-let root: Root | null = null
+let dispose: (() => void) | null = null
 let queryClient: QueryClient
 let world: SimWorld
 let writes: { body: unknown; path: string }[]
@@ -69,111 +70,257 @@ let reads: Map<string, number>
 // What a path answers instead of the simulator
 let replies: Map<string, LcuResult>
 let holds: Map<string, Promise<void>>
-let observers: Set<{ handler: (result: LcuResult) => void; path: string }>
-let reconnectListeners: Set<() => void>
-let transport: object
+let activeTransport: LcuTransport | null = null
+let emitTransportUpdate: ((path: string, content: unknown, status?: number) => void) | null = null
+let emitTransportOpen: (() => void) | null = null
+let stopWorldEvents: (() => void) | null = null
 
-vi.mock('@/core/relay/use-relay-state', () => {
-  return {
-    useSharedLCUTransport: () => {
-      return transport
-    },
+class SimTransport extends LcuTransport {
+  override cancelPending(): void {
+    // Keep in-flight reads alive so tests can release late responses after reconnects.
   }
-})
-
-async function settle(ms = 60): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, ms)
-    })
-  })
 }
 
-function createScreen() {
-  return function Screen() {
-    useLcuCacheClear()
+function createSimTransport(): {
+  emitOpen: () => void
+  emitUpdate: (path: string, content: unknown, status?: number) => void
+  transport: LcuTransport
+} {
+  const dataListeners = new Set<(payload: string) => void>()
+  const openListeners = new Set<() => void>()
 
-    return <ChampSelectRouteComponent />
+  function receive(payload: string): void {
+    for (const listener of dataListeners) {
+      listener(payload)
+    }
   }
+
+  const client = {
+    isConnected: true,
+    onClose: () => {
+      return () => {}
+    },
+    onData: (listener: (payload: string) => void) => {
+      dataListeners.add(listener)
+
+      return () => {
+        dataListeners.delete(listener)
+      }
+    },
+    onOpen: (listener: () => void) => {
+      openListeners.add(listener)
+
+      return () => {
+        openListeners.delete(listener)
+      }
+    },
+    send: async (payload: string, isWanted?: () => boolean): Promise<void> => {
+      const frame: unknown = JSON.parse(payload)
+
+      if (!Array.isArray(frame)) {
+        return
+      }
+
+      const [opcode, id, path, method, body]: unknown[] = frame
+
+      if (opcode !== MobileOpcode.REQUEST || typeof id !== 'number' || typeof path !== 'string' || typeof method !== 'string') {
+        return
+      }
+
+      const key = `${method} ${path}`
+
+      if (method === 'GET') {
+        reads.set(path, (reads.get(path) ?? 0) + 1)
+      } else {
+        const pending = holds.get(`SEND ${key}`)
+
+        if (pending) {
+          await pending
+
+          if (isWanted?.() === false) {
+            return
+          }
+        }
+
+        writes.push({ body, path: key })
+      }
+
+      const answer = replies.get(path) ?? replies.get(key) ?? world.request(method, path, body)
+
+      await holds.get(key)
+      receive(JSON.stringify([MobileOpcode.RESPONSE, id, answer.status, answer.content]))
+    },
+  }
+
+  const simTransport = new SimTransport(client)
+
+  stopWorldEvents?.()
+
+  stopWorldEvents = world.onEvent((event) => {
+    receive(JSON.stringify([MobileOpcode.UPDATE, event.path, event.status, event.content]))
+  })
+
+  return {
+    emitOpen: () => {
+      for (const listener of openListeners) {
+        listener()
+      }
+    },
+    emitUpdate: (path: string, content: unknown, status = 200) => {
+      receive(JSON.stringify([MobileOpcode.UPDATE, path, status, content]))
+    },
+    transport: simTransport,
+  }
+}
+
+async function settle(ms = 60): Promise<void> {
+  flush()
+
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, ms)
+  })
+
+  flush()
+}
+
+// Defer observer UI notifications across an async window so the test can deliver a blocked update
+// Followed by a stale response before the component tree renders the intermediate state.
+async function beforeRender(callback: () => Promise<void>): Promise<void> {
+  const queued: (() => void)[] = []
+
+  notifyManager.setScheduler((notify) => {
+    queued.push(notify)
+  })
+
+  try {
+    await callback()
+  } finally {
+    notifyManager.setScheduler((notify) => {
+      notify()
+    })
+
+    for (const notify of queued) {
+      notify()
+    }
+
+    flush()
+  }
+}
+
+function Screen() {
+  useLcuCacheClear()
+
+  const nav = useNavigationStore()
+
+  return (
+    <Show fallback={<main>Lobby</main>} when={nav.screen.screen === 'champ-select'}>
+      <ChampSelectRouteComponent />
+    </Show>
+  )
 }
 
 let leaveSelection: () => void
 
 async function open(target: 'ban' | 'finalization' | 'pick', queueId: number): Promise<void> {
   world.jumpToChampSelect(target, queueId)
-
-  const rootRoute = createRootRoute()
-  const route = createRoute({
-    component: createScreen(),
-    getParentRoute: () => {
-      return rootRoute
-    },
-    path: '/connected/champ-select',
-  })
-  const lobby = createRoute({
-    component: () => {
-      return <main>Lobby</main>
-    },
-    getParentRoute: () => {
-      return rootRoute
-    },
-    path: '/connected/lobby',
-  })
-  const history = createMemoryHistory({ initialEntries: ['/connected/champ-select'] })
-  const router = createRouter({
-    history,
-    routeTree: rootRoute.addChildren([route, lobby]),
-  })
+  resetNavigationForTest({ screen: { screen: 'champ-select' } })
 
   leaveSelection = () => {
-    history.push('/connected/lobby')
+    useNavigationStore.getState().pushScreen({ screen: 'lobby' }, { transition: false })
+    flush()
   }
 
   const container = document.createElement('div')
 
   document.body.append(container)
-  root = createRoot(container)
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
-  await act(async () => {
-    root?.render(
+  const [client] = createSignal<RelayClient | null>(null)
+  const [state] = createSignal(RelayClientState.CONNECTED)
+  const [transport] = createSignal<LcuTransport | null>(activeTransport)
+
+  dispose = render(() => {
+    return (
       <QueryClientProvider client={queryClient}>
-        <RelayClientContext value={{ client: null, state: RelayClientState.CONNECTED, transport: null }}>
+        <RelayClientContext value={{ client, state, transport }}>
           <ToastProvider closeLabel="Close">
-            <RouterProvider router={router} />
+            <Screen />
           </ToastProvider>
         </RelayClientContext>
-      </QueryClientProvider>,
+      </QueryClientProvider>
     )
-  })
+  }, container)
 
+  flush()
   await settle(150)
 }
 
-function find(name: string, selector = 'button, [role="tab"], [role="radio"]'): HTMLElement | undefined {
-  return [...document.querySelectorAll<HTMLElement>(selector)].findLast((element) => {
-    const label = element.getAttribute('aria-label') ?? element.closest('label')?.textContent ?? element.textContent
+function readElementLabel(element: HTMLElement): string | null {
+  const ariaLabel = element.getAttribute('aria-label')
 
-    return label === name && element.closest('[inert]') === null
+  if (ariaLabel !== null) {
+    return ariaLabel
+  }
+
+  if (element instanceof HTMLInputElement && element.labels && element.labels.length > 0) {
+    return element.labels[0]?.textContent ?? null
+  }
+
+  const labelledBy = element.getAttribute('aria-labelledby')
+
+  if (labelledBy) {
+    const labelText = labelledBy
+      .split(/\s+/)
+      .map((id) => {
+        return document.getElementById(id)?.textContent ?? ''
+      })
+      .join(' ')
+      .trim()
+
+    if (labelText.length > 0) {
+      return labelText
+    }
+  }
+
+  return element.closest('label')?.textContent ?? element.textContent
+}
+
+function find(name: string, selector = `button, [role="tab"], ${RADIO}`): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>(selector)].findLast((element) => {
+    return readElementLabel(element) === name && element.closest('[inert]') === null
   })
 }
 
 async function click(name: string, selector?: string): Promise<void> {
   const element = find(name, selector)
 
-  if (!element || element.matches(':disabled')) {
+  if (!element || element.matches(':disabled') || element.getAttribute('aria-disabled') === 'true') {
     throw new Error(`Nothing to click: ${name}`)
   }
 
-  await act(async () => {
-    element.click()
-  })
-
+  element.click()
+  flush()
   await settle()
 }
 
-function isDisabled(name: string): boolean | undefined {
-  return find(name)?.matches(':disabled')
+function isDisabled(name: string, selector?: string): boolean | undefined {
+  const element = find(name, selector)
+
+  if (!element) {
+    return undefined
+  }
+
+  return element.matches(':disabled') || element.getAttribute('aria-disabled') === 'true'
+}
+
+function isChecked(name: string, selector?: string): boolean | undefined {
+  const element = find(name, selector)
+
+  if (!element) {
+    return undefined
+  }
+
+  return element instanceof HTMLInputElement ? element.checked : element.getAttribute('aria-checked') === 'true'
 }
 
 function readTabs(): (string | null)[] {
@@ -197,43 +344,30 @@ async function pickEmote(slot: string, emote: string): Promise<void> {
     return each.getAttribute('aria-label')?.startsWith(`${slot}: `)
   })
 
-  await act(async () => {
-    button?.click()
-  })
+  button?.click()
+  flush()
 
   await settle()
-  await click(emote, `${SHEET} button, ${SHEET} [role="radio"]`)
+  await click(emote, `${SHEET} button, ${SHEET} input[type="radio"], ${SHEET} [role="radio"]`)
   await click('Confirm', '[role="dialog"] button')
   await settle(400)
 }
 
 // An update of the client, whatever the simulator has
 async function say(path: string, content: unknown, status = 200): Promise<void> {
-  await act(async () => {
-    const currentObservers = [...observers]
-
-    for (const observer of currentObservers) {
-      if (observer.path === path) {
-        observer.handler({ content, status })
-      }
-    }
-  })
-
+  emitTransportUpdate?.(path, content, status)
+  flush()
   await settle()
 }
 
 async function notifyReconnect(): Promise<void> {
-  await act(async () => {
-    for (const listener of reconnectListeners) {
-      listener()
-    }
-  })
+  emitTransportOpen?.()
+  flush()
 }
 
 async function loseConnection(): Promise<void> {
-  await act(async () => {
-    useRelayStore.setState({ status: 'lost' })
-  })
+  useRelayStore.setState({ status: 'lost' })
+  flush()
 
   expect(useAccountStore.getState().puuid).toBeUndefined()
   expect(document.querySelector('[role="alertdialog"]')).toBeNull()
@@ -251,9 +385,8 @@ async function reconnect(): Promise<void> {
   expect(useRelayStore.getState().status).toBe('lost')
   expect(reads.get(path)).toBe(before)
 
-  await act(async () => {
-    useRelayStore.setState({ status: 'connected' })
-  })
+  useRelayStore.setState({ status: 'connected' })
+  flush()
 
   expect(reads.get(path)).toBeGreaterThan(before)
   expect(find('Save')).toBeUndefined()
@@ -292,12 +425,12 @@ function readSession(): Record<string, unknown> {
 }
 
 beforeEach(async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
   serveChampions()
   await i18n.changeLanguage('en')
-  useRelayStore.setState({ ...useRelayStore.getInitialState(), status: 'connected' })
-  useAccountStore.setState(useAccountStore.getInitialState())
+  useRelayStore.setState({ ...createInitialRelayStoreState(), status: 'connected' })
+  useAccountStore.setState({ puuid: undefined })
+  resetNavigationForTest({ screen: { screen: 'champ-select' } })
 
   world = new SimWorld({
     captures,
@@ -310,72 +443,39 @@ beforeEach(async () => {
   reads = new Map()
   replies = new Map()
   holds = new Map()
-  observers = new Set()
-  reconnectListeners = new Set()
 
-  transport = {
-    cancelPending: () => {},
-    observe: async (path: string, handler: (result: LcuResult) => void) => {
-      const observer = { handler, path }
-      const stop = world.onEvent((event) => {
-        if (new RegExp(pathToObservePattern(path)).test(event.path)) {
-          handler({ content: event.content, status: event.status })
-        }
-      })
+  const sim = createSimTransport()
 
-      observers.add(observer)
-
-      return () => {
-        observers.delete(observer)
-        stop()
-      }
-    },
-    onDisconnect: () => {
-      return () => {}
-    },
-    onReconnect: (listener: () => void) => {
-      reconnectListeners.add(listener)
-
-      return () => {
-        reconnectListeners.delete(listener)
-      }
-    },
-    request: async (...args: Parameters<LcuTransport['request']>): Promise<LcuResult> => {
-      const [path = LcuPaths.gameflow.session, method = 'GET', body, shouldSend] = args
-      const key = `${method} ${path}`
-
-      if (method === 'GET') {
-        reads.set(path, (reads.get(path) ?? 0) + 1)
-      } else {
-        const pending = holds.get(`SEND ${key}`)
-
-        if (pending) {
-          await pending
-
-          if (shouldSend?.() === false) {
-            throw new Error('LCU request no longer wanted.')
-          }
-        }
-
-        writes.push({ body, path: key })
-      }
-
-      const answer = replies.get(path) ?? replies.get(key) ?? world.request(method, path, body)
-
-      await holds.get(key)
-
-      return { content: answer.content, status: answer.status }
-    },
-  }
+  activeTransport = sim.transport
+  emitTransportUpdate = sim.emitUpdate
+  emitTransportOpen = sim.emitOpen
 })
 
-afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-
-  root = null
+afterEach(async () => {
+  dispose?.()
+  dispose = null
+  flush()
+  activeTransport?.close()
+  activeTransport = null
+  emitTransportUpdate = null
+  emitTransportOpen = null
+  stopWorldEvents?.()
+  stopWorldEvents = null
   world.dispose()
+
+  // If a test failed mid-mutation, wait for its Solid 2 action transition to settle so it does not affect the next test.
+  if (queryClient?.isMutating() > 0) {
+    const deadline = Date.now() + 1000
+
+    while (queryClient.isMutating() > 0 && Date.now() < deadline) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 25)
+      })
+    }
+
+    flush()
+  }
+
   document.body.replaceChildren()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -856,10 +956,9 @@ describe('emotes', () => {
 
     const save = find('Save', '[role="alertdialog"] button')
 
-    await act(async () => {
-      save?.click()
-      save?.click()
-    })
+    save?.click()
+    save?.click()
+    flush()
 
     await settle()
     expect(isDisabled('Confirm')).toBe(true)
@@ -891,9 +990,8 @@ describe('emotes', () => {
     await pickEmote('Left', 'Sim Emote 05')
     await click('Confirm')
 
-    await act(async () => {
-      world.request('PATCH', LcuPaths.loadouts.loadout('sim-loadout'), { loadout: { EMOTES_WHEEL_LEFT: { itemId: 9010 } } })
-    })
+    world.request('PATCH', LcuPaths.loadouts.loadout('sim-loadout'), { loadout: { EMOTES_WHEEL_LEFT: { itemId: 9010 } } })
+    flush()
 
     await click('Save', '[role="alertdialog"] button')
     await settle(500)
@@ -910,10 +1008,8 @@ describe('emotes', () => {
 
     async function changeOnPc(slot: string): Promise<void> {
       freeze(ACCOUNT)
-
-      await act(async () => {
-        world.request('PATCH', LcuPaths.loadouts.loadout('sim-loadout'), { loadout: { [slot]: { itemId: 9010 } } })
-      })
+      world.request('PATCH', LcuPaths.loadouts.loadout('sim-loadout'), { loadout: { [slot]: { itemId: 9010 } } })
+      flush()
     }
 
     async function save(): Promise<void> {
@@ -1115,7 +1211,7 @@ describe('companions', () => {
     await settle(500)
     expect(writes).toEqual([{ body: 121, path: TAKE }])
 
-    await click('None', '[role="radio"]')
+    await click('None', RADIO)
     await click('Confirm')
     await click('Save', '[role="alertdialog"] button')
     await settle(500)
@@ -1125,8 +1221,8 @@ describe('companions', () => {
   test('have the levels the player owns in their info', async () => {
     await openCompanions()
     await click('About Sim Dragon')
-    expect(find('Level 3', '[role="dialog"] [role="radio"]')).toBeUndefined()
-    await click('Level 1', '[role="dialog"] [role="radio"]')
+    expect(find('Level 3', `${SHEET} input[type="radio"], ${SHEET} [role="radio"]`)).toBeUndefined()
+    await click('Level 1', `${SHEET} input[type="radio"], ${SHEET} [role="radio"]`)
     await click('Back', '[role="dialog"] button')
     await settle(400)
     await click('Confirm')
@@ -1163,14 +1259,14 @@ describe('companions', () => {
     replies.set(disabledCompanionsDescriptor.path, { content: { [ARAM]: { contentIds: ['NONE_OPTION'] } }, status: 200 })
     await openCompanions()
 
-    expect(find('None', '[role="radio"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(isDisabled('None', RADIO)).toBe(true)
     expect(isDisabled('Sim Wolf')).toBe(false)
   })
 
   test('are not left without knowing what the queue leaves out, until it can be read', async () => {
     replies.set(disabledCompanionsDescriptor.path, { content: null, status: 500 })
     await openCompanions()
-    await click('None', '[role="radio"]')
+    await click('None', RADIO)
     expect(find('Confirm')).toBeUndefined()
     expect(readText()).toContain('We could not check which tacticians this queue allows.')
 
@@ -1233,11 +1329,8 @@ describe('a draft', () => {
   // As useLcuCacheClear asks for everything again
   async function comeBack(): Promise<void> {
     await notifyReconnect()
-
-    await act(async () => {
-      await queryClient.invalidateQueries({ queryKey: [lcuPrefix] })
-    })
-
+    await queryClient.invalidateQueries({ queryKey: [lcuPrefix] })
+    flush()
     await settle(100)
   }
 
@@ -1471,10 +1564,8 @@ describe('a draft', () => {
     await click('Emotes', '[role="tab"]')
     await pickEmote('Left', 'Sim Emote 05')
     freeze(path)
-
-    await act(async () => {
-      world.request('PATCH', LcuPaths.loadouts.loadout('sim-loadout'), { loadout: { EMOTES_ACE: { itemId: 9010 } } })
-    })
+    world.request('PATCH', LcuPaths.loadouts.loadout('sim-loadout'), { loadout: { EMOTES_ACE: { itemId: 9010 } } })
+    flush()
 
     await loseConnection()
     await reconnect()
@@ -1508,10 +1599,8 @@ describe('a draft', () => {
     await open('finalization', ARAM)
     await click('Tacticians', '[role="tab"]')
     holds.set(`GET ${path}`, promise)
-
-    await act(async () => {
-      void queryClient.invalidateQueries({ queryKey })
-    })
+    void queryClient.invalidateQueries({ queryKey })
+    flush()
 
     holds.clear()
     replies.set(path, { content: withSimCompanion(111), status: 200 })
@@ -1549,9 +1638,8 @@ describe('a draft', () => {
       await say(gameflowSessionDescriptor.path, { gameData: { queue: { gameMode: 'CHERRY', id: ARAM } } })
     }
 
-    await act(async () => {
-      find('Confirm')?.click()
-    })
+    find('Confirm')?.click()
+    flush()
 
     expect(writes).toHaveLength(change === 'allowed' ? 1 : 0)
   })
@@ -1647,16 +1735,15 @@ describe('a draft', () => {
         await openSheet()
 
         const late = readOpen()?.querySelector<HTMLElement>(
-          tab === 'Emotes' ? 'button:not([aria-label]):not([aria-pressed])' : '[role="radio"]',
+          tab === 'Emotes' ? 'button:not([aria-label]):not([aria-pressed])' : RADIO,
         )
 
         await become(changes)
         await comeBack()
 
         // A tap on the sheet as it goes
-        await act(async () => {
-          late?.click()
-        })
+        late?.click()
+        flush()
 
         await settle(400)
         expect(readOpen()).toBeNull()
@@ -1718,7 +1805,7 @@ describe('a draft', () => {
       'of no tactician',
       'Tacticians',
       async () => {
-        await click('None', '[role="radio"]')
+        await click('None', RADIO)
       },
     ],
   ] as const
@@ -1745,38 +1832,32 @@ describe('a draft', () => {
 
         expect(button).toBeDefined()
 
-        await act(async () => {
-          const changed =
-            change === 'champion'
-              ? {
-                  ...session,
-                  myTeam: team.map((member) => {
-                    return { ...member, championId: 10 }
-                  }),
-                }
-              : { ...session, isSpectating: true }
-
-          for (const content of change === 'transient' ? [changed, session] : [changed]) {
-            for (const observer of observers) {
-              if (observer.path === path) {
-                observer.handler({ content, status: 200 })
+        const changed =
+          change === 'champion'
+            ? {
+                ...session,
+                myTeam: team.map((member) => {
+                  return { ...member, championId: 10 }
+                }),
               }
-            }
-          }
+            : { ...session, isSpectating: true }
 
-          if (change === 'before render') {
-            expect(button?.isConnected).toBe(true)
-            expect(button?.matches(':disabled')).toBe(false)
-            button?.click()
-          }
-        })
+        for (const content of change === 'transient' ? [changed, session] : [changed]) {
+          emitTransportUpdate?.(path, content, 200)
+        }
 
+        if (change === 'before render') {
+          expect(button?.isConnected).toBe(true)
+          expect(button?.matches(':disabled')).toBe(false)
+          button?.click()
+        }
+
+        flush()
         await settle()
 
         if (change !== 'before render') {
-          await act(async () => {
-            button?.click()
-          })
+          button?.click()
+          flush()
         }
 
         await settle(300)
@@ -1898,9 +1979,8 @@ describe('a draft', () => {
       })
 
       // An old answer takes the screen back
-      await act(async () => {
-        await queryClient.invalidateQueries({ queryKey: ['lcu'] })
-      })
+      await queryClient.invalidateQueries({ queryKey: ['lcu'] })
+      flush()
 
       await settle(100)
 
@@ -1926,11 +2006,9 @@ describe('a draft', () => {
       await click('Save', '[role="alertdialog"] button')
 
       if (phase === 'left') {
-        await act(async () => {
-          root?.unmount()
-        })
-
-        root = null
+        dispose?.()
+        dispose = null
+        flush()
       } else {
         await say(LcuPaths.gameflow.phase, phase)
         // Back before the answer comes
@@ -1961,12 +2039,11 @@ describe('the focus', () => {
 
     // As Safari, which focuses nothing by a tap
     tap: async (name: string, selector?: string): Promise<void> => {
-      await act(async () => {
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur()
-        }
-      })
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur()
+      }
 
+      flush()
       await click(name, selector)
     },
   }
@@ -2031,7 +2108,7 @@ describe('the focus', () => {
 
       // And emptied again
       await touch(`${slot}: ${emote}`)
-      await touch('None', `${SHEET} [role="radio"]`)
+      await touch('None', `${SHEET} input[type="radio"], ${SHEET} [role="radio"]`)
       await touch('Confirm', `${SHEET} button`)
       await settle(400)
       expect(document.activeElement).toBe(button)
@@ -2064,11 +2141,10 @@ describe('the focus', () => {
 
       await touch(info?.getAttribute('aria-label') ?? '')
 
-      const level = document.querySelector<HTMLElement>(`${SHEET} [role="radio"]`)
+      const level = document.querySelector<HTMLElement>(`${SHEET} input[type="radio"], ${SHEET} [role="radio"]`)
 
-      await act(async () => {
-        level?.click()
-      })
+      level?.click()
+      flush()
 
       await touch('Back', `${SHEET} button`)
       await settle(400)
@@ -2092,7 +2168,7 @@ describe('the focus', () => {
           await click('Sim Wolf')
         },
         async () => {
-          await click('None', '[role="radio"]')
+          await click('None', RADIO)
         },
       ],
     ])('goes back to CONFIRM if not saved, and to %s once saved or discarded', async (tab, pick, pickAnother) => {
@@ -2142,10 +2218,8 @@ describe('the focus', () => {
     await pickEmote('Left', 'Sim Emote 05')
     await press('Confirm')
     document.body.append(over)
-
-    await act(async () => {
-      over.focus()
-    })
+    over.focus()
+    flush()
 
     // The PC starts the game under it
     const session = readSession()
@@ -2175,9 +2249,8 @@ describe('the focus', () => {
     expect(document.activeElement?.closest('[role="alertdialog"], [hidden], [inert]')).toBeNull()
     expect(isDisabled('Emotes')).toBe(true)
 
-    await act(async () => {
-      find('Emotes')?.click()
-    })
+    find('Emotes')?.click()
+    flush()
 
     expect(find('Left: Sim Emote 05')).toBeUndefined()
     expect(writes).toEqual([])
@@ -2284,13 +2357,13 @@ test.each([
 
   expect(picks.map(pickLabel)).toEqual(labels)
 
-  await act(async () => {
-    save?.click()
+  save?.click()
 
-    for (const button of picks) {
-      button.click()
-    }
-  })
+  for (const button of picks) {
+    button.click()
+  }
+
+  flush()
 
   await settle()
   expect(pickButtons()).toEqual(picks)
@@ -2347,10 +2420,9 @@ test('a failed emote image shows one name like missing art and recovers on a new
   expect(cloud?.getAttribute('aria-label')).toBeNull()
   expect(cloud?.lastElementChild?.className).not.toBe(elm?.lastElementChild?.className)
 
-  await act(async () => {
-    cloud?.focus()
-    first.dispatchEvent(new Event('error'))
-  })
+  cloud?.focus()
+  first.dispatchEvent(new Event('error'))
+  flush()
 
   expect(document.activeElement).toBe(cloud)
   expect(cloud?.getAttribute('aria-label')).toBe('Cloud')
@@ -2361,10 +2433,8 @@ test('a failed emote image shows one name like missing art and recovers on a new
   expect(cloud?.getAttribute('aria-pressed')).toBe('true')
   expect(cloud?.textContent).toBe('Cloud')
   replies.set(path, { content: catalog('/sun.png'), status })
-
-  await act(async () => {
-    await queryClient.invalidateQueries({ queryKey })
-  })
+  await queryClient.invalidateQueries({ queryKey })
+  flush()
 
   await settle()
 
@@ -2374,11 +2444,9 @@ test('a failed emote image shows one name like missing art and recovers on a new
   expect(next.src).toContain('sun.png')
   expect(cloud?.getAttribute('aria-label')).toBeNull()
   expect(cloud?.lastElementChild?.className).not.toBe(elm?.lastElementChild?.className)
-
-  await act(async () => {
-    first.dispatchEvent(new Event('error'))
-    next.dispatchEvent(new Event('load'))
-  })
+  first.dispatchEvent(new Event('error'))
+  next.dispatchEvent(new Event('load'))
+  flush()
 
   expect(readArt(cloud)).toBe(next)
   expect(next.className).not.toBe(pending)
@@ -2406,10 +2474,8 @@ test.each(['wheel', 'reaction', 'Picks'])('a failed emote image keeps the %s but
   const image = readArt(button)
 
   expect(button?.querySelector('svg')).toBeNull()
-
-  await act(async () => {
-    image.dispatchEvent(new Event('error'))
-  })
+  image.dispatchEvent(new Event('error'))
+  flush()
 
   expect(find(label, 'button:not([role="tab"])')).toBe(button)
   expect(button?.querySelector('img')).toBeNull()
@@ -2586,11 +2652,7 @@ describe('rune writes across session updates', () => {
   }
 
   function deliverSession(content: unknown, path: string = champSelect.session) {
-    for (const observer of observers) {
-      if (observer.path === path) {
-        observer.handler({ content, status: 200 })
-      }
-    }
+    emitTransportUpdate?.(path, content, 200)
   }
 
   test.each([true, false])('Mayhem closes an open sheet and invalidates its tap before render (editor: %s)', async (editor) => {
@@ -2598,11 +2660,9 @@ describe('rune writes across session updates', () => {
     const confirm = find('Confirm', `${SHEET} button`)
 
     expect(confirm).toBeDefined()
-
-    act(() => {
-      deliverSession({ ...session, gameMode: 'KIWI' })
-      confirm?.click()
-    })
+    deliverSession({ ...session, gameMode: 'KIWI' })
+    confirm?.click()
+    flush()
 
     await settle()
     expect(writes).toEqual([])
@@ -2639,13 +2699,11 @@ describe('rune writes across session updates', () => {
     holds.set(`GET ${perks.pages}`, pages.promise)
     await click('Confirm', `${SHEET} button`)
     expect(writes).toEqual(sent)
-
-    await act(async () => {
-      deliverSession({ gameData, map }, gameflowSessionDescriptor.path)
-      deliverSession({ gameData, map: { id: 12 } }, gameflowSessionDescriptor.path)
-      holds.clear()
-      pages.resolve()
-    })
+    deliverSession({ gameData, map }, gameflowSessionDescriptor.path)
+    deliverSession({ gameData, map: { id: 12 } }, gameflowSessionDescriptor.path)
+    holds.clear()
+    pages.resolve()
+    flush()
 
     await settle()
     expect(writes).toEqual(sent)
@@ -2757,16 +2815,15 @@ describe('rune writes across session updates', () => {
       }
 
       // Release the same response on either side of unmount.
-      await act(async () => {
-        if (source === 'update') {
-          deliverSession(blocked)
-          expect(queryClient.getQueryData(queryKey)).toMatchObject({ timer: { phase: 'GAME_STARTING' } })
-        }
+      if (source === 'update') {
+        deliverSession(blocked)
+        expect(queryClient.getQueryData(queryKey)).toMatchObject({ timer: { phase: 'GAME_STARTING' } })
+      }
 
-        expect(confirm?.isConnected).toBe(source !== 'rendered')
-        holds.delete(key)
-        held.resolve()
-      })
+      expect(confirm?.isConnected).toBe(source !== 'rendered')
+      holds.delete(key)
+      held.resolve()
+      flush()
 
       await settle()
       expect(writes).toEqual(expected.slice(0, source === 'control' ? total : sent))
@@ -2806,7 +2863,7 @@ describe('rune writes across session updates', () => {
 
     const pending = queryClient.invalidateQueries({ exact: true, queryKey })
 
-    await act(async () => {
+    await beforeRender(async () => {
       deliverSession({ ...session, allowSubsetChampionPicks: true, timer: { phase: 'BAN_PICK' } })
       expect(queryClient.getQueryData(queryKey)).toMatchObject({ allowSubsetChampionPicks: true, timer: { phase: 'BAN_PICK' } })
       holds.clear()
@@ -2829,7 +2886,7 @@ describe('rune writes across session updates', () => {
       await settle(400)
     }
 
-    if (find(page.name, '[role="radio"]') && !isDisabled('Confirm')) {
+    if (find(page.name, RADIO) && !isDisabled('Confirm')) {
       await click('Confirm')
     }
 
@@ -2979,7 +3036,7 @@ describe('rune writes across session updates', () => {
     expect(writes).toEqual([])
 
     if (leave) {
-      act(leaveSelection)
+      leaveSelection()
       await settle()
       expect(readText()).toContain('Lobby')
       expect(readTabs()).toEqual([])
@@ -3084,7 +3141,7 @@ describe('rune writes across session updates', () => {
       expect(reads.get(path)).toBe(first + 1)
 
       // The transport captured FINALIZATION before the update. Only that old read can answer now.
-      await act(async () => {
+      await beforeRender(async () => {
         const blocked = { ...session, allowSubsetChampionPicks: phase === 'BAN_PICK', timer: { phase } }
 
         replies.set(path, { content: blocked, status: 200 })
@@ -3114,7 +3171,7 @@ describe('rune writes across session updates', () => {
       expect(readText()).toContain('Something went wrong.')
       expect(find('Confirm', `${SHEET} button`)).toBeUndefined()
       expect(find('Rune', '[role="tab"]')?.getAttribute('aria-selected')).toBe('true')
-      expect(find('Page 2', '[role="radio"]')?.getAttribute('aria-checked')).toBe('true')
+      expect(isChecked('Page 2', RADIO)).toBe(true)
       expect(isDisabled('Confirm')).toBe(false)
 
       return { first, session }
@@ -3200,7 +3257,7 @@ describe('rune writes across session updates', () => {
 
       expect(reads.get(path)).toBe(first + 2)
 
-      await act(async () => {
+      await beforeRender(async () => {
         deliverSession({ ...session, timer: { phase: 'GAME_STARTING' } })
         holds.delete(key)
         await queryClient.invalidateQueries({ exact: true, queryKey })
@@ -3276,7 +3333,9 @@ describe('rune writes across session updates', () => {
       let receive: (payload: string) => void
       let reply: string | undefined
 
-      transport = new LcuTransport({
+      activeTransport?.close()
+
+      activeTransport = new LcuTransport({
         isConnected: true,
         onClose: () => {
           return () => {}
@@ -3349,9 +3408,8 @@ describe('rune writes across session updates', () => {
 
           const frame = reply
 
-          await act(async () => {
-            receive(frame)
-          })
+          receive(frame)
+          flush()
 
           await settle()
         },
@@ -3359,10 +3417,8 @@ describe('rune writes across session updates', () => {
           const count = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0
 
           replies.set(path, { content: session, status: 200 })
-
-          await act(async () => {
-            receive(JSON.stringify([MobileOpcode.UPDATE, path, 200, session]))
-          })
+          receive(JSON.stringify([MobileOpcode.UPDATE, path, 200, session]))
+          flush()
 
           await settle()
           expect(queryClient.getQueryState(queryKey)?.dataUpdateCount).toBe(count + 1)
@@ -3374,7 +3430,7 @@ describe('rune writes across session updates', () => {
       await click('Back', `${SHEET} button`)
       await settle(400)
       expect(find('Confirm', `${SHEET} button`)).toBeUndefined()
-      expect(find('Page 2', '[role="radio"]')?.getAttribute('aria-checked')).toBe('true')
+      expect(isChecked('Page 2', RADIO)).toBe(true)
       expect(isDisabled('Confirm')).toBe(false)
       expect(writes).toEqual([])
       await click('Confirm')
@@ -3428,7 +3484,7 @@ describe('rune writes across session updates', () => {
 
       test.each(['list', 'reopened editor'])('a blocked tap in the %s reports a new accessible error', async (place) => {
         const { first, session } = await saveBeforeLock('GAME_STARTING')
-        const error = '[aria-live="polite"] [data-type="error"]'
+        const error = '[role="status"][aria-live="polite"]:not([data-closed])'
         const editor = place === 'reopened editor'
 
         expect(document.querySelector(error)?.textContent ?? '').toContain('Something went wrong.')

@@ -1,16 +1,6 @@
-import { act } from 'react'
-
-import {
-  createBrowserHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  Outlet,
-  type RouterHistory,
-  RouterProvider,
-} from '@tanstack/react-router'
-import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+
+import type { AppScreen } from '@/core/navigation'
 
 const LAST_CODE = '222222'
 
@@ -30,74 +20,91 @@ class SilentWebSocket extends EventTarget {
   }
 }
 
-let root: Root | null = null
-let history: RouterHistory | null = null
+let dispose: (() => void) | null = null
+let flushCurrent: (() => void) | null = null
+let readCurrentScreen: (() => AppScreen) | null = null
+let popStateCleanups: (() => void)[] = []
 
 function closeApp(): void {
-  act(() => {
-    root?.unmount()
-  })
-  history?.destroy()
-  root = null
-  history = null
+  dispose?.()
+  dispose = null
+  flushCurrent = null
+  readCurrentScreen = null
+
+  for (const cleanupListener of popStateCleanups) {
+    cleanupListener()
+  }
+
+  popStateCleanups = []
   document.body.replaceChildren()
 }
 
 async function settle(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, 50)
-    })
+  flushCurrent?.()
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, 50)
   })
+
+  flushCurrent?.()
 }
 
-// The relay's real provider, reconnection and stores, loaded anew each time, so they start from the browser's storage. The
-// Routes are made here because the generated ones keep their first modules
+// The relay's real provider, reconnection and stores, loaded anew each time, so they start from the browser's storage.
 async function loadApp(url: string): Promise<void> {
   closeApp()
   vi.resetModules()
   openSocket.mockClear()
   globalThis.history.replaceState(null, '', url)
 
-  const { i18n } = await import('@/i18n/config')
+  const addEventListenerSpy = vi.spyOn(globalThis.window, 'addEventListener')
+  const { createComponent, render } = await import('@solidjs/web')
+  const { flush } = await import('solid-js')
+  const { initNavigationHistory, useNavigationStore } = await import('@/core/navigation')
   const { RelayClientProvider } = await import('@/core/relay/relay-client-provider')
-  const { parseSearch, stringifySearch } = await import('@/lib/search-params')
-  const { useGlobalSessionReconnect } = await import('@/lib/reconnect-utils')
   const { ConnectScreen } = await import('@/features/connect')
-  const { connectSearchSchema } = await import('@/features/connect/connect-utils')
+  const { i18n } = await import('@/i18n')
+  const { useGlobalSessionReconnect } = await import('@/lib/reconnect-utils')
 
   await i18n.changeLanguage('en')
 
-  const rootRoute = createRootRoute({
-    component: function Root() {
-      useGlobalSessionReconnect()
+  initNavigationHistory()
 
-      return <Outlet />
-    },
-  })
-  const indexRoute = createRoute({
-    component: ConnectScreen,
-    getParentRoute: () => {
-      return rootRoute
-    },
-    path: '/',
-    validateSearch: connectSearchSchema,
-  })
+  for (const [type, listener, options] of addEventListenerSpy.mock.calls) {
+    if (type === 'popstate') {
+      popStateCleanups.push(() => {
+        globalThis.window.removeEventListener(type, listener, options)
+      })
+    }
+  }
 
-  history = createBrowserHistory()
+  addEventListenerSpy.mockRestore()
 
-  const router = createRouter({ history, parseSearch, routeTree: rootRoute.addChildren([indexRoute]), stringifySearch })
+  flushCurrent = flush
+
+  readCurrentScreen = () => {
+    return useNavigationStore.getState().screen
+  }
+
+  function Root() {
+    useGlobalSessionReconnect()
+
+    return createComponent(ConnectScreen, {})
+  }
+
   const container = document.createElement('div')
 
   document.body.append(container)
-  root = createRoot(container)
-  await act(async () => {
-    root?.render(
-      <RelayClientProvider>
-        <RouterProvider router={router} />
-      </RelayClientProvider>,
-    )
-  })
+
+  dispose = render(() => {
+    return createComponent(RelayClientProvider, {
+      get children() {
+        return createComponent(Root, {})
+      },
+    })
+  }, container)
+
+  flush()
+
   await vi.waitFor(
     async () => {
       await settle()
@@ -116,18 +123,13 @@ async function tap(name: string): Promise<void> {
     throw new Error(`No button "${name}" in: ${document.body.textContent}`)
   }
 
-  act(() => {
-    button.click()
-  })
+  button.click()
+  flushCurrent?.()
   await settle()
 }
 
 function readForm(): string {
-  return [...document.querySelectorAll<HTMLInputElement>('input[placeholder]')]
-    .map((input) => {
-      return input.value
-    })
-    .join('')
+  return document.querySelector<HTMLInputElement>('input[inputmode="numeric"]')?.value ?? ''
 }
 
 function readSavedRecentCodes(): unknown {
@@ -147,13 +149,13 @@ function save(name: string, state: unknown, version: number): void {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('scrollTo', vi.fn())
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
   vi.stubGlobal('WebSocket', SilentWebSocket)
   localStorage.clear()
   sessionStorage.clear()
   save('shoma:connection', { connectionCode: LAST_CODE, deviceId: 'phone' }, 1)
+
   save(
     'shoma:recent-sessions',
     {
@@ -203,11 +205,12 @@ describe('the last session, when a pairing link opens the app', () => {
     expect(openSocket).not.toHaveBeenCalled()
   })
 
-  it("removing it leaves the session that another tab connected after this one opened", async () => {
+  it('removing it leaves the session that another tab connected after this one opened', async () => {
     await loadApp('/?code=123456')
     await tap('Recent sessions')
 
     save('shoma:connection', { connectionCode: '444444', deviceId: 'phone' }, 1)
+
     save(
       'shoma:recent-sessions',
       {
@@ -265,7 +268,7 @@ describe('the last session, when a pairing link opens the app', () => {
     save('shoma:recent-sessions', toSessions(['444444', LAST_CODE]), 2)
     await tap('Remove Desk')
 
-    expect(new URLSearchParams(globalThis.location.search).get('view')).toBe('sessions')
+    expect(readCurrentScreen?.()).toEqual({ screen: 'connect', view: 'sessions' })
     expect(document.querySelector('ul')?.textContent).toBe('444444')
     expect(document.activeElement?.textContent).toBe('444444')
   })
@@ -302,9 +305,8 @@ describe('the last session, when a pairing link opens the app', () => {
     onTestFinished(breakStorage())
     vi.resetModules()
 
-    const { addRecentSession, getRecentSessions, removeRecentSession } = await import(
-      '@/features/connect/recent-sessions-store'
-    )
+    const { addRecentSession, getRecentSessions, removeRecentSession } =
+      await import('@/features/connect/recent-sessions-store')
     const { forgetConnectionCode, useSessionStore } = await import('@/core/state/session-store')
     const { deviceId } = useSessionStore.getState()
 

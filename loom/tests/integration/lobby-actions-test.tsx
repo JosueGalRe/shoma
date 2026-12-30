@@ -1,10 +1,9 @@
-import { act, useState } from 'react'
+import { type JSX, render as mountSolid, Show } from '@solidjs/web'
+import { createSignal, flush } from 'solid-js'
 
 import { LcuPaths, type LcuResult, MobileOpcode } from '@shoma/protocol-contract'
 import { ToastProvider } from '@shoma/ui/toast'
-import { onlineManager, QueryClient, QueryClientProvider, type DefaultOptions, useQuery } from '@tanstack/react-query'
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { createRoot, type Root } from 'react-dom/client'
+import { type DefaultOptions, onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/solid-query'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
@@ -16,16 +15,17 @@ import {
   perksCurrentPageDescriptor,
 } from '@/core/lcu/queries'
 import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
+import { type AppScreen, resetNavigationForTest, screenToPath, type SlotKey, useNavigationStore } from '@/core/navigation'
 import { LcuTransport } from '@/core/relay/lcu-transport'
 import { RelayClientState } from '@/core/relay/relay-client'
-import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { RelayClientContext } from '@/core/relay/relay-client-context'
-import { Puuid, SummonerId } from '@/core/types/branded'
-import { useRelayStore } from '@/core/state/relay-store'
+import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { useAccountStore } from '@/core/state/account-store'
+import { createInitialRelayStoreState, useRelayStore } from '@/core/state/relay-store'
 import { initialUiStoreState, useUiStore } from '@/core/state/ui-store'
+import { Puuid, SummonerId } from '@/core/types/branded'
 import { useChampSelect } from '@/features/champ-select'
 import { ChampionGrid } from '@/features/champ-select/components/champion-grid'
-import { ChatInviteButton } from '@/features/social/components/chat-invite-button'
 import { RuneRecommender } from '@/features/champ-select/components/rune-recommender'
 import { TurnNotifications } from '@/features/champ-select/components/turn-notifications'
 import { useChampSelectContext } from '@/features/champ-select/hooks/use-champ-select-context'
@@ -33,15 +33,19 @@ import { useCompanionEditor } from '@/features/champ-select/hooks/use-companion-
 import { useEmoteEditor } from '@/features/champ-select/hooks/use-emote-editor'
 import { useGameflowNavigation } from '@/features/gameflow/hooks/use-gameflow-navigation'
 import { useStickyLobbyStore } from '@/features/lobby/lobby-store'
-import { i18n } from '@/i18n/config'
+import { ChatInviteButton } from '@/features/social/components/chat-invite-button'
+import { i18n } from '@/i18n'
+import { isRecord } from '@/lib/type-guards'
 import { PicksPanel } from '@/routes/connected/champ-select/-components/picks-panel'
 import { RunesPanel } from '@/routes/connected/champ-select/-components/runes-panel'
 import { LobbyRouteComponent } from '@/routes/connected/lobby/-route-component'
-import { SelectPositionRouteComponent } from '@/routes/connected/select-position/-route-component'
 import { QuickPlayRouteComponent } from '@/routes/connected/quick-play/-route-component'
+import { SelectPositionRouteComponent } from '@/routes/connected/select-position/-route-component'
 import { createMockLcuTransport, type MockLcuTransport } from '@/testing/lcu-mock'
 
 import { MockRelayClient } from '../helpers/mock-relay-client'
+
+import type { QuickPlayPart } from '@/features/lobby/utils/quick-play-slots'
 
 const ME = {
   allowedInviteOthers: true,
@@ -80,7 +84,7 @@ const STYLES = [
   }
 })
 
-let root: Root | null = null
+let dispose: (() => void) | null = null
 let transport: MockLcuTransport
 // The app's own over what `transport` answers, for what depends on how it observes
 let realTransport: LcuTransport | null = null
@@ -91,6 +95,7 @@ let calls: { body: unknown; path: string }[] = []
 let replies = new Map<string, number>()
 // Answers held until let go
 let holds = new Map<string, Promise<void>>()
+let holdReleases: (() => void)[] = []
 let queryClient: QueryClient
 // The app has none, so it asks again for what fails
 let queryDefaults: DefaultOptions['queries'] = { retry: false }
@@ -100,20 +105,120 @@ let goTo: (url: string) => Promise<void>
 vi.mock('@/core/relay/use-relay-state', () => {
   return {
     useSharedLCUTransport: () => {
-      return realTransport ?? transport
+      return () => {
+        return realTransport ?? transport
+      }
     },
   }
 })
 
 async function settle(ms = 30): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, ms)
-    })
+  flush()
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, ms)
   })
+
+  flush()
 }
 
-function createLobby(gameConfig: object, { me = {}, members = [], ...lobby }: { me?: object; members?: object[] } & object = {}) {
+function parseSlotKey(value: string | null): SlotKey {
+  return value === 'second' ? 'second' : 'first'
+}
+
+function parseQuickPlayPart(value: string | null): QuickPlayPart {
+  switch (value) {
+    case 'position': {
+      return 'position'
+    }
+
+    case 'rune': {
+      return 'rune'
+    }
+
+    case 'spells': {
+      return 'spells'
+    }
+
+    default: {
+      return 'champion'
+    }
+  }
+}
+
+function parseTestUrl(url: string): AppScreen {
+  const parsed = new URL(url, 'http://localhost')
+
+  switch (parsed.pathname) {
+    case '/connected/lobby': {
+      return { screen: 'lobby' }
+    }
+
+    case '/connected/create-lobby': {
+      return { screen: 'create-lobby' }
+    }
+
+    case '/connected/champ-select': {
+      return { screen: 'champ-select' }
+    }
+
+    case '/connected/select-position': {
+      return { screen: 'select-position', slot: parseSlotKey(parsed.searchParams.get('slot')) }
+    }
+
+    case '/connected/quick-play': {
+      return {
+        option: parsed.searchParams.get('option') === '1' ? 1 : 0,
+        part: parseQuickPlayPart(parsed.searchParams.get('part')),
+        screen: 'quick-play',
+        slot: parseSlotKey(parsed.searchParams.get('slot')),
+      }
+    }
+
+    default: {
+      return { screen: 'connect' }
+    }
+  }
+}
+
+function readRadioLabel(radio: HTMLInputElement): string | null | undefined {
+  return radio.labels?.[0]?.textContent ?? radio.closest('label')?.textContent
+}
+
+function queryRadios(scope: ParentNode = document): HTMLInputElement[] {
+  return [...scope.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+}
+
+function queryCheckedRadios(scope: ParentNode = document): HTMLInputElement[] {
+  return [...scope.querySelectorAll<HTMLInputElement>('input[type="radio"]:checked')]
+}
+
+function readFirstSlot(body: unknown): Record<string, unknown> | undefined {
+  if (!Array.isArray(body)) {
+    return undefined
+  }
+
+  const first: unknown = body[0]
+
+  return isRecord(first) ? first : undefined
+}
+
+function readSlotPerkIds(body: unknown): unknown {
+  const perks = readFirstSlot(body)?.perks
+
+  if (typeof perks !== 'string') {
+    return undefined
+  }
+
+  const parsed: unknown = JSON.parse(perks)
+
+  return isRecord(parsed) ? parsed.perkIds : undefined
+}
+
+function createLobby(
+  gameConfig: object,
+  { me = {}, members = [], ...lobby }: { me?: object; members?: object[] } & object = {},
+) {
   const local = { ...ME, ...me }
 
   return {
@@ -141,7 +246,15 @@ function createCustomLobby({ bots = [{}], ...lobby }: { bots?: object[]; me?: ob
       customLobbyName: 'My game',
       customTeam100: [ME],
       customTeam200: bots.map((bot) => {
-        return { botChampionId: 1, botId: 'Bot_1', botPosition: 'MIDDLE', botUuid: 'uuid-1', gameName: 'Annie', isBot: true, ...bot }
+        return {
+          botChampionId: 1,
+          botId: 'Bot_1',
+          botPosition: 'MIDDLE',
+          botUuid: 'uuid-1',
+          gameName: 'Annie',
+          isBot: true,
+          ...bot,
+        }
       }),
       isCustom: true,
       queueId: 3100,
@@ -150,50 +263,55 @@ function createCustomLobby({ bots = [{}], ...lobby }: { bots?: object[]; me?: ob
   )
 }
 
-async function render(component: () => React.ReactNode, url = '/connected/lobby'): Promise<void> {
-  const rootRoute = createRootRoute()
-  // The lobby too, when it opens another screen
-  const paths = [...new Set([url.replace(/\?.*/, ''), '/connected/create-lobby', '/connected/lobby'])]
-  const routes = paths.map((path, index) => {
-    return createRoute({
-      component:
-        index === 0
-          ? component
-          : () => {
-              return <main>{path}</main>
-            },
-      getParentRoute: () => {
-        return rootRoute
-      },
-      path,
-    })
-  })
-  const router = createRouter({
-    history: createMemoryHistory({ initialEntries: [url] }),
-    routeTree: rootRoute.addChildren(routes),
-  })
+async function render(component: () => JSX.Element, url = '/connected/lobby'): Promise<void> {
+  dispose?.()
+  dispose = null
+
+  const initialScreen = parseTestUrl(url)
+  const initialPath = screenToPath(initialScreen)
+
+  resetNavigationForTest({ screen: initialScreen })
+
   goTo = async (next) => {
-    await act(async () => {
-      router.history.push(next)
-    })
+    useNavigationStore.getState().replaceScreen(parseTestUrl(next), { transition: false })
+    flush()
     await settle(60)
   }
+
   queryClient = new QueryClient({ defaultOptions: { queries: queryDefaults } })
+
   const container = document.createElement('div')
+  const Screen = component
 
   document.body.append(container)
-  root = createRoot(container)
-  await act(async () => {
-    root?.render(
+
+  function TestRouter() {
+    const navigation = useNavigationStore()
+
+    return (
+      <Show fallback={<main>{screenToPath(navigation.screen)}</main>} when={screenToPath(navigation.screen) === initialPath}>
+        <Screen />
+      </Show>
+    )
+  }
+
+  const [relayClient] = createSignal(null)
+  const [relayState] = createSignal<RelayClientState>(RelayClientState.CONNECTED)
+  const [relayTransport] = createSignal(null)
+
+  dispose = mountSolid(() => {
+    return (
       <QueryClientProvider client={queryClient}>
-        <RelayClientContext value={{ client: null, state: RelayClientState.CONNECTED, transport: null }}>
+        <RelayClientContext value={{ client: relayClient, state: relayState, transport: relayTransport }}>
           <ToastProvider closeLabel="Close">
-            <RouterProvider router={router} />
+            <TestRouter />
           </ToastProvider>
         </RelayClientContext>
-      </QueryClientProvider>,
+      </QueryClientProvider>
     )
-  })
+  }, container)
+
+  flush()
   await settle(60)
 }
 
@@ -209,14 +327,21 @@ async function openLobby(lobby: object, phase = 'Lobby'): Promise<void> {
 }
 
 // Opened from the lobby, which already has it
-async function openRoute(Route: () => React.ReactNode, url: string): Promise<void> {
+async function openRoute(Route: () => JSX.Element, url: string): Promise<void> {
   await render(() => {
     // As the root route does
     useLcuCacheClear()
 
-    const { isSuccess } = useQuery(createLcuQueryOptions(lobbySessionDescriptor, useSharedLCUTransport()))
+    const activeTransport = useSharedLCUTransport()
+    const lobbyQuery = useQuery(() => {
+      return createLcuQueryOptions(lobbySessionDescriptor, activeTransport())
+    })
 
-    return isSuccess ? <Route /> : null
+    return (
+      <Show when={lobbyQuery.isSuccess}>
+        <Route />
+      </Show>
+    )
   }, url)
 }
 
@@ -224,20 +349,18 @@ function hold(path: string): () => Promise<void> {
   const { promise, resolve } = Promise.withResolvers<void>()
 
   holds.set(path, promise)
+  holdReleases.push(resolve)
 
   return async () => {
     holds.delete(path)
-    await act(async () => {
-      resolve()
-    })
+    resolve()
     await settle()
   }
 }
 
 async function emit(path: string, content: unknown, status = 200): Promise<void> {
-  await act(async () => {
-    transport.emitUpdate(path, content, status)
-  })
+  transport.emitUpdate(path, content, status)
+  flush()
   await settle()
 }
 
@@ -254,9 +377,8 @@ async function click(name: string): Promise<void> {
     throw new Error(`No button to click: ${name}`)
   }
 
-  await act(async () => {
-    button.click()
-  })
+  button.click()
+  flush()
   await settle()
 }
 
@@ -273,9 +395,8 @@ async function clickInSheet(name: string): Promise<void> {
     throw new Error(`No button to click in the sheet: ${name}`)
   }
 
-  await act(async () => {
-    button.click()
-  })
+  button.click()
+  flush()
   await settle()
 }
 
@@ -291,12 +412,437 @@ function readCalls(): string[] {
   })
 }
 
+type RequestMethod = Parameters<MockLcuTransport['request']>[1]
+
+interface InterceptedRequest {
+  body: unknown
+  method: NonNullable<RequestMethod>
+  path: string
+}
+
+let showRunesTab: (isShown: boolean, other?: 'picks') => void = noopShow
+
+function interceptRequest(wrap: (next: MockLcuTransport['request'], request: InterceptedRequest) => Promise<LcuResult>): void {
+  const previous = { ...transport }
+
+  transport.request = (path, method, body) => {
+    return wrap(
+      (...nextArgs) => {
+        return previous.request(...nextArgs)
+      },
+      { body, method: method ?? 'GET', path },
+    )
+  }
+}
+
+function Recommender() {
+  return (
+    <RuneRecommender
+      open
+      championId={103}
+      isApplying={false}
+      mapId={12}
+      position=""
+      onApply={() => {}}
+      onOpenChange={() => {}}
+    />
+  )
+}
+
+function RunesOrPicksTab() {
+  const [tab, setTab] = createSignal<'picks' | 'runes' | undefined>('runes')
+  const [slot, setSlot] = createSignal<HTMLDivElement | null>(null)
+  const champSelect = useChampSelect()
+  const context = useChampSelectContext(champSelect)
+  const companions = useCompanionEditor(champSelect, context)
+  const emotes = useEmoteEditor(champSelect, context)
+
+  showRunesTab = (isShown, other) => {
+    setTab(isShown ? 'runes' : other)
+    flush()
+  }
+
+  return (
+    <>
+      <Show when={tab() === 'runes'}>
+        <RunesPanel actionSlot={slot()} champSelect={champSelect} />
+      </Show>
+
+      <Show when={tab() === 'picks'}>
+        <PicksPanel
+          hasWards
+          actionSlot={slot()}
+          champSelect={champSelect}
+          companions={companions}
+          contextId={context.id}
+          emotes={emotes}
+          isPickingCards={false}
+          isStarting={false}
+          onOpenTab={() => {}}
+        />
+      </Show>
+
+      <div ref={setSlot} />
+    </>
+  )
+}
+
+function Panel() {
+  const champSelect = useChampSelect()
+
+  return <RunesPanel actionSlot={null} champSelect={champSelect} />
+}
+
+function createChampSelectSession({ championId = 103, gameId = 1, queueId = 450 } = {}) {
+  return {
+    actions: [],
+    benchEnabled: true,
+    gameId,
+    localPlayerCellId: 0,
+    myTeam: [{ assignedPosition: '', cellId: 0, championId, summonerId: 9 }],
+    queueId,
+    theirTeam: [],
+    timer: { adjustedTimeLeftInPhase: 30_000, phase: 'FINALIZATION', totalTimeInPhase: 30_000 },
+  }
+}
+
+async function confirmSheet(): Promise<void> {
+  await clickInSheet('Confirm')
+}
+
+function noopShow(): void {
+  // Replaced on mount by Tab
+}
+
+async function openRunesTab(isShown: boolean): Promise<void> {
+  showRunesTab(isShown)
+  await settle()
+}
+
+async function openChampSelectTab(tab: 'picks' | 'runes'): Promise<void> {
+  showRunesTab(tab === 'runes', 'picks')
+  await settleReads()
+}
+
+async function recoverPerksRead(delayMs: number): Promise<void> {
+  replies.clear()
+
+  // Back in the panel, it's already asking
+  if (findButton('Retry')?.disabled === false) {
+    await click('Retry')
+  }
+
+  await settle(delayMs)
+}
+
+async function tellCurrentPage(current: object | null): Promise<void> {
+  const currentPath = LcuPaths.perks.currentPage
+
+  if (current) {
+    transport.setState(currentPath, current)
+  } else {
+    replies.set(currentPath, 404)
+  }
+
+  void queryClient.refetchQueries({ queryKey: perksCurrentPageDescriptor.queryKey })
+  await settle(current ? 30 : 400)
+  replies.delete(currentPath)
+}
+
+async function pressRadio(name: string): Promise<void> {
+  queryRadios()
+    .find((radio) => {
+      return readRadioLabel(radio) === name
+    })
+    ?.click()
+
+  flush()
+  await settle()
+}
+
+async function closeSheet(): Promise<void> {
+  document.querySelector<HTMLElement>('[role="dialog"] button[aria-label="Back"]')?.click()
+  flush()
+  await settle(500)
+}
+
+function readUsedPages(usePath: string): unknown[] {
+  return calls.flatMap(({ body, path }) => {
+    return path === usePath ? [body] : []
+  })
+}
+
+function readPickedRadios(): (string | null | undefined)[] {
+  return queryCheckedRadios().map((radio) => {
+    return readRadioLabel(radio)
+  })
+}
+
+function readRadioRows(): (string | null | undefined)[] {
+  return queryRadios().map((radio) => {
+    return readRadioLabel(radio)
+  })
+}
+
+function countPathReads(path: string): number {
+  return reads.get(path) ?? 0
+}
+
+async function pickSheetRune(perkId: number): Promise<void> {
+  const buttons = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')]
+
+  buttons
+    .find((button) => {
+      return button.getAttribute('aria-label') === String(perkId) || button.textContent === String(perkId)
+    })
+    ?.click()
+
+  flush()
+  await settle()
+}
+
+async function settleReads(): Promise<void> {
+  do {
+    await settle(100)
+  } while (queryClient.isFetching() > 0)
+}
+
+function findKeystone(): Element | null {
+  return document.querySelector(`button[aria-label="${i18n.t('champSelect.rune')}"] img`)
+}
+
+function canGoOn(): boolean {
+  return (findButton('Confirm') ?? findButton('Retry'))?.disabled === false
+}
+
+function holdNextRead(path: string, next = 1): () => Promise<void> {
+  return hold(`GET ${path} #${(reads.get(path) ?? 0) + next}`)
+}
+
+function readCurrentPageId(): number | undefined {
+  return queryClient.getQueryData<{ id: number }>(perksCurrentPageDescriptor.queryKey)?.id
+}
+
+function findDialogFriend(name: string): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>('[role="dialog"] button, [role="dialog"] input[type="checkbox"]')].find(
+    (element) => {
+      const label = element instanceof HTMLInputElement ? element.labels?.[0]?.textContent : undefined
+
+      return (
+        element.getAttribute('aria-label') ??
+        label ??
+        element.closest('label')?.textContent ??
+        element.textContent
+      )?.includes(name)
+    },
+  )
+}
+
+async function pickDialogFriend(name: string): Promise<void> {
+  findDialogFriend(name)?.click()
+  flush()
+  await settle()
+}
+
+async function editQuickPlayPageAgain(name: string): Promise<void> {
+  await pressOption(name)
+  await click(`Edit ${name}`)
+  findInSheet('5011')?.click()
+  flush()
+  await settle()
+}
+
+async function leaveAndReturnQuickPlay(): Promise<void> {
+  await emit(LcuPaths.lobby.lobby, { ...createQuickPlayOption(''), partyId: 'B' })
+  await emit(LcuPaths.lobby.lobby, createQuickPlayOption(''))
+}
+
+async function openQuickPlayRunes(perks: string, pages: object[]): Promise<void> {
+  transport.setState(LcuPaths.perks.pages, pages)
+  transport.setState(LcuPaths.lobby.lobby, createQuickPlayOption(perks))
+  await openRoute(QuickPlayRouteComponent, '/connected/quick-play?option=0&part=rune&slot=first')
+}
+
+async function openQuickPlayPicker(part: string): Promise<void> {
+  await openRoute(QuickPlayRouteComponent, `/connected/quick-play?option=0&part=${part}&slot=first`)
+}
+
+async function openPageRecommender(): Promise<void> {
+  queryRadios()[0]?.click()
+  flush()
+  await settle()
+  await click('Recommender')
+}
+
+function createPerkPage(id: number, selectedPerkIds: number[]) {
+  return {
+    id,
+    isActive: true,
+    isEditable: true,
+    name: `Page ${id}`,
+    order: id,
+    primaryStyleId: 8000,
+    selectedPerkIds,
+    subStyleId: 8400,
+  }
+}
+
+function createQuickPlayOption(perks: string, championId = 103) {
+  const slot = { championId, perks, positionPreference: 'MIDDLE', skinId: 0, spell1: 4, spell2: 14 }
+
+  return { ...createSwiftLobby({ playerSlots: [slot, { ...slot, championId: 22 }] }), partyId: 'A' }
+}
+
+async function changePerkPages(pages: object[], how: string): Promise<void> {
+  if (how === 'by its event') {
+    await emit(LcuPaths.perks.pages, pages)
+  } else {
+    transport.setState(LcuPaths.perks.pages, pages)
+  }
+}
+
+function readMainMarkedRadios(): (string | null | undefined)[] {
+  return [...document.querySelectorAll<HTMLInputElement>('main input[type="radio"]:checked')].map((radio) => {
+    return readRadioLabel(radio)
+  })
+}
+
+function readSentSlotPerks(): unknown[] {
+  return calls.map(({ body }) => {
+    return readSlotPerkIds(body)
+  })
+}
+
+function isConfirmable(): boolean {
+  return findButton('Confirm')?.disabled === false
+}
+
+function keepPage7Saves(after: (page: unknown) => unknown[]): void {
+  interceptRequest(async (next, { body, method, path }) => {
+    const answer = await next(path, method, body)
+
+    if (method === 'PUT' && path === LcuPaths.perks.page(7)) {
+      transport.emitUpdate(LcuPaths.perks.pages, after(body))
+    }
+
+    return answer
+  })
+}
+
+function findInSheet(label: string): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((button) => {
+    return button.getAttribute('aria-label') === label
+  })
+}
+
+function expectListWithError(): void {
+  expect(findSheetButton('Confirm')).toBeUndefined()
+
+  const alerts = document.querySelectorAll('[role="alert"]')
+
+  expect(alerts).toHaveLength(1)
+  expect(alerts[0]?.textContent).toBe("Couldn't save your pick.")
+  expect(alerts[0]?.closest('[aria-hidden="true"], [inert]')).toBeNull()
+}
+
+async function searchAndStop(): Promise<void> {
+  await emit(LcuPaths.matchmaking.search, { isCurrentlyInQueue: true, searchState: 'Searching' })
+  await emit(LcuPaths.matchmaking.search, { isCurrentlyInQueue: false, searchState: 'Canceled' })
+}
+
+function readChampionTiles(): string[] {
+  return [...document.querySelectorAll('[aria-label="Champion"] button, [aria-label="Campeón"] button')].map((tile) => {
+    return tile.textContent ?? ''
+  })
+}
+
+function readSearchSuggestions(): string[] {
+  return [...document.querySelectorAll('[role="dialog"] li')].map((item) => {
+    return item.textContent ?? ''
+  })
+}
+
+async function typeIntoField(field: HTMLInputElement | null | undefined, value: string): Promise<void> {
+  if (!field) {
+    throw new Error('No field')
+  }
+
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value)
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  flush()
+  await settle()
+}
+
+function readSearchField(): HTMLInputElement | null {
+  return document.querySelector<HTMLInputElement>('input[enterkeyhint="search"]')
+}
+
+function readSheetSearchField(): HTMLInputElement | null {
+  return document.querySelector<HTMLInputElement>('[role="dialog"] input')
+}
+
+function setWindowHeight(height: number): void {
+  vi.stubGlobal('innerHeight', height)
+  globalThis.dispatchEvent(new Event('resize'))
+}
+
+function readToastFoot(): string {
+  return document.documentElement.style.getPropertyValue('--toast-screen-foot')
+}
+
+async function openQuickPlayPart(part: string, slot = 'first'): Promise<void> {
+  await goTo(`/connected/quick-play?option=0&part=${part}&slot=${slot}`)
+}
+
+function readLastSentSlot(): object | undefined {
+  return readFirstSlot(calls.at(-1)?.body)
+}
+
+function createDraftLobby(me: object = {}, gameConfig: object = {}) {
+  return { ...createLobby(gameConfig, { me }), partyId: 'A' }
+}
+
+function connectRealTransport(): void {
+  const client = new MockRelayClient()
+  const previous = { ...transport }
+
+  client.send = async (payload) => {
+    const [opcode, id, path, method, body] = JSON.parse(payload)
+
+    if (opcode === MobileOpcode.REQUEST) {
+      void previous.request(path, method, body).then(({ content, status }) => {
+        client.emitData([MobileOpcode.RESPONSE, id, status, content])
+      })
+    }
+  }
+
+  transport.emitUpdate = (path, content, status = 200) => {
+    previous.emitUpdate(path, content, status)
+    client.emitData([MobileOpcode.UPDATE, path, status, content])
+  }
+
+  realTransport = new LcuTransport(client)
+}
+
+function createAramGameflow(suppressRunesMasteriesPerks: boolean) {
+  return { gameData: { gameId: 1, queue: { id: 450 } }, map: { id: 12, properties: { suppressRunesMasteriesPerks } } }
+}
+
+async function pickBraumFromInviteSheet(): Promise<void> {
+  await click('Invite Player')
+
+  findDialogFriend('Braum')?.click()
+  flush()
+  await settle()
+}
+
 beforeEach(async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+
   vi.stubGlobal('fetch', async () => {
     throw new Error('offline')
   })
+
   await i18n.changeLanguage('en')
   calls = []
   queryDefaults = { retry: false }
@@ -304,11 +850,11 @@ beforeEach(async () => {
   reads = new Map()
   replies = new Map()
   holds = new Map()
+  holdReleases = []
+  showRunesTab = noopShow
   transport = createMockLcuTransport()
 
-  const { request } = transport
-
-  transport.request = async (path, method = 'GET', body = undefined): Promise<LcuResult> => {
+  interceptRequest(async (next, { body, method, path }): Promise<LcuResult> => {
     if (method !== 'GET') {
       calls.push({ body, path: `${method} ${path}` })
       await holds.get(`${method} ${path}`)
@@ -320,23 +866,37 @@ beforeEach(async () => {
     const status = replies.get(path)
 
     reads.set(path, count)
+
     // As the client had it when asked, however late it comes
-    const answer = status === undefined ? await request(path, method, body) : { content: null, status }
+    const answer = status === undefined ? await next(path, method, body) : { content: null, status }
 
     await (holds.get(`GET ${path} #${count}`) ?? holds.get(`GET ${path}`))
 
     return answer
-  }
+  })
+
+  useAccountStore.setState({ puuid: undefined })
   useUiStore.setState(initialUiStoreState)
-  useRelayStore.setState(useRelayStore.getInitialState())
+  useRelayStore.setState(createInitialRelayStoreState())
   useStickyLobbyStore.getState().clearStickyLobby()
+  resetNavigationForTest({ screen: { screen: 'lobby' } })
 })
 
-afterEach(() => {
-  act(() => {
-    root?.unmount()
+afterEach(async () => {
+  for (const release of holdReleases) {
+    release()
+  }
+
+  holdReleases = []
+  holds.clear()
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0)
   })
-  root = null
+
+  dispose?.()
+  dispose = null
+  flush()
   document.body.replaceChildren()
   vi.unstubAllGlobals()
 })
@@ -359,10 +919,8 @@ describe('what the client rejects says so beside its button, which tries again',
     await openLobby(createLobby({ gameMode: 'ARAM', mapId: 12, queueId: 450 }), 'Matchmaking')
     replies.set(`DELETE ${SEARCH}`, 500)
     await click('Quit')
-    await act(async () => {
-      transport.emitUpdate(LcuPaths.matchmaking.search, null, 404)
-      transport.emitUpdate(LcuPaths.gameflow.phase, 'Lobby')
-    })
+    transport.emitUpdate(LcuPaths.matchmaking.search, null, 404)
+    transport.emitUpdate(LcuPaths.gameflow.phase, 'Lobby')
     await settle()
 
     expect(findButton('Quit')).toBeUndefined()
@@ -380,9 +938,7 @@ describe('what the client rejects says so beside its button, which tries again',
     await click(i18n.t('lobby.quickPlay.ready'))
     expect(readAlerts()).toEqual([])
 
-    await act(async () => {
-      transport.emitUpdate(LcuPaths.lobby.lobby, createSwiftLobby({ memberData: { isPlayerReady: 'true' } }))
-    })
+    transport.emitUpdate(LcuPaths.lobby.lobby, createSwiftLobby({ memberData: { isPlayerReady: 'true' } }))
     await settle()
     replies.set(`PUT ${READY}`, 500)
     await click(i18n.t('lobby.quickPlay.cancelReady'))
@@ -391,17 +947,19 @@ describe('what the client rejects says so beside its button, which tries again',
     replies.clear()
     await click(i18n.t('lobby.quickPlay.cancelReady'))
     expect(readAlerts()).toEqual([])
-    expect(calls.map(({ body }) => {
-      return body
-    })).toEqual([{ isPlayerReady: 'true' }, { isPlayerReady: 'true' }, { isPlayerReady: null }, { isPlayerReady: null }])
+
+    expect(
+      calls.map(({ body }) => {
+        return body
+      }),
+    ).toEqual([{ isPlayerReady: 'true' }, { isPlayerReady: 'true' }, { isPlayerReady: null }, { isPlayerReady: null }])
+
     replies.set(`PUT ${READY}`, 500)
     await click(i18n.t('lobby.quickPlay.cancelReady'))
     expect(readAlerts()).toHaveLength(1)
 
     // Taken back from the PC: nothing left to say
-    await act(async () => {
-      transport.emitUpdate(LcuPaths.lobby.lobby, createSwiftLobby({}))
-    })
+    transport.emitUpdate(LcuPaths.lobby.lobby, createSwiftLobby({}))
     await settle()
     expect(readAlerts()).toEqual([])
   })
@@ -425,7 +983,11 @@ describe('roles are asked for where the client asks', () => {
     ['URF', { gameMode: 'URF', queueId: 1900, showPositionSelector: false }, true],
     ['Co-op vs. AI', { gameMode: 'SWIFTPLAY', queueId: 890, showPositionSelector: false }, true],
     // Its bots come under Swift Play's game mode, without its two options
-    ['Co-op vs. AI Intro', { gameMode: 'SWIFTPLAY', queueId: 870, showPositionSelector: false, showQuickPlaySlotSelection: false }, true],
+    [
+      'Co-op vs. AI Intro',
+      { gameMode: 'SWIFTPLAY', queueId: 870, showPositionSelector: false, showQuickPlaySlotSelection: false },
+      true,
+    ],
     ['draft', { queueId: 400, showPositionSelector: true }, false],
     ['Nexus Blitz', { gameMode: 'NEXUSBLITZ', queueId: 1300, showPositionSelector: true }, false],
     ['Ultimate Spellbook', { gameMode: 'ULTBOOK', queueId: 1400, showPositionSelector: true }, false],
@@ -447,6 +1009,7 @@ describe('roles are asked for where the client asks', () => {
         showQuickPlaySlotSelection: false,
       },
     ])
+
     await openLobby(createLobby(gameConfig))
 
     expect(findButton('Find match')?.disabled).toBe(!canSearch)
@@ -547,7 +1110,9 @@ describe("a custom game's owner", () => {
 })
 
 test("a custom game's guest has none of the owner's tools", async () => {
-  await openLobby(createCustomLobby({ me: { allowedInviteOthers: false, isLeader: false }, members: [{ ...FRIEND, isLeader: true }] }))
+  await openLobby(
+    createCustomLobby({ me: { allowedInviteOthers: false, isLeader: false }, members: [{ ...FRIEND, isLeader: true }] }),
+  )
 
   expect(findButton('Remove Annie')).toBeUndefined()
   expect(findButton('Invite Player')?.disabled).toBe(true)
@@ -567,17 +1132,11 @@ describe('the rune recommender in ARAM', () => {
     summonerSpellIds: [4, 32],
   }
 
-  function Recommender() {
-    return (
-      <RuneRecommender open championId={103} isApplying={false} mapId={12} position="" onApply={() => {}} onOpenChange={() => {}} />
-    )
-  }
-
   test("asks for the map's pages without a position, as the client does", async () => {
     transport.setState(RUNES, [PAGE])
     await render(Recommender)
 
-    expect(document.querySelectorAll('[role="radio"]')).toHaveLength(1)
+    expect(queryRadios()).toHaveLength(1)
     expect(findButton('Confirm')?.disabled).toBe(false)
   })
 
@@ -593,10 +1152,6 @@ describe('the rune recommender in ARAM', () => {
     expect(document.body.textContent).toContain('No recommendations')
   })
 
-  function Panel() {
-    return <RunesPanel actionSlot={null} champSelect={useChampSelect()} />
-  }
-
   const MINE = {
     id: 7,
     isActive: true,
@@ -609,26 +1164,13 @@ describe('the rune recommender in ARAM', () => {
   }
   const PRESET = { ...MINE, id: 8, isEditable: false, name: 'Preset' }
 
-  function createSession({ championId = 103, gameId = 1, queueId = 450 } = {}) {
-    return {
-      actions: [],
-      benchEnabled: true,
-      gameId,
-      localPlayerCellId: 0,
-      myTeam: [{ assignedPosition: '', cellId: 0, championId, summonerId: 9 }],
-      queueId,
-      theirTeam: [],
-      timer: { adjustedTimeLeftInPhase: 30_000, phase: 'FINALIZATION', totalTimeInPhase: 30_000 },
-    }
-  }
-
   async function openPanel(
     queueId: number,
     gameflow: { gameId?: number; id?: number; mapId?: number; suppressed?: unknown } | null,
   ): Promise<void> {
     transport.setState(LcuPaths.perks.pages, [MINE, PRESET])
     transport.setState(LcuPaths.perks.currentPage, MINE)
-    transport.setState(LcuPaths.champSelect.session, createSession({ queueId }))
+    transport.setState(LcuPaths.champSelect.session, createChampSelectSession({ queueId }))
     transport.setState(RUNES, [PAGE])
 
     if (gameflow) {
@@ -668,26 +1210,37 @@ describe('the rune recommender in ARAM', () => {
     expect(findButton('Edit Mine')).toBeDefined()
     await click('Recommender')
 
-    expect(document.querySelectorAll('[role="dialog"] [role="radio"]')).toHaveLength(1)
+    expect(queryRadios(document.querySelector('[role="dialog"]') ?? document)).toHaveLength(1)
     expect(readAlerts()).toEqual([])
   })
 
   test("waits for the map instead of asking for Summoner's Rift", async () => {
-    const reads: string[] = []
-    const { request } = transport
+    const requestedPaths: string[] = []
 
-    transport.request = (path, ...rest) => {
-      reads.push(path)
+    interceptRequest((next, { body, method, path }) => {
+      requestedPaths.push(path)
 
-      return request(path, ...rest)
-    }
+      return next(path, method, body)
+    })
+
     await render(() => {
-      return <RuneRecommender open championId={103} isApplying={false} mapId={null} position="" onApply={() => {}} onOpenChange={() => {}} />
+      return (
+        <RuneRecommender
+          open
+          championId={103}
+          isApplying={false}
+          mapId={null}
+          position=""
+          onApply={() => {}}
+          onOpenChange={() => {}}
+        />
+      )
     })
 
     expect(document.querySelector('[role="status"], [aria-label="Loading"], [aria-label="Loading..."]')).not.toBeNull()
+
     expect(
-      reads.filter((path) => {
+      requestedPaths.filter((path) => {
         return path.includes('recommended-pages')
       }),
     ).toEqual([])
@@ -714,12 +1267,10 @@ describe('the rune recommender in ARAM', () => {
     expect(findButton('Confirm')?.disabled).toBe(false)
 
     replies.set(RUNES, 500)
-    await act(async () => {
-      await queryClient.invalidateQueries()
-    })
+    await queryClient.invalidateQueries()
     await settle()
     expect(readAlerts()).toEqual(['Something went wrong.'])
-    expect(document.querySelectorAll('[role="radio"]')).toHaveLength(0)
+    expect(queryRadios()).toHaveLength(0)
     expect(findButton('Confirm')?.disabled).toBe(true)
 
     replies.clear()
@@ -735,10 +1286,10 @@ describe('the rune recommender in ARAM', () => {
   test('its pages cannot be confirmed while they are asked for again', async () => {
     transport.setState(RUNES, [PAGE])
     await render(Recommender)
+
     const release = hold(`GET ${RUNES}`)
-    await act(async () => {
-      void queryClient.invalidateQueries()
-    })
+
+    void queryClient.invalidateQueries()
     await settle()
     expect(findSheetButton('Confirm')?.disabled).toBe(true)
 
@@ -746,15 +1297,13 @@ describe('the rune recommender in ARAM', () => {
     expect(findSheetButton('Confirm')?.disabled).toBe(false)
   })
 
-  async function confirm(): Promise<void> {
-    await clickInSheet('Confirm')
-  }
-
   test('writes the page it opened on, makes it the current one, and only then sets the spells', async () => {
     await openPanel(450, { id: 450, suppressed: false })
     await click('Recommender')
+
     const release = hold(USE)
-    await confirm()
+
+    await confirmSheet()
     expect(readCalls()).toEqual([SAVE, USE])
 
     await release()
@@ -766,12 +1315,12 @@ describe('the rune recommender in ARAM', () => {
     await openPanel(450, { id: 450, suppressed: false })
     await click('Recommender')
     transport.setState(LcuPaths.perks.currentPage, PRESET)
-    await act(async () => {
-      await queryClient.invalidateQueries({ queryKey: ['lcu'] })
-    })
+    await queryClient.invalidateQueries({ queryKey: ['lcu'] })
     await settle()
+
     const release = hold(USE)
-    await confirm()
+
+    await confirmSheet()
     transport.setState(LcuPaths.perks.currentPage, MINE)
     await release()
 
@@ -786,21 +1335,23 @@ describe('the rune recommender in ARAM', () => {
     await openPanel(450, { id: 450, suppressed: false })
     await click('Recommender')
     transport.setState(LcuPaths.perks.pages, pages)
-    await confirm()
+    await confirmSheet()
 
     expect(calls).toEqual([])
     expect(document.body.textContent).toContain('Something went wrong.')
   })
 
   test.each([
-    ['the champion changes', createSession({ championId: 22 }), 200],
-    ['another game starts', createSession({ gameId: 2 }), 200],
+    ['the champion changes', createChampSelectSession({ championId: 22 }), 200],
+    ['another game starts', createChampSelectSession({ gameId: 2 }), 200],
     ['champ select ends', null, 404],
   ])('stops at the page when %s while it saves', async (_name, session, status) => {
     await openPanel(450, { id: 450, suppressed: false })
     await click('Recommender')
+
     const release = hold(SAVE)
-    await confirm()
+
+    await confirmSheet()
     // No second tap meanwhile
     expect(findSheetButton('Confirm')?.disabled).toBe(true)
     await emit(LcuPaths.champSelect.session, session, status)
@@ -815,17 +1366,16 @@ describe('the rune recommender in ARAM', () => {
     transport.setState(LcuPaths.perks.styles, STYLES)
     await openPanel(450, { id: 450, suppressed: false })
     await emit(LcuPaths.perks.pages, [mine, PRESET])
-    await act(async () => {
-      await queryClient.invalidateQueries({ queryKey: ['lcu'] })
-    })
+    await queryClient.invalidateQueries({ queryKey: ['lcu'] })
+    await settle()
     await click('Edit Mine')
     replies.set(SAVE, 500)
-    await confirm()
+    await confirmSheet()
     expect(readCalls()).toEqual([SAVE])
     expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toBe("Couldn't save your pick.")
 
     replies.clear()
-    await confirm()
+    await confirmSheet()
     await settle(500)
     expect(readCalls()).toEqual([SAVE, SAVE, USE])
     expect(calls[1]?.body).toEqual(mine)
@@ -838,61 +1388,27 @@ describe('the rune recommender in ARAM', () => {
     const EIGHT = { ...SEVEN, id: 8, name: 'Eight' }
     const SAVE_8 = `PUT ${LcuPaths.perks.page(8)}`
     const PAGES = `GET ${LcuPaths.perks.pages}`
-    let show: (isShown: boolean, other?: 'picks') => void = () => {}
-
-    function Tab() {
-      const [tab, setTab] = useState<'picks' | 'runes' | undefined>('runes')
-      const [slot, setSlot] = useState<HTMLElement | null>(null)
-      const champSelect = useChampSelect()
-      const context = useChampSelectContext(champSelect)
-      const companions = useCompanionEditor(champSelect, context)
-      const emotes = useEmoteEditor(champSelect, context)
-
-      show = (isShown, other) => {
-        setTab(isShown ? 'runes' : other)
-      }
-
-      return (
-        <>
-          {tab === 'runes' ? <RunesPanel actionSlot={slot} champSelect={champSelect} /> : null}
-          {tab === 'picks' ? (
-            <PicksPanel
-              hasWards
-              actionSlot={slot}
-              champSelect={champSelect}
-              companions={companions}
-              contextId={context.id}
-              emotes={emotes}
-              isPickingCards={false}
-              isStarting={false}
-              onOpenTab={() => {}}
-            />
-          ) : null}
-          <div ref={setSlot} />
-        </>
-      )
-    }
 
     async function listEight(current: object): Promise<void> {
       transport.setState(LcuPaths.perks.styles, STYLES)
       transport.setState(LcuPaths.perks.pages, [SEVEN, EIGHT])
       transport.setState(LcuPaths.perks.currentPage, current)
-      transport.setState(LcuPaths.champSelect.session, createSession({}))
+      transport.setState(LcuPaths.champSelect.session, createChampSelectSession({}))
       transport.setState(RUNES, [PAGE])
-      const { request } = transport
 
       // The client makes current what it's sent
-      transport.request = async (path, method, body) => {
-        const answer = await request(path, method, body)
+      interceptRequest(async (next, { body, method, path }) => {
+        const answer = await next(path, method, body)
 
         if (method === 'PUT' && path === LcuPaths.perks.currentPage && answer.status === 200) {
           transport.emitUpdate(path, body === 7 ? SEVEN : EIGHT)
         }
 
         return answer
-      }
-      await render(Tab)
-      await press('Eight')
+      })
+
+      await render(RunesOrPicksTab)
+      await pressRadio('Eight')
     }
 
     async function editEight(current: object): Promise<void> {
@@ -900,34 +1416,32 @@ describe('the rune recommender in ARAM', () => {
       await click('Edit Eight')
     }
 
-    async function press(name: string): Promise<void> {
-      await act(async () => {
-        ;[...document.querySelectorAll<HTMLElement>('[role="radio"]')]
-          .find((radio) => {
-            return radio.closest('label')?.textContent === name
-          })
-          ?.click()
-      })
-      await settle()
-    }
+    // Editing 8, with 7 in use and a client that keeps what it's sent, and has no page it was told to delete
+    async function editPage8WithKeep(): Promise<void> {
+      queryDefaults = {
+        retryDelay: (count: number) => {
+          return 100 * 2 ** count
+        },
+      }
 
-    async function closeSheet(): Promise<void> {
-      await act(async () => {
-        document.querySelector<HTMLElement>('[role="dialog"] button[aria-label="Back"]')?.click()
-      })
-      await settle(500)
-    }
+      await editEight(SEVEN)
 
-    function readUsed(): unknown[] {
-      return calls.flatMap(({ body, path }) => {
-        return path === USE ? [body] : []
+      interceptRequest(async (next, { body, method, path }) => {
+        const answer = await next(path, method, body)
+
+        if (path === LcuPaths.perks.page(8) && answer.status === 200) {
+          transport.setState(LcuPaths.perks.pages, [SEVEN, body])
+        }
+
+        return answer
       })
     }
 
-    function readPicked(): (string | null | undefined)[] {
-      return [...document.querySelectorAll('[role="radio"][aria-checked="true"]')].map((radio) => {
-        return radio.closest('label')?.textContent
-      })
+    async function savePage8Shard(): Promise<void> {
+      await editPage8WithKeep()
+      await pickSheetRune(5011)
+      replies.set(LcuPaths.perks.pages, 500)
+      await confirmSheet()
     }
 
     test.each([
@@ -937,11 +1451,12 @@ describe('the rune recommender in ARAM', () => {
     ])('makes no page current over the next one: %s (%i)', async (stage, status) => {
       await editEight(EIGHT)
       replies.set(SAVE_8, status)
+
       const release = hold(stage === 'the page is saved' ? SAVE_8 : `${PAGES} #${(reads.get(LcuPaths.perks.pages) ?? 0) + 1}`)
 
-      await confirm()
+      await confirmSheet()
       await closeSheet()
-      await press('Seven')
+      await pressRadio('Seven')
 
       if (stage === 'the pages are read again') {
         // Which of them there are isn't known until then
@@ -950,12 +1465,12 @@ describe('the rune recommender in ARAM', () => {
       }
 
       await click('Confirm')
-      expect(readUsed()).toEqual([7])
+      expect(readUsedPages(USE)).toEqual([7])
       await release()
       await settle(500)
       expect(readCalls()).toEqual([SAVE_8, USE])
-      expect(readUsed()).toEqual([7])
-      expect(readPicked()).toEqual(['Seven'])
+      expect(readUsedPages(USE)).toEqual([7])
+      expect(readPickedRadios()).toEqual(['Seven'])
       expect(document.body.textContent).not.toContain('Something went wrong.')
       expect(readAlerts()).toEqual([])
     })
@@ -963,42 +1478,40 @@ describe('the rune recommender in ARAM', () => {
     test.each([200, 500])('leaves the next editor alone once the page is on its way to be current (%i)', async (status) => {
       await editEight(SEVEN)
       replies.set(USE, status)
+
       const release = hold(USE)
 
-      await confirm()
+      await confirmSheet()
       expect(readCalls()).toEqual([SAVE_8, USE])
       // Nor twice
       findSheetButton('Confirm')?.click()
       await settle()
       expect(readCalls()).toEqual([SAVE_8, USE])
       await closeSheet()
-      await press('Seven')
+      await pressRadio('Seven')
       await click('Edit Seven')
       await release()
       await settle(500)
       expect(readCalls()).toEqual([SAVE_8, USE])
       expect(findSheetButton('Confirm')?.disabled).toBe(false)
       expect(document.body.textContent).not.toContain('Something went wrong.')
-      await confirm()
+      await confirmSheet()
       await settle(500)
       expect(readCalls()).toEqual([SAVE_8, USE, SAVE, USE])
-      expect(readUsed()).toEqual([8, 7])
+      expect(readUsedPages(USE)).toEqual([8, 7])
     })
 
     test.each([200, 500])('from another tab makes nothing current, nor saves twice once back (%i)', async (status) => {
       await editEight(SEVEN)
       replies.set(SAVE_8, status)
+
       const release = hold(SAVE_8)
 
-      await confirm()
-      await act(async () => {
-        show(false)
-      })
-      await act(async () => {
-        show(true)
-      })
+      await confirmSheet()
+      showRunesTab(false)
+      showRunesTab(true)
       await settle(100)
-      await press('Eight')
+      await pressRadio('Eight')
       expect(findButton('Edit Eight')?.disabled).toBe(true)
       await release()
       await settle(500)
@@ -1012,30 +1525,25 @@ describe('the rune recommender in ARAM', () => {
       // The client answers the write, but not the read that follows it
       async function saveUnread(reply: LcuResult): Promise<() => void> {
         await editEight(SEVEN)
-        const { request } = transport
+
         let isUnread = false
 
-        transport.request = async (path, method, body) => {
-          const answer = await request(path, method, body)
+        interceptRequest(async (next, { body, method, path }) => {
+          const answer = await next(path, method, body)
 
           if (path === LcuPaths.perks.page(8)) {
             isUnread = true
           }
 
           return isUnread && path === LcuPaths.perks.pages ? reply : answer
-        }
-        await confirm()
+        })
+
+        await confirmSheet()
         await settle(500)
 
         return () => {
           isUnread = false
         }
-      }
-
-      function readRows(): (string | null | undefined)[] {
-        return [...document.querySelectorAll('[role="radio"]')].map((radio) => {
-          return radio.closest('label')?.textContent
-        })
       }
 
       const FAILED: [string, LcuResult][] = [
@@ -1049,8 +1557,8 @@ describe('the rune recommender in ARAM', () => {
         expect(readCalls()).toEqual([SAVE_8])
         expect(document.body.textContent).toContain('Something went wrong.')
         expect(findSheetButton('Confirm')).toBeUndefined()
-        expect(readRows()).toEqual(['Seven', 'Eight'])
-        expect(readPicked()).toEqual(['Eight'])
+        expect(readRadioRows()).toEqual(['Seven', 'Eight'])
+        expect(readPickedRadios()).toEqual(['Eight'])
 
         // Still nothing to go by
         await click('Retry')
@@ -1063,19 +1571,20 @@ describe('the rune recommender in ARAM', () => {
         await click('Confirm')
         await settle(100)
         expect(readCalls()).toEqual([SAVE_8, USE])
-        expect(readUsed()).toEqual([8])
-        expect(readPicked()).toEqual(['Eight'])
+        expect(readUsedPages(USE)).toEqual([8])
+        expect(readPickedRadios()).toEqual(['Eight'])
       })
 
       test("a read that fails once is asked again, as the app's queries are, and the page is used", async () => {
         queryDefaults = {}
+
         const recover = await saveUnread({ content: null, status: 500 })
 
         expect(readCalls()).toEqual([SAVE_8])
         recover()
         await settle(1200)
         expect(readCalls()).toEqual([SAVE_8, USE])
-        expect(readUsed()).toEqual([8])
+        expect(readUsedPages(USE)).toEqual([8])
         expect(document.body.textContent).not.toContain('Something went wrong.')
       })
 
@@ -1087,7 +1596,7 @@ describe('the rune recommender in ARAM', () => {
         expect(readCalls()).toEqual([SAVE_8])
         expect(document.body.textContent).toContain('Something went wrong.')
         expect(findSheetButton('Confirm')).toBeUndefined()
-        expect(readRows()).toHaveLength(pages.length)
+        expect(readRadioRows()).toHaveLength(pages.length)
       })
     })
 
@@ -1098,67 +1607,6 @@ describe('the rune recommender in ARAM', () => {
       const READ_FAILED = 1000
       const OTHER_KEYSTONE = 8005
 
-      function readRows(): (string | null | undefined)[] {
-        return [...document.querySelectorAll('[role="radio"]')].map((radio) => {
-          return radio.closest('label')?.textContent
-        })
-      }
-
-      function countReads(): number {
-        return reads.get(LcuPaths.perks.pages) ?? 0
-      }
-
-      function holdRead(next: number): () => Promise<void> {
-        return hold(`${PAGES} #${countReads() + next}`)
-      }
-
-      async function pickRune(perkId: number): Promise<void> {
-        await act(async () => {
-          ;[...document.querySelectorAll<HTMLElement>('[role="dialog"] button')]
-            .find((button) => {
-              return button.getAttribute('aria-label') === String(perkId) || button.textContent === String(perkId)
-            })
-            ?.click()
-        })
-        await settle()
-      }
-
-      async function openTab(isShown: boolean): Promise<void> {
-        await act(async () => {
-          show(isShown)
-        })
-        await settle()
-      }
-
-      // Editing 8, with 7 in use and a client that keeps what it's sent, and has no page it was told to delete
-      async function edit(): Promise<void> {
-        queryDefaults = {
-          retryDelay: (count: number) => {
-            return 100 * 2 ** count
-          },
-        }
-        await editEight(SEVEN)
-        const { request } = transport
-
-        transport.request = async (path, method, body) => {
-          const answer = await request(path, method, body)
-          const saved = body as { id: number }
-
-          if (path === LcuPaths.perks.page(8) && answer.status === 200) {
-            transport.setState(LcuPaths.perks.pages, [SEVEN, saved])
-          }
-
-          return answer
-        }
-      }
-
-      async function saveShard(): Promise<void> {
-        await edit()
-        await pickRune(5011)
-        replies.set(LcuPaths.perks.pages, 500)
-        await confirm()
-      }
-
       describe.each(STAGES)('%s', (stage) => {
         async function reachStage(): Promise<void> {
           if (stage === 'once that failed for good') {
@@ -1166,62 +1614,53 @@ describe('the rune recommender in ARAM', () => {
           }
         }
 
-        async function recover(): Promise<void> {
-          replies.clear()
-
-          // Back in the panel, it's already asking
-          if (findButton('Retry')?.disabled === false) {
-            await click('Retry')
-          }
-
-          await settle(READ_FAILED)
-        }
-
         test.each(WAYS)('no editor opens on them, and the next one keeps what was saved: %s', async (way) => {
-          await saveShard()
+          await savePage8Shard()
           await reachStage()
 
           if (way === 'closing its sheet') {
             await closeSheet()
           } else {
-            await openTab(false)
-            await openTab(true)
-            await press('Eight')
+            await openRunesTab(false)
+            await openRunesTab(true)
+            await pressRadio('Eight')
           }
 
-          expect(readRows()).toEqual(['Seven', 'Eight'])
+          expect(readRadioRows()).toEqual(['Seven', 'Eight'])
           expect(findButton('Edit Eight')?.disabled).toBe(true)
           await click('Edit Eight').catch(() => {})
           expect(findSheetButton('Confirm')).toBeUndefined()
-          await recover()
+          await recoverPerksRead(READ_FAILED)
           await click('Edit Eight')
-          await pickRune(OTHER_KEYSTONE)
-          await confirm()
+          await pickSheetRune(OTHER_KEYSTONE)
+          await confirmSheet()
           await settle(100)
           expect(readCalls()).toEqual([SAVE_8, SAVE_8, USE])
+
           expect(calls[1]?.body).toMatchObject({
             selectedPerkIds: [OTHER_KEYSTONE, 9111, 9104, 8014, 8446, 8451, 5005, 5008, 5011],
           })
         })
 
         test('makes no page current that is gone by the time they are told', async () => {
-          await saveShard()
+          await savePage8Shard()
           await reachStage()
           await closeSheet()
           expect(findButton('Confirm')?.disabled ?? true).toBe(true)
           transport.setState(LcuPaths.perks.pages, [SEVEN])
-          await recover()
-          expect(readRows()).toEqual(['Seven'])
+          await recoverPerksRead(READ_FAILED)
+          expect(readRadioRows()).toEqual(['Seven'])
           expect(findButton('Confirm')?.disabled).toBe(true)
           expect(readCalls()).toEqual([SAVE_8])
         })
 
         test('the page in use is only made so once, with the pages to ask for again', async () => {
-          await edit()
-          await pickRune(5011)
+          await editPage8WithKeep()
+          await pickSheetRune(5011)
+
           const release = hold(USE)
 
-          await confirm()
+          await confirmSheet()
           replies.set(LcuPaths.perks.pages, 500)
           await release()
           await reachStage()
@@ -1233,14 +1672,14 @@ describe('the rune recommender in ARAM', () => {
             await closeSheet()
           }
 
-          await recover()
+          await recoverPerksRead(READ_FAILED)
           expect(readAlerts()).toEqual([])
-          expect(readPicked()).toEqual(['Eight'])
+          expect(readPickedRadios()).toEqual(['Eight'])
           expect(findButton('Confirm')?.disabled).toBe(true)
-          expect(readUsed()).toEqual([8])
-          await press('Seven')
+          expect(readUsedPages(USE)).toEqual([8])
+          await pressRadio('Seven')
           await click('Confirm')
-          expect(readUsed()).toEqual([8, 7])
+          expect(readUsedPages(USE)).toEqual([8, 7])
         })
       })
 
@@ -1250,27 +1689,27 @@ describe('the rune recommender in ARAM', () => {
         ['the old one last', 'staying'],
         ['the old one first', 'staying'],
       ])('an answer from before does not bring back a page that is gone: %s, %s', async (order, way) => {
-        await saveShard()
+        await savePage8Shard()
         await settle(READ_FAILED)
         replies.clear()
-        const releaseOld = holdRead(1)
+
+        const releaseOld = holdNextRead(LcuPaths.perks.pages, 1)
 
         await click('Retry')
 
         if (way !== 'staying') {
-          await openTab(false)
+          await openRunesTab(false)
         }
 
         transport.setState(LcuPaths.perks.pages, [SEVEN])
-        const releaseNew = holdRead(1)
+
+        const releaseNew = holdNextRead(LcuPaths.perks.pages, 1)
 
         if (way === 'staying') {
-          await act(async () => {
-            void queryClient.invalidateQueries({ queryKey: ['lcu'] })
-          })
+          void queryClient.invalidateQueries({ queryKey: ['lcu'] })
           await settle()
         } else {
-          await openTab(true)
+          await openRunesTab(true)
         }
 
         const releases = order === 'the old one last' ? [releaseNew, releaseOld] : [releaseOld, releaseNew]
@@ -1281,39 +1720,40 @@ describe('the rune recommender in ARAM', () => {
           // Not even for a while
           expect(findButton('Edit Eight')?.disabled ?? true).toBe(true)
         } else {
-          expect(readRows()).toEqual(['Seven'])
+          expect(readRadioRows()).toEqual(['Seven'])
         }
 
         await releases[1]?.()
-        expect(readRows()).toEqual(['Seven'])
+        expect(readRadioRows()).toEqual(['Seven'])
         expect(readCalls()).toEqual([SAVE_8])
       })
 
       test('a page the client will not make current is asked for before trying again', async () => {
-        await edit()
+        await editPage8WithKeep()
         replies.set(USE, 404)
         transport.setState(LcuPaths.perks.pages, [SEVEN, EIGHT])
+
         const release = hold(USE)
 
-        await confirm()
+        await confirmSheet()
         transport.setState(LcuPaths.perks.pages, [SEVEN])
         await release()
         await settle(500)
         expect(document.body.textContent).toContain('Something went wrong.')
-        expect(readRows()).toEqual(['Seven'])
+        expect(readRadioRows()).toEqual(['Seven'])
         expect(findButton('Confirm')?.disabled).toBe(true)
         expect(readCalls()).toEqual([SAVE_8, USE])
       })
 
       test('a page gone as it is saved closes its editor, which says so', async () => {
-        await edit()
+        await editPage8WithKeep()
         replies.set(SAVE_8, 404)
         transport.setState(LcuPaths.perks.pages, [SEVEN])
-        await confirm()
+        await confirmSheet()
         await settle(500)
         expect(findSheetButton('Confirm')).toBeUndefined()
         expect(document.body.textContent).toContain('Something went wrong.')
-        expect(readRows()).toEqual(['Seven'])
+        expect(readRadioRows()).toEqual(['Seven'])
         expect(readCalls()).toEqual([SAVE_8])
       })
 
@@ -1321,12 +1761,10 @@ describe('the rune recommender in ARAM', () => {
         ['as it was', RUNES_FULL, 5011],
         ['with other runes', [OTHER_KEYSTONE, ...RUNES_FULL.slice(1)], 5001],
       ])('an open editor asks again too, and goes on from the page %s', async (_name, selectedPerkIds, shard) => {
-        await edit()
-        await pickRune(5011)
+        await editPage8WithKeep()
+        await pickSheetRune(5011)
         replies.set(LcuPaths.perks.pages, 500)
-        await act(async () => {
-          void queryClient.invalidateQueries({ queryKey: ['lcu'] })
-        })
+        void queryClient.invalidateQueries({ queryKey: ['lcu'] })
         await settle()
         expect(findSheetButton('Confirm')?.disabled).toBe(true)
         await settle(READ_FAILED)
@@ -1334,7 +1772,7 @@ describe('the rune recommender in ARAM', () => {
         transport.setState(LcuPaths.perks.pages, [SEVEN, { ...EIGHT, selectedPerkIds }])
         await clickInSheet('Retry')
         expect(calls).toEqual([])
-        await confirm()
+        await confirmSheet()
         await settle(100)
         expect(readCalls()).toEqual([SAVE_8, USE])
         expect(calls[0]?.body).toMatchObject({ selectedPerkIds: [...selectedPerkIds.slice(0, -1), shard] })
@@ -1346,52 +1784,34 @@ describe('the rune recommender in ARAM', () => {
       const CURRENT = LcuPaths.perks.currentPage
       const FAILURE = { errorCode: 'RPC_ERROR', httpStatus: 500 }
 
-      // Its retries too, however long they take
-      async function settleReads(): Promise<void> {
-        do {
-          await settle(100)
-        } while (queryClient.isFetching() > 0)
-      }
-
       async function openList(start = editEight): Promise<void> {
         queryDefaults = {
           retryDelay: (count: number) => {
             return 50 * 2 ** count
           },
         }
-        transport.setState(LcuPaths.perks.perks, [{ iconPath: '/lol-game-data/assets/8010.png', id: 8010, longDesc: '', name: '8010' }])
+
+        transport.setState(LcuPaths.perks.perks, [
+          { iconPath: '/lol-game-data/assets/8010.png', id: 8010, longDesc: '', name: '8010' },
+        ])
+
         await start(SEVEN)
       }
 
-      async function openTab(tab: 'picks' | 'runes'): Promise<void> {
-        await act(async () => {
-          show(tab === 'runes', 'picks')
-        })
-        await settleReads()
-      }
-
-      function findKeystone(): Element | null {
-        return document.querySelector(`button[aria-label="${i18n.t('champSelect.rune')}"] img`)
-      }
-
-      // Whichever it's called, whether it can be tapped
-      function canGoOn(): boolean {
-        return (findButton('Confirm') ?? findButton('Retry'))?.disabled === false
-      }
-
       test.each([
-        ['an error', FAILURE, 500, 0],
-        ['an error in a good answer', FAILURE, 200, 0],
-        ['a missing one', { ...FAILURE, httpStatus: 404 }, 404, 0],
-        ['null', null, 200, 0],
-        ['no content', null, 204, 0],
-        ['an id that is not an int32', { ...SEVEN, id: 2_147_483_648 }, 200, 0],
-        ['an error, and none for the pages either', FAILURE, 500, 500],
-      ])('%s keeps the page it had, which is not made current again', async (_name, content, status, pagesStatus) => {
+        { content: FAILURE, name: 'an error', pagesStatus: 0, status: 500 },
+        { content: FAILURE, name: 'an error in a good answer', pagesStatus: 0, status: 200 },
+        { content: { ...FAILURE, httpStatus: 404 }, name: 'a missing one', pagesStatus: 0, status: 404 },
+        { content: null, name: 'null', pagesStatus: 0, status: 200 },
+        { content: null, name: 'no content', pagesStatus: 0, status: 204 },
+        { content: { ...SEVEN, id: 2_147_483_648 }, name: 'an id that is not an int32', pagesStatus: 0, status: 200 },
+        { content: FAILURE, name: 'an error, and none for the pages either', pagesStatus: 500, status: 500 },
+      ])('$name keeps the page it had, which is not made current again', async ({ content, pagesStatus, status }) => {
         await openList()
         await closeSheet()
         replies.set(USE, 404)
         transport.setState(LcuPaths.perks.pages, [SEVEN])
+
         const release = hold(USE)
 
         await click('Confirm')
@@ -1403,21 +1823,21 @@ describe('the rune recommender in ARAM', () => {
 
         await release()
         await settleReads()
-        await openTab('picks')
+        await openChampSelectTab('picks')
         expect(findKeystone()).not.toBeNull()
-        await openTab('runes')
-        await press('Seven')
+        await openChampSelectTab('runes')
+        await pressRadio('Seven')
         replies.clear()
         // The pages alone don't tell
         await click('Retry')
         await settleReads()
-        expect(readUsed()).toEqual([8])
+        expect(readUsedPages(USE)).toEqual([8])
         transport.setState(CURRENT, SEVEN)
         await click('Retry')
-        expect(readPicked()).toEqual(['Seven'])
+        expect(readPickedRadios()).toEqual(['Seven'])
         expect(readAlerts()).toEqual([])
         expect(canGoOn()).toBe(false)
-        expect(readUsed()).toEqual([8])
+        expect(readUsedPages(USE)).toEqual([8])
       })
 
       describe.each([
@@ -1425,13 +1845,13 @@ describe('the rune recommender in ARAM', () => {
         ['not made current', false],
       ])('a rejected page, %s', (_name, isUsed) => {
         test.each([
-          ['the list', 'the page in use comes last', CURRENT, false],
-          ['the list', 'the pages come last', LcuPaths.perks.pages, false],
-          ['the list', 'the page in use fails', CURRENT, true],
-          ['the list', 'the pages fail', LcuPaths.perks.pages, true],
-          ['its editor', 'the page in use comes last', CURRENT, false],
-          ['its editor', 'the page in use fails', CURRENT, true],
-        ])('is only sent again from %s once that is known: %s', async (from, _order, path, fails) => {
+          { fails: false, from: 'the list', order: 'the page in use comes last', path: CURRENT },
+          { fails: false, from: 'the list', order: 'the pages come last', path: LcuPaths.perks.pages },
+          { fails: true, from: 'the list', order: 'the page in use fails', path: CURRENT },
+          { fails: true, from: 'the list', order: 'the pages fail', path: LcuPaths.perks.pages },
+          { fails: false, from: 'its editor', order: 'the page in use comes last', path: CURRENT },
+          { fails: true, from: 'its editor', order: 'the page in use fails', path: CURRENT },
+        ])('is only sent again from $from once that is known: $order', async ({ fails, from, path }) => {
           await openList()
 
           if (from === 'the list') {
@@ -1441,10 +1861,12 @@ describe('the rune recommender in ARAM', () => {
           const sent = from === 'the list' ? [USE] : [SAVE_8, USE]
 
           replies.set(USE, 500)
+
           const releaseUse = hold(USE)
 
-          await (from === 'the list' ? click('Confirm') : confirm())
+          await (from === 'the list' ? click('Confirm') : confirmSheet())
           transport.setState(CURRENT, isUsed ? EIGHT : SEVEN)
+
           const release = fails ? undefined : hold(`GET ${path} #${(reads.get(path) ?? 0) + 1}`)
 
           if (fails) {
@@ -1466,41 +1888,45 @@ describe('the rune recommender in ARAM', () => {
 
           replies.clear()
           expect(readCalls()).toEqual(sent)
-          expect(readPicked()).toEqual(['Eight'])
+          expect(readPickedRadios()).toEqual(['Eight'])
           expect(canGoOn()).toBe(!isUsed)
 
           // Another one, or this one when it wasn't
-          await press(isUsed ? 'Seven' : 'Eight')
+          await pressRadio(isUsed ? 'Seven' : 'Eight')
           await click('Confirm')
-          expect(readUsed()).toEqual([8, isUsed ? 7 : 8])
+          expect(readUsedPages(USE)).toEqual([8, isUsed ? 7 : 8])
         })
       })
 
-      test.each(['waiting', 'closing its editor', 'from another tab'])('a page in use, with neither read back, is sent once: %s', async (way) => {
-        await openList()
-        const release = hold(USE)
+      test.each(['waiting', 'closing its editor', 'from another tab'])(
+        'a page in use, with neither read back, is sent once: %s',
+        async (way) => {
+          await openList()
 
-        await confirm()
-        replies.set(CURRENT, 500)
-        replies.set(LcuPaths.perks.pages, 500)
-        await release()
+          const release = hold(USE)
 
-        if (way === 'closing its editor') {
-          await closeSheet()
-        } else if (way === 'from another tab') {
-          await openTab('picks')
-          await openTab('runes')
-        }
+          await confirmSheet()
+          replies.set(CURRENT, 500)
+          replies.set(LcuPaths.perks.pages, 500)
+          await release()
 
-        await settleReads()
-        replies.clear()
-        await click('Retry')
-        expect(canGoOn()).toBe(false)
-        expect(readCalls()).toEqual([SAVE_8, USE])
-        await press('Seven')
-        await click('Confirm')
-        expect(readUsed()).toEqual([8, 7])
-      })
+          if (way === 'closing its editor') {
+            await closeSheet()
+          } else if (way === 'from another tab') {
+            await openChampSelectTab('picks')
+            await openChampSelectTab('runes')
+          }
+
+          await settleReads()
+          replies.clear()
+          await click('Retry')
+          expect(canGoOn()).toBe(false)
+          expect(readCalls()).toEqual([SAVE_8, USE])
+          await pressRadio('Seven')
+          await click('Confirm')
+          expect(readUsedPages(USE)).toEqual([8, 7])
+        },
+      )
 
       // Nor by the pages, which have it as the current one
       describe.each([
@@ -1514,9 +1940,10 @@ describe('the rune recommender in ARAM', () => {
         ])('a page %s is sent once', async (_name, useStatus) => {
           await openList()
           replies.set(USE, useStatus)
+
           const release = hold(USE)
 
-          await confirm()
+          await confirmSheet()
           transport.setState(LcuPaths.perks.pages, [SEVEN, { ...EIGHT, current: true }])
           replies.set(CURRENT, status)
           await release()
@@ -1526,19 +1953,19 @@ describe('the rune recommender in ARAM', () => {
           await click('Retry')
           await settleReads()
           expect(findButton('Confirm')).toBeUndefined()
-          await openTab('picks')
+          await openChampSelectTab('picks')
           expect(findKeystone()).not.toBeNull()
-          await openTab('runes')
-          await press('Eight')
+          await openChampSelectTab('runes')
+          await pressRadio('Eight')
           replies.clear()
           transport.setState(CURRENT, EIGHT)
           await click('Retry')
-          expect(readPicked()).toEqual(['Eight'])
+          expect(readPickedRadios()).toEqual(['Eight'])
           expect(canGoOn()).toBe(false)
           expect(readCalls()).toEqual([SAVE_8, USE])
-          await press('Seven')
+          await pressRadio('Seven')
           await click('Confirm')
-          expect(readUsed()).toEqual([8, 7])
+          expect(readUsedPages(USE)).toEqual([8, 7])
         })
 
         test('from the start, none is picked or sent until it is known', async () => {
@@ -1548,10 +1975,10 @@ describe('the rune recommender in ARAM', () => {
           expect(findButton('Edit Eight')?.disabled).toBe(true)
           expect(readAlerts()).toHaveLength(1)
           // A remount asks again, with nothing picked
-          await openTab('picks')
-          await openTab('runes')
-          expect(readPicked()).toEqual([])
-          await press('Eight')
+          await openChampSelectTab('picks')
+          await openChampSelectTab('runes')
+          expect(readPickedRadios()).toEqual([])
+          await pressRadio('Eight')
           await click('Retry')
           await settleReads()
           expect(findButton('Confirm')).toBeUndefined()
@@ -1560,21 +1987,12 @@ describe('the rune recommender in ARAM', () => {
           await click('Retry')
           expect(readAlerts()).toEqual([])
           await click('Confirm')
-          expect(readUsed()).toEqual([8])
+          expect(readUsedPages(USE)).toEqual([8])
         })
       })
 
       describe('by the recommender', () => {
         const SENT = [SAVE_8, USE, SPELLS]
-
-        // The next read of it, or one after
-        function holdNext(path: string, next = 1): () => Promise<void> {
-          return hold(`GET ${path} #${(reads.get(path) ?? 0) + next}`)
-        }
-
-        function readCurrentId(): number | undefined {
-          return queryClient.getQueryData<{ id: number }>(perksCurrentPageDescriptor.queryKey)?.id
-        }
 
         describe.each([
           ['the first one', undefined],
@@ -1604,19 +2022,19 @@ describe('the rune recommender in ARAM', () => {
                 release = hold(`GET ${CURRENT}`)
               }
             })
+
             await settle(400)
             // The one held has left, with 7 in use
             expect(reads.get(CURRENT)).toBe(status ? 2 : 1)
             await click('Recommender')
             replies.set(USE, useStatus)
+
             const releaseUse = hold(USE)
 
-            await confirm()
+            await confirmSheet()
 
             if (tab === 'picks') {
-              await act(async () => {
-                show(false, 'picks')
-              })
+              showRunesTab(false, 'picks')
             }
 
             transport.setState(CURRENT, EIGHT)
@@ -1624,54 +2042,56 @@ describe('the rune recommender in ARAM', () => {
             await closeSheet()
             await release()
             await settleReads()
-            expect(readCurrentId()).toBe(8)
-            await openTab('runes')
-            expect(readPicked()).toEqual(['Eight'])
+            expect(readCurrentPageId()).toBe(8)
+            await openChampSelectTab('runes')
+            expect(readPickedRadios()).toEqual(['Eight'])
             expect(canGoOn()).toBe(false)
-            await press('Seven')
+            await pressRadio('Seven')
             await click('Confirm')
-            expect(readUsed()).toEqual([8, 7])
+            expect(readUsedPages(USE)).toEqual([8, 7])
           })
         })
 
         test('sets the spells once the page is taken, whatever is still being read', async () => {
           await openList(listEight)
           await click('Recommender')
-          // The recommender's own read of the pages comes first
-          const releasePages = holdNext(LcuPaths.perks.pages, 2)
-          const releaseCurrent = holdNext(CURRENT)
 
-          await confirm()
+          // The recommender's own read of the pages comes first
+          const releasePages = holdNextRead(LcuPaths.perks.pages, 2)
+          const releaseCurrent = holdNextRead(CURRENT)
+
+          await confirmSheet()
           await settle(500)
           expect(readCalls()).toEqual(SENT)
           expect(findSheetButton('Confirm')).toBeUndefined()
-          expect(readPicked()).toEqual(['Eight'])
+          expect(readPickedRadios()).toEqual(['Eight'])
           expect(canGoOn()).toBe(false)
           await releasePages()
           await releaseCurrent()
           await settleReads()
           expect(readCalls()).toEqual(SENT)
-          expect(readPicked()).toEqual(['Eight'])
+          expect(readPickedRadios()).toEqual(['Eight'])
           expect(canGoOn()).toBe(false)
           expect(readAlerts()).toEqual([])
         })
 
         test.each([
           ['it is left', 200, null],
-          ['the champion changes', 200, createSession({ championId: 22 })],
+          ['the champion changes', 200, createChampSelectSession({ championId: 22 })],
           ['the client rejects it', 404, null],
         ])('sets no spells when %s meanwhile', async (name, useStatus, session) => {
           await openList(listEight)
           await click('Recommender')
           replies.set(USE, useStatus)
+
           const release = hold(USE)
 
-          await confirm()
+          await confirmSheet()
 
           if (session) {
             await emit(LcuPaths.champSelect.session, session)
           } else if (name === 'it is left') {
-            await openTab('picks')
+            await openChampSelectTab('picks')
           }
 
           await release()
@@ -1687,14 +2107,14 @@ describe('the rune recommender in ARAM', () => {
           await click('Recommender')
           replies.set(USE, 500)
           transport.setState(CURRENT, isUsed ? EIGHT : SEVEN)
-          await confirm()
+          await confirmSheet()
           replies.clear()
           replies.set(CURRENT, 404)
-          await confirm()
+          await confirmSheet()
           expect(readCalls()).toEqual([SAVE_8, USE])
           expect(findSheetButton('Confirm')?.disabled).toBe(false)
           replies.clear()
-          await confirm()
+          await confirmSheet()
           expect(readCalls()).toEqual(sent)
         })
 
@@ -1707,6 +2127,7 @@ describe('the rune recommender in ARAM', () => {
               queryDefaults = { retryDelay: 300 }
               await listEight(start)
             })
+
             await click('Recommender')
             replies.set(USE, 500)
             transport.setState(CURRENT, current)
@@ -1715,77 +2136,98 @@ describe('the rune recommender in ARAM', () => {
               replies.set(CURRENT, currentStatus)
             }
 
-            await confirm()
+            await confirmSheet()
             replies.clear()
           }
 
           test.each([
-            ['the pages are read', () => holdNext(LcuPaths.perks.pages)],
-            ['it is saved', () => hold(SAVE_8)],
-            ['the page in use is read', () => holdNext(CURRENT)],
+            [
+              'the pages are read',
+              () => {
+                return holdNextRead(LcuPaths.perks.pages)
+              },
+            ],
+            [
+              'it is saved',
+              () => {
+                return hold(SAVE_8)
+              },
+            ],
+            [
+              'the page in use is read',
+              () => {
+                return holdNextRead(CURRENT)
+              },
+            ],
           ])('stops when the PC makes another current while %s, and goes on once told', async (_stage, holdStage) => {
             await reject(EIGHT, 404)
+
             const release = holdStage()
 
-            await confirm()
+            await confirmSheet()
             transport.setState(CURRENT, SEVEN)
             await settle(500)
             await release()
             await settleReads()
             expect(readCalls()).toEqual(AGAIN)
             expect(document.body.textContent).toContain('Something went wrong.')
-            expect(readCurrentId()).toBe(7)
-            await confirm()
+            expect(readCurrentPageId()).toBe(7)
+            await confirmSheet()
             expect(readCalls()).toEqual([...AGAIN, SAVE_8, USE, SPELLS])
-            expect(readUsed()).toEqual([8, 8])
+            expect(readUsedPages(USE)).toEqual([8, 8])
           })
 
           test('is not made current twice when it was, after being read', async () => {
             await reject(SEVEN, 404)
-            const release = holdNext(CURRENT)
 
-            await confirm()
+            const release = holdNextRead(CURRENT)
+
+            await confirmSheet()
             transport.setState(CURRENT, EIGHT)
             await settle(500)
             await release()
             await settleReads()
             expect(readCalls()).toEqual([...AGAIN, SPELLS])
-            expect(readCurrentId()).toBe(8)
+            expect(readCurrentPageId()).toBe(8)
           })
 
-          test.each(['read', 'still being read'])('found in use, is so in the list and Picks, whatever was %s before', async (before) => {
-            await openList(listEight)
-            await click('Recommender')
-            replies.set(USE, 500)
-            const release = before === 'read' ? undefined : holdNext(CURRENT)
+          test.each(['read', 'still being read'])(
+            'found in use, is so in the list and Picks, whatever was %s before',
+            async (before) => {
+              await openList(listEight)
+              await click('Recommender')
+              replies.set(USE, 500)
 
-            await confirm()
-            replies.clear()
-            transport.setState(CURRENT, EIGHT)
-            await confirm()
-            await release?.()
-            await settleReads()
-            await settle(500)
-            expect(readCalls()).toEqual([...AGAIN, SPELLS])
-            expect(findSheetButton('Confirm')).toBeUndefined()
-            expect(readPicked()).toEqual(['Eight'])
-            expect(canGoOn()).toBe(false)
-            expect(readCurrentId()).toBe(8)
-            await openTab('picks')
-            await openTab('runes')
-            expect(readPicked()).toEqual(['Eight'])
-          })
+              const release = before === 'read' ? undefined : holdNextRead(CURRENT)
+
+              await confirmSheet()
+              replies.clear()
+              transport.setState(CURRENT, EIGHT)
+              await confirmSheet()
+              await release?.()
+              await settleReads()
+              await settle(500)
+              expect(readCalls()).toEqual([...AGAIN, SPELLS])
+              expect(findSheetButton('Confirm')).toBeUndefined()
+              expect(readPickedRadios()).toEqual(['Eight'])
+              expect(canGoOn()).toBe(false)
+              expect(readCurrentPageId()).toBe(8)
+              await openChampSelectTab('picks')
+              await openChampSelectTab('runes')
+              expect(readPickedRadios()).toEqual(['Eight'])
+            },
+          )
 
           test('unread, leaves the list with Retry, which only reads', async () => {
             await reject(EIGHT)
             replies.set(CURRENT, 404)
-            await confirm()
+            await confirmSheet()
             await closeSheet()
             expect(findButton('Confirm')).toBeUndefined()
             replies.clear()
             await click('Retry')
             await settleReads()
-            expect(readPicked()).toEqual(['Eight'])
+            expect(readPickedRadios()).toEqual(['Eight'])
             expect(canGoOn()).toBe(false)
             expect(readCalls()).toEqual([SAVE_8, USE])
           })
@@ -1797,37 +2239,39 @@ describe('the rune recommender in ARAM', () => {
             await reject(EIGHT)
 
             if (isFound) {
-              await confirm()
+              await confirmSheet()
             }
 
-            await openTab('picks')
-            await emit(LcuPaths.champSelect.session, createSession({ gameId: 2 }))
+            await openChampSelectTab('picks')
+            await emit(LcuPaths.champSelect.session, createChampSelectSession({ gameId: 2 }))
             transport.setState(CURRENT, SEVEN)
             replies.set(CURRENT, 404)
-            await openTab('runes')
-            await press('Eight')
+            await openChampSelectTab('runes')
+            await pressRadio('Eight')
             await click('Recommender')
+
             const sent = readCalls()
 
-            await confirm()
+            await confirmSheet()
             expect(readCalls()).toEqual([...sent, ...SENT])
           })
 
           test('is still in doubt after another one was rejected too', async () => {
             await reject(SEVEN)
             await closeSheet()
-            await press('Seven')
+            await pressRadio('Seven')
             await click('Recommender')
             replies.set(USE, 500)
-            await confirm()
+            await confirmSheet()
             await closeSheet()
             replies.clear()
-            await press('Eight')
+            await pressRadio('Eight')
             await click('Recommender')
             replies.set(CURRENT, 404)
+
             const sent = readCalls()
 
-            await confirm()
+            await confirmSheet()
             expect(readCalls()).toEqual(sent)
           })
         })
@@ -1835,28 +2279,13 @@ describe('the rune recommender in ARAM', () => {
         describe('told of the page in use while the target is checked', () => {
           const SESSION = LcuPaths.champSelect.session
 
-          // As the app asks again by itself, back from the background
-          async function tell(current: object | null): Promise<void> {
-            if (current) {
-              transport.setState(CURRENT, current)
-            } else {
-              replies.set(CURRENT, 404)
-            }
-
-            await act(async () => {
-              void queryClient.refetchQueries({ queryKey: perksCurrentPageDescriptor.queryKey })
-            })
-            await settle(current ? 30 : 400)
-            replies.delete(CURRENT)
-          }
-
           async function start(isRetry: boolean, current: object = SEVEN): Promise<void> {
             await openList(listEight)
             await click('Recommender')
 
             if (isRetry) {
               replies.set(USE, 500)
-              await confirm()
+              await confirmSheet()
               replies.clear()
               transport.setState(CURRENT, current)
               calls = []
@@ -1874,11 +2303,12 @@ describe('the rune recommender in ARAM', () => {
               ['nothing, goes on', null, SENT],
             ])('%s', async (_told, current, sent) => {
               await start(isRetry)
-              const release = holdNext(SESSION, check)
 
-              await confirm()
+              const release = holdNextRead(SESSION, check)
+
+              await confirmSheet()
               expect(readCalls()).toEqual([SAVE_8])
-              await tell(current)
+              await tellCurrentPage(current)
               await release()
               await settleReads()
               expect(readCalls()).toEqual(sent)
@@ -1887,21 +2317,22 @@ describe('the rune recommender in ARAM', () => {
           })
 
           describe.each([
-            ['just made current', false, 3, [SAVE_8, USE]],
-            ['tried again and made current', true, 4, [SAVE_8, USE]],
-            ['tried again and found in use', true, 4, [SAVE_8]],
-          ])('before its spells, %s', (name, isRetry, check, before) => {
+            { before: [SAVE_8, USE], check: 3, isRetry: false, name: 'just made current' },
+            { before: [SAVE_8, USE], check: 4, isRetry: true, name: 'tried again and made current' },
+            { before: [SAVE_8], check: 4, isRetry: true, name: 'tried again and found in use' },
+          ])('before its spells, $name', ({ before, check, isRetry, name }) => {
             test.each([
               ['another one, stops and can go on', SEVEN, false],
               ['the picked one, goes on', EIGHT, true],
               ['nothing, goes on', null, true],
             ])('%s', async (_told, current, goesOn) => {
               await start(isRetry, name.endsWith('in use') ? EIGHT : SEVEN)
-              const release = holdNext(SESSION, check)
 
-              await confirm()
+              const release = holdNextRead(SESSION, check)
+
+              await confirmSheet()
               expect(readCalls()).toEqual(before)
-              await tell(current)
+              await tellCurrentPage(current)
               await release()
               await settleReads()
               expect(readCalls()).toEqual(goesOn ? [...before, SPELLS] : before)
@@ -1909,8 +2340,8 @@ describe('the rune recommender in ARAM', () => {
 
               if (!goesOn) {
                 expect(document.body.textContent).toContain('Something went wrong.')
-                expect(readCurrentId()).toBe(7)
-                await confirm()
+                expect(readCurrentPageId()).toBe(7)
+                await confirmSheet()
                 expect(readCalls()).toEqual([...before, ...SENT])
               }
             })
@@ -1918,9 +2349,10 @@ describe('the rune recommender in ARAM', () => {
 
           test('its spells wait for no read, whatever was in use before', async () => {
             await start(false)
-            const release = holdNext(CURRENT)
 
-            await confirm()
+            const release = holdNextRead(CURRENT)
+
+            await confirmSheet()
             expect(readCalls()).toEqual(SENT)
             await release()
             await settleReads()
@@ -1933,7 +2365,8 @@ describe('the rune recommender in ARAM', () => {
           await openList(listEight)
           await settleReads()
           replies.clear()
-          const release = holdNext(CURRENT)
+
+          const release = holdNextRead(CURRENT)
 
           expect(document.querySelector('[role="status"]')?.textContent).toBe('')
           await click('Retry')
@@ -1951,7 +2384,7 @@ describe('the rune recommender in ARAM', () => {
         await openList()
         replies.set(SAVE_8, 403)
         transport.setState(LcuPaths.perks.pages, [SEVEN, { ...EIGHT, isEditable: false }])
-        await confirm()
+        await confirmSheet()
         await settle(500)
         expect(findSheetButton('Confirm')).toBeUndefined()
         expect(document.body.textContent).toContain('Something went wrong.')
@@ -1966,48 +2399,45 @@ describe('the rune recommender in ARAM', () => {
 
           return null
         })
-        const readId = () => {
-          return queryClient.getQueryData<{ id: number }>(perksCurrentPageDescriptor.queryKey)?.id
-        }
 
         await emit(CURRENT, SEVEN)
         await emit(CURRENT, FAILURE, 500)
         await emit(CURRENT, FAILURE)
         await emit(CURRENT, FAILURE, 404)
         await emit(CURRENT, null)
-        expect(readId()).toBe(7)
+        expect(readCurrentPageId()).toBe(7)
         await emit(CURRENT, EIGHT)
-        expect(readId()).toBe(8)
+        expect(readCurrentPageId()).toBe(8)
       })
     })
 
     test('saved but not made current, is not saved again to try, and two taps try once', async () => {
       await editEight(SEVEN)
       replies.set(USE, 500)
-      await confirm()
+      await confirmSheet()
       await settle(500)
       expect(findSheetButton('Confirm')).toBeUndefined()
       expect(document.body.textContent).toContain('Something went wrong.')
       replies.clear()
+
       const button = findButton('Confirm')
 
-      await act(async () => {
-        button?.click()
-        button?.click()
-      })
+      button?.click()
+      button?.click()
+      flush()
       await settle()
       expect(readCalls()).toEqual([SAVE_8, USE, USE])
-      expect(readUsed()).toEqual([8, 8])
+      expect(readUsedPages(USE)).toEqual([8, 8])
     })
 
     test('two taps in the same instant save it once', async () => {
       await editEight(SEVEN)
+
       const button = findSheetButton('Confirm')
 
-      await act(async () => {
-        button?.click()
-        button?.click()
-      })
+      button?.click()
+      button?.click()
+      flush()
       await settle(500)
       expect(readCalls()).toEqual([SAVE_8, USE])
     })
@@ -2016,17 +2446,18 @@ describe('the rune recommender in ARAM', () => {
       await editEight(EIGHT)
       await closeSheet()
       await click('Recommender')
+
       const release = hold(SAVE_8)
 
-      await confirm()
+      await confirmSheet()
       await closeSheet()
-      await press('Seven')
+      await pressRadio('Seven')
       await click('Confirm')
       await release()
       await settle(500)
       expect(readCalls()).toEqual([SAVE_8, USE])
-      expect(readUsed()).toEqual([7])
-      expect(readPicked()).toEqual(['Seven'])
+      expect(readUsedPages(USE)).toEqual([7])
+      expect(readPickedRadios()).toEqual(['Seven'])
       expect(document.body.textContent).not.toContain('Something went wrong.')
     })
   })
@@ -2039,14 +2470,16 @@ describe('the rune recommender in ARAM', () => {
     ['champ select', LcuPaths.champSelect.session],
   ])('while the client is asked for %s', (_name, path) => {
     test.each([
-      ['another champion comes', createSession({ championId: 22 }), []],
-      ['another game starts', createSession({ gameId: 2 }), []],
-      ['nothing changes', createSession(), ALL],
+      ['another champion comes', createChampSelectSession({ championId: 22 }), []],
+      ['another game starts', createChampSelectSession({ gameId: 2 }), []],
+      ['nothing changes', createChampSelectSession(), ALL],
     ])('%s', async (_change, session, sent) => {
       await openPanel(450, { id: 450, suppressed: false })
       await click('Recommender')
+
       const release = hold(`GET ${path}`)
-      await confirm()
+
+      await confirmSheet()
       expect(calls).toEqual([])
       await emit(LcuPaths.champSelect.session, session)
       await release()
@@ -2058,9 +2491,9 @@ describe('the rune recommender in ARAM', () => {
   test('a second tap after the client moved on, with no event here, writes no more than the first', async () => {
     await openPanel(450, { id: 450, suppressed: false })
     await click('Recommender')
-    transport.setState(LcuPaths.champSelect.session, createSession({ championId: 22 }))
-    await confirm()
-    await confirm()
+    transport.setState(LcuPaths.champSelect.session, createChampSelectSession({ championId: 22 }))
+    await confirmSheet()
+    await confirmSheet()
 
     expect(calls).toEqual([])
   })
@@ -2068,7 +2501,7 @@ describe('the rune recommender in ARAM', () => {
   test("the game's own data failing stops nothing", async () => {
     await openPanel(450, null)
     await click('Recommender')
-    await confirm()
+    await confirmSheet()
     expect(readCalls()).toEqual(ALL)
   })
 
@@ -2076,7 +2509,7 @@ describe('the rune recommender in ARAM', () => {
     await openPanel(450, { id: 450, suppressed: false })
     await click('Recommender')
     replies.set(LcuPaths.gameflow.session, 500)
-    await confirm()
+    await confirmSheet()
     expect(readCalls()).toEqual(ALL)
   })
 
@@ -2084,7 +2517,7 @@ describe('the rune recommender in ARAM', () => {
     await openPanel(450, { id: 450, suppressed: false })
     await click('Recommender')
     replies.set(SPELLS, 500)
-    await confirm()
+    await confirmSheet()
 
     expect(readCalls()).toEqual(ALL)
     expect(document.body.textContent).toContain('Something went wrong.')
@@ -2094,15 +2527,17 @@ describe('the rune recommender in ARAM', () => {
     await openPanel(450, { id: 450, suppressed: false })
     await click('Recommender')
     replies.set(USE, 500)
-    await confirm()
+    await confirmSheet()
     expect(readCalls()).toEqual([SAVE, USE])
 
     // It still has the other one
     transport.setState(LcuPaths.perks.currentPage, PRESET)
     replies.clear()
+
     const release = hold(USE)
-    await confirm()
-    await emit(LcuPaths.champSelect.session, createSession({ championId: 22 }))
+
+    await confirmSheet()
+    await emit(LcuPaths.champSelect.session, createChampSelectSession({ championId: 22 }))
     await release()
     expect(readCalls()).toEqual([SAVE, USE, SAVE, USE])
   })
@@ -2138,7 +2573,9 @@ describe('what was asked for in one lobby is not done in another', () => {
   ])('a leave, with %s heard of while the client answers', async (_name, lobby, sent) => {
     await openLobby({ ...createCustomLobby(), ...PARTY })
     await click('Leave lobby')
+
     const release = hold(`GET ${LcuPaths.lobby.lobby}`)
+
     await click('Leave')
     expect(calls).toEqual([])
     await emit(LcuPaths.lobby.lobby, lobby)
@@ -2170,25 +2607,10 @@ describe('what was asked for in one lobby is not done in another', () => {
     await click('Invite Player')
   }
 
-  function findFriend(name: string): HTMLElement | undefined {
-    return [...document.querySelectorAll<HTMLElement>('[role="dialog"] button, [role="dialog"] [role="checkbox"]')].find(
-      (element) => {
-        return (element.getAttribute('aria-label') ?? element.closest('label')?.textContent ?? element.textContent)?.includes(name)
-      },
-    )
-  }
-
-  async function pick(name: string): Promise<void> {
-    await act(async () => {
-      findFriend(name)?.click()
-    })
-    await settle()
-  }
-
   test('invites who was picked, and leaves out who already has an invitation', async () => {
     await openInvites({ ...createCustomLobby(), ...PARTY })
-    expect(findFriend('Caitlyn')).toBeUndefined()
-    await pick('Braum')
+    expect(findDialogFriend('Caitlyn')).toBeUndefined()
+    await pickDialogFriend('Braum')
     await click('Send invites')
 
     expect(calls).toEqual([{ body: [{ toSummonerId: 2 }], path: INVITE }])
@@ -2199,7 +2621,7 @@ describe('what was asked for in one lobby is not done in another', () => {
     ['the client took the permission away', { me: { allowedInviteOthers: false } }],
   ])('has no one to send it to once %s', async (_name, change) => {
     await openInvites({ ...createCustomLobby(), ...PARTY })
-    await pick('Braum')
+    await pickDialogFriend('Braum')
     await emit(LcuPaths.lobby.lobby, { ...createCustomLobby(change), ...PARTY })
 
     expect(findButton('Send invites')?.disabled).toBe(true)
@@ -2212,7 +2634,7 @@ describe('what was asked for in one lobby is not done in another', () => {
     const lobby = createCustomLobby()
 
     await openInvites({ ...lobby, ...PARTY })
-    await pick('Braum')
+    await pickDialogFriend('Braum')
     transport.setState(LcuPaths.lobby.lobby, { ...lobby, ...party, gameConfig: { ...lobby.gameConfig, ...gameConfig } })
     await click('Send invites')
 
@@ -2229,8 +2651,10 @@ describe('what was asked for in one lobby is not done in another', () => {
       ['is sent in the same one', PARTY, 1],
     ])('%s', async (_result, party, sent) => {
       await openInvites({ ...createCustomLobby(), ...PARTY })
-      await pick('Braum')
+      await pickDialogFriend('Braum')
+
       const release = hold(`GET ${path}`)
+
       await click('Send invites')
       expect(calls).toEqual([])
       await emit(LcuPaths.lobby.lobby, { ...createCustomLobby(), ...party })
@@ -2242,8 +2666,10 @@ describe('what was asked for in one lobby is not done in another', () => {
 
   test('an invitation sees the lobby the client moved to while it was asked for the rest, without its event', async () => {
     await openInvites({ ...createCustomLobby(), ...PARTY })
-    await pick('Braum')
+    await pickDialogFriend('Braum')
+
     const release = hold(`GET ${LcuPaths.matchmaking.search}`)
+
     await click('Send invites')
     transport.setState(LcuPaths.lobby.lobby, { ...createCustomLobby(), partyId: 'B' })
     await release()
@@ -2256,29 +2682,32 @@ describe('what was asked for in one lobby is not done in another', () => {
     ['is not when the lobby changes while the client looks them up', { partyId: 'B' }, 0],
   ])('an invitation %s', async (_name, party, sent) => {
     await openInvites({ ...createCustomLobby(), ...PARTY })
+
     const lookup = LcuPaths.summoner.summonersByName('Ornn#LAN')
-    const { request } = transport
 
     transport.setState(lookup, { summonerId: 5 })
-    transport.request = async (path, method, body): Promise<LcuResult> => {
+
+    interceptRequest(async (next, { body, method, path }): Promise<LcuResult> => {
       if (path === lookup) {
         transport.setState(LcuPaths.lobby.lobby, { ...createCustomLobby(), ...party })
       }
 
-      return request(path, method, body)
-    }
+      return next(path, method, body)
+    })
 
-    for (const [label, value] of [['Game name', 'Ornn'], ['Tag line', 'LAN']] as const) {
+    for (const [label, value] of [
+      ['Game name', 'Ornn'],
+      ['Tag line', 'LAN'],
+    ] as const) {
       const input = [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input')].find((element) => {
         return [...(element.labels ?? [])].some(({ textContent }) => {
           return textContent?.includes(label)
         })
       })
 
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value)
-        input?.dispatchEvent(new Event('input', { bubbles: true }))
-      })
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value)
+      input?.dispatchEvent(new Event('input', { bubbles: true }))
+      flush()
     }
 
     await click('Send invites')
@@ -2287,7 +2716,7 @@ describe('what was asked for in one lobby is not done in another', () => {
 
   test('closes the invitations when the lobby changes', async () => {
     await openInvites({ ...createCustomLobby(), ...PARTY })
-    await pick('Braum')
+    await pickDialogFriend('Braum')
     await emit(LcuPaths.lobby.lobby, { ...createCustomLobby(), partyId: 'B' })
 
     expect(useUiStore.getState().isLobbyInviteOverlayOpen).toBe(false)
@@ -2306,6 +2735,7 @@ describe('what was asked for in one lobby is not done in another', () => {
     async function openChat(lobby: object): Promise<void> {
       transport.setState(LcuPaths.lobby.lobby, lobby)
       transport.setState(LcuPaths.lobby.invitations, [])
+
       await render(() => {
         return <ChatInviteButton friend={BRAUM} />
       })
@@ -2330,7 +2760,9 @@ describe('what was asked for in one lobby is not done in another', () => {
       ['the same lobby', PARTY, 1],
     ])('with %s heard of while the client answers', async (_name, party, sent) => {
       await openChat({ ...createCustomLobby(), ...PARTY })
+
       const release = hold(`GET ${LcuPaths.matchmaking.search}`)
+
       await click('Invite to lobby')
       expect(calls).toEqual([])
       await emit(LcuPaths.lobby.lobby, { ...createCustomLobby(), ...party })
@@ -2340,20 +2772,24 @@ describe('what was asked for in one lobby is not done in another', () => {
       expect(document.body.textContent?.includes('Failed to invite player.')).toBe(sent === 0)
     })
 
-    test.each(['Pending', 'Requested', 'OnHold', 'Accepted', 'Joined'])('has nothing to send while theirs is %s', async (state) => {
-      await openChat({ ...createCustomLobby(), ...PARTY })
-      expect(findButton('Invite to lobby')?.disabled).toBe(false)
-      const invites = [{ invitationId: '1', state, toSummonerId: 2 }]
+    test.each(['Pending', 'Requested', 'OnHold', 'Accepted', 'Joined'])(
+      'has nothing to send while theirs is %s',
+      async (state) => {
+        await openChat({ ...createCustomLobby(), ...PARTY })
+        expect(findButton('Invite to lobby')?.disabled).toBe(false)
 
-      // Not heard of here yet: it neither sends another nor says it did
-      transport.setState(LcuPaths.lobby.invitations, invites)
-      await click('Invite to lobby')
-      expect(calls).toEqual([])
-      expect(document.body.textContent).not.toContain('Braum')
+        const invites = [{ invitationId: '1', state, toSummonerId: 2 }]
 
-      await emit(LcuPaths.lobby.invitations, invites)
-      expect(findButton('Invite to lobby')).toBeUndefined()
-    })
+        // Not heard of here yet: it neither sends another nor says it did
+        transport.setState(LcuPaths.lobby.invitations, invites)
+        await click('Invite to lobby')
+        expect(calls).toEqual([])
+        expect(document.body.textContent).not.toContain('Braum')
+
+        await emit(LcuPaths.lobby.invitations, invites)
+        expect(findButton('Invite to lobby')).toBeUndefined()
+      },
+    )
 
     test.each(['Declined', 'Kicked'])('sends another when theirs is %s', async (state) => {
       await openChat({ ...createCustomLobby(), ...PARTY })
@@ -2384,7 +2820,9 @@ describe("the leader's search, after their ready", () => {
 
   test('goes once, however many taps', async () => {
     await openLobby(LEADER)
+
     const release = hold(PUT_READY)
+
     await click('Find match')
     expect(findButton('Find match')?.disabled).toBe(true)
 
@@ -2394,12 +2832,17 @@ describe("the leader's search, after their ready", () => {
 
   test.each([
     ['they are no longer the leader', { localMember: PLAIN, members: [PLAIN, ...OTHERS_READY] }],
-    ['a restriction came', { canStartActivity: false, restrictions: [{ restrictionCode: 'QPInvalidChampionSelectionRestriction' }] }],
+    [
+      'a restriction came',
+      { canStartActivity: false, restrictions: [{ restrictionCode: 'QPInvalidChampionSelectionRestriction' }] },
+    ],
     ['a member is no longer ready', { members: [SWIFT.localMember, FRIEND] }],
     ['it is another lobby', { partyId: 'B' }],
   ])("doesn't go when %s meanwhile", async (_name, change) => {
     await openLobby(LEADER)
+
     const release = hold(PUT_READY)
+
     await click('Find match')
     await emit(LcuPaths.lobby.lobby, { ...LEADER, ...change })
     await release()
@@ -2438,7 +2881,9 @@ describe("what the leader's search waits for", () => {
       ['a member is no longer ready', [[LcuPaths.lobby.lobby, { ...LEADER, members: [SWIFT.localMember, FRIEND] }]], 0],
     ])('and meanwhile %s', async (_change, events, sent) => {
       await openLobby(LEADER)
+
       const release = hold(path)
+
       await click('Find match')
 
       for (const [eventPath, content] of events) {
@@ -2453,14 +2898,16 @@ describe("what the leader's search waits for", () => {
 
   test('another action that ends first gives no second search', async () => {
     await openLobby(LEADER)
+
     const release = hold(PUT_READY)
+
     await click('Find match')
+
     const partySwitch = document.querySelector<HTMLElement>('[role="switch"]')
 
     expect(partySwitch).not.toBeNull()
-    await act(async () => {
-      partySwitch?.click()
-    })
+    partySwitch?.click()
+    flush()
     await settle()
     expect(readCalls()).toEqual([PUT_READY, `PUT ${LcuPaths.lobby.partyType}`])
     expect(findButton('Find match')?.disabled).toBe(true)
@@ -2475,7 +2922,9 @@ describe('a rejection that comes late', () => {
   test("of leaving one match's end isn't there at the next one's", async () => {
     replies.set(`POST ${LcuPaths.endOfGame.dismissStats}`, 500)
     await openLobby(createLobby({}), 'EndOfGame')
+
     const release = hold(`POST ${LcuPaths.endOfGame.dismissStats}`)
+
     await click('Back')
     await emit(LcuPaths.gameflow.phase, 'Lobby')
     await release()
@@ -2488,7 +2937,9 @@ describe('a rejection that comes late', () => {
   test('of quitting a queue that already ended says nothing', async () => {
     await openLobby(createLobby({ gameMode: 'ARAM', mapId: 12, queueId: 450 }), 'Matchmaking')
     replies.set(`DELETE ${SEARCH}`, 500)
+
     const release = hold(`DELETE ${SEARCH}`)
+
     await click('Quit')
     await emit(LcuPaths.gameflow.phase, 'Lobby')
     await emit(LcuPaths.matchmaking.search, null, 404)
@@ -2512,7 +2963,9 @@ describe('a rejection that comes late', () => {
   test('of a ready in a queue that is no longer Swift Play says nothing', async () => {
     replies.set(`PUT ${READY}`, 500)
     await openLobby(createSwiftLobby({}))
+
     const release = hold(`PUT ${READY}`)
+
     await click('Ready')
     await emit(LcuPaths.lobby.lobby, createLobby({ gameMode: 'ARAM', mapId: 12, queueId: 450 }))
     await release()
@@ -2530,7 +2983,9 @@ describe('a rejection that comes late', () => {
     expect(readAlerts()).toEqual(['Failed to leave the queue.'])
 
     replies.clear()
+
     const release = hold(`DELETE ${SEARCH}`)
+
     await click('Quit')
     expect(readCalls()).toEqual([`DELETE ${SEARCH}`, `DELETE ${SEARCH}`])
     await release()
@@ -2544,10 +2999,6 @@ describe("Swift Play's options", () => {
 
   const LOBBY = { ...createSwiftLobby({}), partyId: 'A' }
 
-  async function openPicker(part: string): Promise<void> {
-    await openRoute(QuickPlayRouteComponent, `/connected/quick-play?option=0&part=${part}&slot=first`)
-  }
-
   async function openRecommender(): Promise<void> {
     transport.setState(RIFT_RUNES, [
       {
@@ -2558,6 +3009,7 @@ describe("Swift Play's options", () => {
         summonerSpellIds: [4, 14],
       },
     ])
+
     transport.setState(LcuPaths.perks.pages, [
       {
         id: 7,
@@ -2570,17 +3022,10 @@ describe("Swift Play's options", () => {
         subStyleId: 8400,
       },
     ])
-    transport.setState(LcuPaths.lobby.lobby, LOBBY)
-    await openPicker('rune')
-    await openPageRecommender()
-  }
 
-  async function openPageRecommender(): Promise<void> {
-    await act(async () => {
-      document.querySelector<HTMLElement>('[role="radio"]')?.click()
-    })
-    await settle()
-    await click('Recommender')
+    transport.setState(LcuPaths.lobby.lobby, LOBBY)
+    await openQuickPlayPicker('rune')
+    await openPageRecommender()
   }
 
   test('take the recommended page', async () => {
@@ -2616,9 +3061,13 @@ describe("Swift Play's options", () => {
     expect(findSheetButton('Confirm')).toBeUndefined()
   })
 
-  test.each([...CHANGES, ['nothing', LOBBY] as [string, object]])('with %s changed while the client answers', async (name, lobby) => {
+  const CHANGES_WITH_NONE: [string, object][] = [...CHANGES, ['nothing', LOBBY]]
+
+  test.each(CHANGES_WITH_NONE)('with %s changed while the client answers', async (name, lobby) => {
     await openRecommender()
+
     const release = hold(`GET ${LcuPaths.lobby.lobby}`)
+
     await clickInSheet('Confirm')
     await emit(LcuPaths.lobby.lobby, lobby)
     await release()
@@ -2648,16 +3097,17 @@ describe("Swift Play's options", () => {
       { gameModes: ['SWIFTPLAY'], iconPath: '', id: 14, name: 'Ignite', summonerLevel: 1 },
       { gameModes: ['SWIFTPLAY'], iconPath: '', id: 3, name: 'Exhaust', summonerLevel: 1 },
     ])
+
     transport.setState(LcuPaths.lobby.lobby, LOBBY)
-    await openPicker('spells')
+    await openQuickPlayPicker('spells')
+
     const exhaust = [...document.querySelectorAll<HTMLButtonElement>('button[aria-pressed="false"]')].find((button) => {
       return button.textContent?.startsWith('Exhaust')
     })
 
     expect(exhaust).toBeDefined()
-    await act(async () => {
-      exhaust?.click()
-    })
+    exhaust?.click()
+    flush()
     await settle()
     expect(exhaust?.getAttribute('aria-pressed')).toBe('true')
     transport.setState(LcuPaths.lobby.lobby, lobby)
@@ -2686,103 +3136,53 @@ describe("Swift Play's options", () => {
 describe("Swift Play's runes", () => {
   const SLOTS = `PUT ${LcuPaths.lobby.localMemberPlayerSlots}`
   const RUNES_OF_7 = [8010, 9111, 9104, 8014, 8446, 8451, 5005, 5008, 5001]
-  const PAGE_7 = createPage(7, RUNES_OF_7)
-  const PAGE_8 = createPage(8, [8021, 9111])
-  const EDITED = createPage(7, [8005, 9111])
+  const PAGE_7 = createPerkPage(7, RUNES_OF_7)
+  const PAGE_8 = createPerkPage(8, [8021, 9111])
+  const EDITED = createPerkPage(7, [8005, 9111])
   const OWN = JSON.stringify({ perkIds: [8021], perkStyle: 8000, perkSubStyle: 8400 })
-
-  function createPage(id: number, selectedPerkIds: number[]) {
-    return {
-      id,
-      isActive: true,
-      isEditable: true,
-      name: `Page ${id}`,
-      order: id,
-      primaryStyleId: 8000,
-      selectedPerkIds,
-      subStyleId: 8400,
-    }
-  }
-
-  function createOption(perks: string, championId = 103) {
-    const slot = { championId, perks, positionPreference: 'MIDDLE', skinId: 0, spell1: 4, spell2: 14 }
-
-    return { ...createSwiftLobby({ playerSlots: [slot, { ...slot, championId: 22 }] }), partyId: 'A' }
-  }
-
-  async function openRunes(perks: string, pages: object[]): Promise<void> {
-    transport.setState(LcuPaths.perks.pages, pages)
-    transport.setState(LcuPaths.lobby.lobby, createOption(perks))
-    await openRoute(QuickPlayRouteComponent, '/connected/quick-play?option=0&part=rune&slot=first')
-  }
-
-  async function changePages(pages: object[], how: string): Promise<void> {
-    if (how === 'by its event') {
-      await emit(LcuPaths.perks.pages, pages)
-    } else {
-      transport.setState(LcuPaths.perks.pages, pages)
-    }
-  }
-
-  function readMarked(): (string | null | undefined)[] {
-    return [...document.querySelectorAll('main [role="radio"][aria-checked="true"]')].map((radio) => {
-      return radio.closest('label')?.textContent
-    })
-  }
-
-  function readSentPerks(): unknown[] {
-    return calls.map(({ body }) => {
-      const [slot] = body as [{ perks: string }]
-
-      return JSON.parse(slot.perks).perkIds
-    })
-  }
-
-  function isConfirmable(): boolean {
-    return findButton('Confirm')?.disabled === false
-  }
 
   describe.each<[string, object[]]>([
     ['deleted', [PAGE_8]],
     ['with other runes', [EDITED, PAGE_8]],
   ])('a picked page %s from the PC', (_name, pages) => {
     test('stops being picked at once, and another one has to be', async () => {
-      await openRunes('', [PAGE_7, PAGE_8])
+      await openQuickPlayRunes('', [PAGE_7, PAGE_8])
       await pressOption('Page 7')
       expect(isConfirmable()).toBe(true)
 
-      await changePages(pages, 'by its event')
-      expect(readMarked()).toEqual([])
+      await changePerkPages(pages, 'by its event')
+      expect(readMainMarkedRadios()).toEqual([])
       expect(isConfirmable()).toBe(false)
 
       await pressOption('Page 8')
       await click('Confirm')
-      expect(readSentPerks()).toEqual([PAGE_8.selectedPerkIds])
+      expect(readSentSlotPerks()).toEqual([PAGE_8.selectedPerkIds])
       expect(readScreen()).toBe('/connected/lobby')
     })
 
     test('is not sent when only asking again tells, nor on more taps', async () => {
-      await openRunes('', [PAGE_7, PAGE_8])
+      await openQuickPlayRunes('', [PAGE_7, PAGE_8])
       await pressOption('Page 7')
-      await changePages(pages, 'when asked again')
+      await changePerkPages(pages, 'when asked again')
       await click('Confirm')
       await settle(100)
       expect(calls).toEqual([])
       expect(readAlerts()).toEqual(["Couldn't save your pick."])
-      expect(readMarked()).toEqual([])
+      expect(readMainMarkedRadios()).toEqual([])
       expect(isConfirmable()).toBe(false)
 
       await pressOption('Page 8')
       await click('Confirm')
-      expect(readSentPerks()).toEqual([PAGE_8.selectedPerkIds])
+      expect(readSentSlotPerks()).toEqual([PAGE_8.selectedPerkIds])
       expect(readAlerts()).toEqual([])
     })
 
     test.each([LcuPaths.perks.pages, LcuPaths.matchmaking.search, LcuPaths.lobby.lobby])(
       'is not sent when it changes while %s is waited for',
       async (path) => {
-        await openRunes('', [PAGE_7, PAGE_8])
+        await openQuickPlayRunes('', [PAGE_7, PAGE_8])
         await pressOption('Page 7')
+
         const release = hold(`GET ${path}`)
 
         await click('Confirm')
@@ -2790,38 +3190,39 @@ describe("Swift Play's runes", () => {
         await release()
         await settle(100)
         expect(calls).toEqual([])
-        expect(readMarked()).toEqual([])
+        expect(readMainMarkedRadios()).toEqual([])
         expect(isConfirmable()).toBe(false)
       },
     )
   })
 
   test('a changed page can be picked again, with its new runes', async () => {
-    await openRunes('', [PAGE_7])
+    await openQuickPlayRunes('', [PAGE_7])
     await pressOption('Page 7')
-    await changePages([EDITED], 'when asked again')
+    await changePerkPages([EDITED], 'when asked again')
     await click('Confirm')
     await settle(100)
     expect(calls).toEqual([])
     await pressOption('Page 7')
     await click('Confirm')
-    expect(readSentPerks()).toEqual([EDITED.selectedPerkIds])
+    expect(readSentSlotPerks()).toEqual([EDITED.selectedPerkIds])
   })
 
   test('what else changes in the pages stops nothing', async () => {
-    await openRunes('', [PAGE_7])
+    await openQuickPlayRunes('', [PAGE_7])
     await pressOption('Page 7')
+
     const release = hold(`GET ${LcuPaths.lobby.lobby}`)
 
     await click('Confirm')
     await emit(LcuPaths.perks.pages, [PAGE_8, { ...PAGE_7, isActive: false, name: 'Page 7b' }])
     await release()
-    expect(readSentPerks()).toEqual([RUNES_OF_7])
+    expect(readSentSlotPerks()).toEqual([RUNES_OF_7])
     expect(readScreen()).toBe('/connected/lobby')
   })
 
   test('pages the client does not tell now are not sent, and can be tried again', async () => {
-    await openRunes('', [PAGE_7])
+    await openQuickPlayRunes('', [PAGE_7])
     await pressOption('Page 7')
     replies.set(LcuPaths.perks.pages, 500)
     await click('Confirm')
@@ -2830,29 +3231,29 @@ describe("Swift Play's runes", () => {
 
     replies.clear()
     await click('Confirm')
-    expect(readSentPerks()).toEqual([RUNES_OF_7])
+    expect(readSentSlotPerks()).toEqual([RUNES_OF_7])
   })
 
   test('a failure told of the pages leaves them there, and none at all takes them away', async () => {
-    await openRunes('', [PAGE_7, PAGE_8])
+    await openQuickPlayRunes('', [PAGE_7, PAGE_8])
     await pressOption('Page 7')
     await emit(LcuPaths.perks.pages, { httpStatus: 500 }, 500)
     await emit(LcuPaths.perks.pages, { httpStatus: 500 })
-    expect(readMarked()).toEqual(['Page 7'])
+    expect(readMainMarkedRadios()).toEqual(['Page 7'])
     await emit(LcuPaths.perks.pages, [])
-    expect(document.querySelectorAll('main [role="radio"]')).toHaveLength(0)
+    expect(document.querySelectorAll('main input[type="radio"]')).toHaveLength(0)
   })
 
   test.each([[[]], [[0]], [[-3]]])('without a keystone (%j) are nothing to confirm, but can be edited', async (perkIds) => {
-    const empty = createPage(7, perkIds)
+    const empty = createPerkPage(7, perkIds)
 
     // The option has the same ones, first as the page's, then as no page's
-    await openRunes(JSON.stringify({ perkIds, perkStyle: 8000, perkSubStyle: 8400 }), [empty, PAGE_8])
+    await openQuickPlayRunes(JSON.stringify({ perkIds, perkStyle: 8000, perkSubStyle: 8400 }), [empty, PAGE_8])
     expect(isConfirmable()).toBe(false)
     expect(findButton('Edit Page 7')).toBeDefined()
 
     await emit(LcuPaths.perks.pages, [PAGE_8])
-    expect(readMarked()).toEqual([])
+    expect(readMainMarkedRadios()).toEqual([])
     expect(isConfirmable()).toBe(false)
 
     await emit(LcuPaths.perks.pages, [empty, PAGE_8])
@@ -2864,37 +3265,38 @@ describe("Swift Play's runes", () => {
   })
 
   test('there is nothing to confirm without pages', async () => {
-    await openRunes('', [])
+    await openQuickPlayRunes('', [])
     expect(isConfirmable()).toBe(false)
   })
 
   test("the option's own, without pages, can stay", async () => {
-    await openRunes(OWN, [])
-    expect(readMarked()).toHaveLength(1)
+    await openQuickPlayRunes(OWN, [])
+    expect(readMainMarkedRadios()).toHaveLength(1)
     await click('Confirm')
     expect(calls).toEqual([])
     expect(readScreen()).toBe('/connected/lobby')
   })
 
   test("the option's own, picked again, are the page the PC makes of them", async () => {
-    await openRunes(OWN, [PAGE_7])
-    const [own] = readMarked()
+    await openQuickPlayRunes(OWN, [PAGE_7])
+
+    const [own] = readMainMarkedRadios()
 
     await pressOption('Page 7')
     await pressOption(own ?? '')
-    expect(readMarked()).toEqual([own])
+    expect(readMainMarkedRadios()).toEqual([own])
 
-    await emit(LcuPaths.perks.pages, [PAGE_7, createPage(8, [8021])])
-    expect(readMarked()).toEqual(['Page 8'])
+    await emit(LcuPaths.perks.pages, [PAGE_7, createPerkPage(8, [8021])])
+    expect(readMainMarkedRadios()).toEqual(['Page 8'])
     await click('Confirm')
     expect(calls).toEqual([])
     expect(readScreen()).toBe('/connected/lobby')
   })
 
   test.each(HOW)('another champion without runes, heard of %s, waits for a new pick', async (how) => {
-    await openRunes(OWN, [PAGE_7])
+    await openQuickPlayRunes(OWN, [PAGE_7])
     await pressOption('Page 7')
-    await changeFromPc(createOption('', 99), how)
+    await changeFromPc(createQuickPlayOption('', 99), how)
 
     if (how === 'when asked again') {
       await click('Confirm')
@@ -2910,43 +3312,28 @@ describe("Swift Play's runes", () => {
 
     await pressOption('Page 7')
     await click('Confirm')
+
     expect(calls).toEqual([
-      { body: [expect.objectContaining({ championId: 99, perks: expect.stringContaining('8010') }), expect.anything()], path: SLOTS },
+      {
+        body: [expect.objectContaining({ championId: 99, perks: expect.stringContaining('8010') }), expect.anything()],
+        path: SLOTS,
+      },
     ])
+
     expect(readScreen()).toBe('/connected/lobby')
   })
 
   describe('edited here', () => {
     const SAVE = `PUT ${LcuPaths.perks.page(7)}`
+
     async function openEditor(perks: string): Promise<void> {
       transport.setState(LcuPaths.perks.styles, STYLES)
-      await openRunes(perks, [PAGE_7, PAGE_8])
+      await openQuickPlayRunes(perks, [PAGE_7, PAGE_8])
     }
 
-    // The client keeps what it's sent, and says so
-    function keepSaves(after: (page: object) => object[]): void {
-      const { request } = transport
-
-      transport.request = async (path, method, body) => {
-        const answer = await request(path, method, body)
-
-        if (method === 'PUT' && path === LcuPaths.perks.page(7)) {
-          transport.emitUpdate(LcuPaths.perks.pages, after(body as object))
-        }
-
-        return answer
-      }
-    }
-
-    const EDITED_RUNES = RUNES_OF_7.with(-1, 5011)
-    const KEPT = createPage(7, EDITED_RUNES)
+    const EDITED_RUNES = [...RUNES_OF_7.slice(0, -1), 5011]
+    const KEPT = createPerkPage(7, EDITED_RUNES)
     const OWN_PAGE = JSON.stringify({ perkIds: RUNES_OF_7, perkStyle: 8000, perkSubStyle: 8400 })
-
-    function findInSheet(label: string): HTMLElement | undefined {
-      return [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((button) => {
-        return button.getAttribute('aria-label') === label
-      })
-    }
 
     // Page 7 with another shard, not saved yet
     async function editShard(perks: string = OWN): Promise<void> {
@@ -2957,26 +3344,15 @@ describe("Swift Play's runes", () => {
       }
 
       await click('Edit Page 7')
-      await act(async () => {
-        findInSheet('5011')?.click()
-      })
+      findInSheet('5011')?.click()
+      flush()
       await settle()
     }
 
     function keepPage(): void {
-      keepSaves((page) => {
+      keepPage7Saves((page) => {
         return [page, PAGE_8]
       })
-    }
-
-    // The sheet is gone, and the list says why where it can be heard
-    function expectListWithError(): void {
-      expect(findSheetButton('Confirm')).toBeUndefined()
-      const alerts = document.querySelectorAll('[role="alert"]')
-
-      expect(alerts).toHaveLength(1)
-      expect(alerts[0]?.textContent).toBe("Couldn't save your pick.")
-      expect(alerts[0]?.closest('[aria-hidden="true"], [inert]')).toBeNull()
     }
 
     test.each([
@@ -2987,12 +3363,18 @@ describe("Swift Play's runes", () => {
       keepPage()
       await clickInSheet('Confirm')
       await settle(500)
-      expect(calls.map(({ path }) => path)).toEqual([SAVE, SLOTS])
+
+      expect(
+        calls.map(({ path }) => {
+          return path
+        }),
+      ).toEqual([SAVE, SLOTS])
+
       expect(calls[0]?.body).toEqual(KEPT)
-      expect(JSON.parse((calls[1]?.body as [{ perks: string }])[0].perks).perkIds).toEqual(EDITED_RUNES)
+      expect(readSlotPerkIds(calls[1]?.body)).toEqual(EDITED_RUNES)
       expect(findSheetButton('Confirm')).toBeUndefined()
       expect(readAlerts()).toEqual([])
-      expect(readMarked()).toEqual(['Page 7'])
+      expect(readMainMarkedRadios()).toEqual(['Page 7'])
     })
 
     test.each<[string, object[]]>([
@@ -3002,66 +3384,71 @@ describe("Swift Play's runes", () => {
     ])('is not written over a page %s from the PC with the sheet open', async (_name, pages) => {
       for (const how of HOW) {
         await editShard()
-        await changePages(pages, how)
+        await changePerkPages(pages, how)
         await clickInSheet('Confirm')
         await settle(500)
         expect(calls).toEqual([])
         expectListWithError()
-        expect(readMarked()).toEqual([])
+        expect(readMainMarkedRadios()).toEqual([])
         expect(isConfirmable()).toBe(false)
-        act(() => {
-          root?.unmount()
-        })
+        dispose?.()
+        dispose = null
+        flush()
         document.body.replaceChildren()
       }
     })
 
-    test.each([true, false])('saved, but with the pages not told again, only sends the option on the next try (event: %s)', async (isTold) => {
-      await editShard()
-      const { request } = transport
-      let isUnread = false
+    test.each([true, false])(
+      'saved, but with the pages not told again, only sends the option on the next try (event: %s)',
+      async (isTold) => {
+        await editShard()
 
-      transport.request = async (path, method, body) => {
-        const answer = await request(path, method, body)
+        let isUnread = false
 
-        if (path === LcuPaths.perks.page(7)) {
-          isUnread = true
+        interceptRequest(async (next, { body, method, path }) => {
+          const answer = await next(path, method, body)
 
-          if (isTold) {
-            transport.emitUpdate(LcuPaths.perks.pages, [body, PAGE_8])
-          } else {
-            transport.setState(LcuPaths.perks.pages, [body, PAGE_8])
+          if (path === LcuPaths.perks.page(7)) {
+            isUnread = true
+
+            if (isTold) {
+              transport.emitUpdate(LcuPaths.perks.pages, [body, PAGE_8])
+            } else {
+              transport.setState(LcuPaths.perks.pages, [body, PAGE_8])
+            }
           }
+
+          return isUnread && path === LcuPaths.perks.pages ? { content: { httpStatus: 500 }, status: 500 } : answer
+        })
+
+        await clickInSheet('Confirm')
+        await settle(500)
+        expect(readCalls()).toEqual([SAVE])
+        expectListWithError()
+        expect(document.querySelectorAll('main input[type="radio"]').length).toBeGreaterThan(1)
+
+        isUnread = false
+
+        if (!isTold) {
+          // From the list it had: the client's own comes with it
+          await pressOption('Page 7')
+          await click('Confirm')
+          await settle(100)
+          expect(readCalls()).toEqual([SAVE])
+          await pressOption('Page 7')
         }
 
-        return isUnread && path === LcuPaths.perks.pages ? { content: { httpStatus: 500 }, status: 500 } : answer
-      }
-      await clickInSheet('Confirm')
-      await settle(500)
-      expect(readCalls()).toEqual([SAVE])
-      expectListWithError()
-      expect(document.querySelectorAll('main [role="radio"]').length).toBeGreaterThan(1)
-
-      isUnread = false
-
-      if (!isTold) {
-        // From the list it had: the client's own comes with it
-        await pressOption('Page 7')
         await click('Confirm')
         await settle(100)
-        expect(readCalls()).toEqual([SAVE])
-        await pressOption('Page 7')
-      }
-
-      await click('Confirm')
-      await settle(100)
-      expect(readCalls()).toEqual([SAVE, SLOTS])
-      expect(calls[1]?.body).toEqual([expect.objectContaining({ perks: expect.stringContaining('5011') }), expect.anything()])
-    })
+        expect(readCalls()).toEqual([SAVE, SLOTS])
+        expect(calls[1]?.body).toEqual([expect.objectContaining({ perks: expect.stringContaining('5011') }), expect.anything()])
+      },
+    )
 
     test('changed from the PC once saved, is not saved again nor put on the option without picking it again', async () => {
       await editShard()
       keepPage()
+
       // Reads of the search: the one before the page is saved, then the one before the option is
       const count = reads.get(LcuPaths.matchmaking.search) ?? 0
       const release = hold(`GET ${LcuPaths.matchmaking.search} #${count + 2}`)
@@ -3074,7 +3461,7 @@ describe("Swift Play's runes", () => {
       await settle(500)
       expect(readCalls()).toEqual([SAVE])
       expectListWithError()
-      expect(readMarked()).toEqual([])
+      expect(readMainMarkedRadios()).toEqual([])
       expect(isConfirmable()).toBe(false)
 
       await pressOption('Page 7')
@@ -3086,6 +3473,7 @@ describe("Swift Play's runes", () => {
     test('changed and changed back from the PC once saved, is a change all the same', async () => {
       await editShard()
       keepPage()
+
       const count = reads.get(LcuPaths.matchmaking.search) ?? 0
       const release = hold(`GET ${LcuPaths.matchmaking.search} #${count + 2}`)
 
@@ -3097,7 +3485,7 @@ describe("Swift Play's runes", () => {
       await settle(500)
       expect(readCalls()).toEqual([SAVE])
       expectListWithError()
-      expect(readMarked()).toEqual([])
+      expect(readMainMarkedRadios()).toEqual([])
       expect(isConfirmable()).toBe(false)
     })
 
@@ -3113,17 +3501,17 @@ describe("Swift Play's runes", () => {
 
     test('saved with no event of it before the answer, still goes on the option', async () => {
       await editShard()
-      const { request } = transport
 
-      transport.request = async (path, method, body) => {
-        const answer = await request(path, method, body)
+      interceptRequest(async (next, { body, method, path }) => {
+        const answer = await next(path, method, body)
 
         if (method === 'PUT' && path === LcuPaths.perks.page(7)) {
           transport.setState(LcuPaths.perks.pages, [body, PAGE_8])
         }
 
         return answer
-      }
+      })
+
       await clickInSheet('Confirm')
       await settle(100)
       expect(readCalls()).toEqual([SAVE, SLOTS])
@@ -3137,7 +3525,7 @@ describe("Swift Play's runes", () => {
       await settle(500)
       expect(readCalls()).toEqual([SAVE, SLOTS])
       expectListWithError()
-      expect(readMarked()).toEqual(['Page 7'])
+      expect(readMainMarkedRadios()).toEqual(['Page 7'])
 
       replies.clear()
       await click('Confirm')
@@ -3150,18 +3538,18 @@ describe("Swift Play's runes", () => {
       keepPage()
       replies.set(SAVE, 500)
       transport.setState(LcuPaths.perks.pages, [PAGE_7, PAGE_8])
-      const { request } = transport
 
       // What it rejects it doesn't keep
-      transport.request = async (path, method, body) => {
-        const answer = await request(path, method, body)
+      interceptRequest(async (next, { body, method, path }) => {
+        const answer = await next(path, method, body)
 
         if (answer.status === 500) {
           transport.setState(LcuPaths.perks.pages, [PAGE_7, PAGE_8])
         }
 
         return answer
-      }
+      })
+
       await clickInSheet('Confirm')
       expect(readCalls()).toEqual([SAVE])
       expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toBe("Couldn't save your pick.")
@@ -3176,14 +3564,14 @@ describe("Swift Play's runes", () => {
     test('two taps send each thing once, in the same instant and while it is on its way', async () => {
       await editShard()
       keepPage()
+
       const count = reads.get(LcuPaths.matchmaking.search) ?? 0
       const release = hold(`GET ${LcuPaths.matchmaking.search} #${count + 2}`)
       const confirm = findSheetButton('Confirm')
 
-      await act(async () => {
-        confirm?.click()
-        confirm?.click()
-      })
+      confirm?.click()
+      confirm?.click()
+      flush()
       await settle(100)
       expect(readCalls()).toEqual([SAVE])
 
@@ -3197,45 +3585,74 @@ describe("Swift Play's runes", () => {
     })
 
     // Full, so its editor can confirm it
-    const FULL_8 = createPage(8, RUNES_OF_7)
-
-    async function editAgain(name: string): Promise<void> {
-      await pressOption(name)
-      await click(`Edit ${name}`)
-      await act(async () => {
-        findInSheet('5011')?.click()
-      })
-      await settle()
-    }
-
-    async function closeEditor(): Promise<void> {
-      await act(async () => {
-        findInSheet('Back')?.click()
-      })
-      await settle(500)
-    }
-
-    function countReads(path: string): number {
-      return reads.get(path) ?? 0
-    }
+    const FULL_8 = createPerkPage(8, RUNES_OF_7)
 
     // Where it's left waiting, and what had left by then
     const PAGES = `GET ${LcuPaths.perks.pages}`
     const STAGES: [string, () => string, string[]][] = [
-      ['the pages are read', () => `${PAGES} #${countReads(LcuPaths.perks.pages) + 1}`, []],
-      ['the search is read', () => `GET ${LcuPaths.matchmaking.search} #${countReads(LcuPaths.matchmaking.search) + 1}`, []],
-      ['the lobby is read', () => `GET ${LcuPaths.lobby.lobby} #${countReads(LcuPaths.lobby.lobby) + 1}`, []],
-      ['the page is saved', () => SAVE, [SAVE]],
-      ['the pages are read after the save', () => `${PAGES} #${countReads(LcuPaths.perks.pages) + 2}`, [SAVE]],
-      ['the pages are read for the option', () => `${PAGES} #${countReads(LcuPaths.perks.pages) + 3}`, [SAVE]],
-      ['the lobby is read for the option', () => `GET ${LcuPaths.lobby.lobby} #${countReads(LcuPaths.lobby.lobby) + 2}`, [SAVE]],
-      ['the option is saved', () => SLOTS, [SAVE, SLOTS]],
+      [
+        'the pages are read',
+        () => {
+          return `${PAGES} #${countPathReads(LcuPaths.perks.pages) + 1}`
+        },
+        [],
+      ],
+      [
+        'the search is read',
+        () => {
+          return `GET ${LcuPaths.matchmaking.search} #${countPathReads(LcuPaths.matchmaking.search) + 1}`
+        },
+        [],
+      ],
+      [
+        'the lobby is read',
+        () => {
+          return `GET ${LcuPaths.lobby.lobby} #${countPathReads(LcuPaths.lobby.lobby) + 1}`
+        },
+        [],
+      ],
+      [
+        'the page is saved',
+        () => {
+          return SAVE
+        },
+        [SAVE],
+      ],
+      [
+        'the pages are read after the save',
+        () => {
+          return `${PAGES} #${countPathReads(LcuPaths.perks.pages) + 2}`
+        },
+        [SAVE],
+      ],
+      [
+        'the pages are read for the option',
+        () => {
+          return `${PAGES} #${countPathReads(LcuPaths.perks.pages) + 3}`
+        },
+        [SAVE],
+      ],
+      [
+        'the lobby is read for the option',
+        () => {
+          return `GET ${LcuPaths.lobby.lobby} #${countPathReads(LcuPaths.lobby.lobby) + 2}`
+        },
+        [SAVE],
+      ],
+      [
+        'the option is saved',
+        () => {
+          return SLOTS
+        },
+        [SAVE, SLOTS],
+      ],
     ]
 
     describe.each(STAGES)('left while %s', (_name, readHeld, sent) => {
       test.each([200, 500])('sends nothing else and leaves the next pick alone (%i)', async (status) => {
         await editShard()
         keepPage()
+
         const held = readHeld()
         const release = hold(held)
 
@@ -3246,12 +3663,12 @@ describe("Swift Play's runes", () => {
         await clickInSheet('Confirm')
         await settle(100)
         expect(readCalls()).toEqual(sent)
-        await closeEditor()
+        await closeSheet()
         await pressOption('Page 8')
         await release()
         await settle(500)
         expect(readCalls()).toEqual(sent)
-        expect(readMarked()).toEqual(['Page 8'])
+        expect(readMainMarkedRadios()).toEqual(['Page 8'])
         expect(readAlerts()).toEqual([])
         expect(readScreen()).not.toBe('/connected/lobby')
 
@@ -3260,13 +3677,14 @@ describe("Swift Play's runes", () => {
         await click('Confirm')
         await settle(100)
         expect(readCalls()).toEqual([...sent, SLOTS])
-        expect(JSON.parse((calls.at(-1)?.body as [{ perks: string }])[0].perks).perkIds).toEqual(PAGE_8.selectedPerkIds)
+        expect(readSlotPerkIds(calls.at(-1)?.body)).toEqual(PAGE_8.selectedPerkIds)
         expect(readScreen()).toBe('/connected/lobby')
       })
 
       test('sends nothing else from the lobby, nor twice from the screen opened again', async () => {
         await editShard()
         keepPage()
+
         const release = hold(readHeld())
 
         await clickInSheet('Confirm')
@@ -3274,7 +3692,7 @@ describe("Swift Play's runes", () => {
         await goTo('/connected/lobby')
         expect(readScreen()).toBe('/connected/lobby')
         await goTo('/connected/quick-play?option=0&part=rune&slot=first')
-        await editAgain('Page 7')
+        await editQuickPlayPageAgain('Page 7')
         // Not while the other is on its way
         findSheetButton('Confirm')?.click()
         findSheetButton('Confirm')?.click()
@@ -3291,17 +3709,20 @@ describe("Swift Play's runes", () => {
     test.each([200, 500])('left with the option on its way, leaves the next editor alone (%i)', async (status) => {
       await editShard()
       await emit(LcuPaths.perks.pages, [PAGE_7, FULL_8])
-      keepSaves((page) => {
+
+      keepPage7Saves((page) => {
         return [page, FULL_8]
       })
+
       replies.set(SLOTS, status)
+
       const release = hold(SLOTS)
 
       await clickInSheet('Confirm')
       await settle(100)
       expect(readCalls()).toEqual([SAVE, SLOTS])
-      await closeEditor()
-      await editAgain('Page 8')
+      await closeSheet()
+      await editQuickPlayPageAgain('Page 8')
 
       if (status === 200) {
         // The options as they were sent
@@ -3322,14 +3743,20 @@ describe("Swift Play's runes", () => {
     ])('a name the PC changes meanwhile is not taken back: %s', async (_name, path) => {
       await editShard()
       keepPage()
-      const release = hold(`GET ${path} #${countReads(path) + 1}`)
+
+      const release = hold(`GET ${path} #${countPathReads(path) + 1}`)
 
       await clickInSheet('Confirm')
       await settle(100)
       await emit(LcuPaths.perks.pages, [{ ...PAGE_7, name: 'PC name' }, PAGE_8])
       await release()
       await settle(100)
-      expect(calls.filter(({ body }) => JSON.stringify(body).includes('Page 7'))).toEqual([])
+
+      expect(
+        calls.filter(({ body }) => {
+          return JSON.stringify(body).includes('Page 7')
+        }),
+      ).toEqual([])
 
       if (calls.length === 0) {
         expect(document.querySelectorAll('[role="dialog"] [role="alert"]')).toHaveLength(1)
@@ -3347,6 +3774,7 @@ describe("Swift Play's runes", () => {
     ])('a search started and stopped %s stops the rest', async (_name, read, sent) => {
       await editShard()
       keepPage()
+
       const count = reads.get(LcuPaths.lobby.lobby) ?? 0
       const release = hold(`GET ${LcuPaths.lobby.lobby} #${count + read}`)
 
@@ -3361,6 +3789,7 @@ describe("Swift Play's runes", () => {
     test('a search started and stopped while the page is being saved stops the option', async () => {
       await editShard()
       keepPage()
+
       const release = hold(SAVE)
 
       await clickInSheet('Confirm')
@@ -3371,20 +3800,9 @@ describe("Swift Play's runes", () => {
     })
   })
 
-  async function searchAndStop(): Promise<void> {
-    await emit(LcuPaths.matchmaking.search, { isCurrentlyInQueue: true, searchState: 'Searching' })
-    await emit(LcuPaths.matchmaking.search, { isCurrentlyInQueue: false, searchState: 'Canceled' })
-  }
-
-  // The lobby another one for a moment
-  async function leaveAndReturn(): Promise<void> {
-    await emit(LcuPaths.lobby.lobby, { ...createOption(''), partyId: 'B' })
-    await emit(LcuPaths.lobby.lobby, createOption(''))
-  }
-
   describe.each([
     ['a search started and stopped', searchAndStop],
-    ['another lobby and back', leaveAndReturn],
+    ['another lobby and back', leaveAndReturnQuickPlay],
   ])('%s after the tap', (_name, change) => {
     test.each([LcuPaths.perks.pages, LcuPaths.matchmaking.search, LcuPaths.gameQueues.queues, LcuPaths.lobby.lobby])(
       'sends no page, while %s is waited for',
@@ -3392,8 +3810,9 @@ describe("Swift Play's runes", () => {
         // Asked for once, as the screen opens
         const releaseCatalog = path === LcuPaths.gameQueues.queues ? hold(`GET ${path}`) : undefined
 
-        await openRunes('', [PAGE_7])
+        await openQuickPlayRunes('', [PAGE_7])
         await pressOption('Page 7')
+
         const release = releaseCatalog ?? hold(`GET ${path}`)
 
         await click('Confirm')
@@ -3404,13 +3823,15 @@ describe("Swift Play's runes", () => {
       },
     )
 
-    test("sends no champion, while its last runes are waited for", async () => {
+    test('sends no champion, while its last runes are waited for', async () => {
       transport.setState(LcuPaths.champions.queueChampionsMinimal(9, 480), [
         { id: 1, name: 'Annie', ownership: { owned: true } },
       ])
-      transport.setState(LcuPaths.lobby.lobby, createOption(''))
+
+      transport.setState(LcuPaths.lobby.lobby, createQuickPlayOption(''))
       await openRoute(QuickPlayRouteComponent, '/connected/quick-play?option=0&part=champion&slot=first')
       await pressOption('Annie')
+
       const release = hold(`GET ${LcuPaths.perks.quickPlaySelection(1, 'MIDDLE')}`)
 
       await click('Confirm')
@@ -3422,8 +3843,9 @@ describe("Swift Play's runes", () => {
   })
 
   test('leaves as it is checked, or not at all, with the phone offline', async () => {
-    await openRunes('', [PAGE_7])
+    await openQuickPlayRunes('', [PAGE_7])
     await pressOption('Page 7')
+
     const release = hold(`GET ${LcuPaths.lobby.lobby}`)
 
     try {
@@ -3437,14 +3859,14 @@ describe("Swift Play's runes", () => {
   })
 
   test('two taps in the same instant send a page once', async () => {
-    await openRunes('', [PAGE_7])
+    await openQuickPlayRunes('', [PAGE_7])
     await pressOption('Page 7')
+
     const confirm = findButton('Confirm')
 
-    await act(async () => {
-      confirm?.click()
-      confirm?.click()
-    })
+    confirm?.click()
+    confirm?.click()
+    flush()
     await settle(100)
     expect(readCalls()).toEqual([SLOTS])
   })
@@ -3463,97 +3885,63 @@ describe('the champion grid', () => {
     return <ChampionGrid isLoaded options={CHAMPIONS} value={0} onPick={() => {}} />
   }
 
-  function readTiles(): string[] {
-    return [...document.querySelectorAll('[aria-label="Champion"] button, [aria-label="Campeón"] button')].map((tile) => {
-      return tile.textContent ?? ''
-    })
-  }
+  test.each(['en', 'es'])(
+    'in Swift Play filters as it is typed, and its sheet suggests over the same search (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language)
+      await render(Swift)
+      // Short for a small phone, but not its name
+      expect(readSearchField()?.placeholder).toBe(i18n.t('lobby.quickPlay.searchSheet'))
+      expect(readSearchField()?.getAttribute('aria-label')).toBe(i18n.t('lobby.quickPlay.search'))
+      await typeIntoField(readSearchField(), 'vi')
+      expect(readChampionTiles()).toEqual(['Vi', 'Viktor'])
 
-  function readSuggestions(): string[] {
-    return [...document.querySelectorAll('[role="dialog"] li')].map((item) => {
-      return item.textContent ?? ''
-    })
-  }
+      const opener = findButton(i18n.t('lobby.quickPlay.searchSuggestions'))
 
-  async function type(field: HTMLInputElement | null | undefined, value: string): Promise<void> {
-    if (!field) {
-      throw new Error('No field')
-    }
+      opener?.focus()
+      await click(i18n.t('lobby.quickPlay.searchSuggestions'))
+      expect(readSheetSearchField()?.value).toBe('vi')
+      expect(readSearchSuggestions()).toEqual(['Vi', 'Viktor'])
 
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value)
-      field.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await settle()
-  }
+      // The grid waits for SEARCH
+      await typeIntoField(readSheetSearchField(), 'z')
+      expect(readSearchSuggestions()).toEqual(['Zed'])
+      expect(readChampionTiles()).toEqual(['Vi', 'Viktor'])
 
-  function readField(): HTMLInputElement | null {
-    return document.querySelector<HTMLInputElement>('input[enterkeyhint="search"]')
-  }
-
-  function readSheetField(): HTMLInputElement | null {
-    return document.querySelector<HTMLInputElement>('[role="dialog"] input')
-  }
-
-  test.each(['en', 'es'])('in Swift Play filters as it is typed, and its sheet suggests over the same search (%s)', async (language) => {
-    await i18n.changeLanguage(language)
-    await render(Swift)
-    // Short for a small phone, but not its name
-    expect(readField()?.placeholder).toBe(i18n.t('lobby.quickPlay.searchSheet'))
-    expect(readField()?.getAttribute('aria-label')).toBe(i18n.t('lobby.quickPlay.search'))
-    await type(readField(), 'vi')
-    expect(readTiles()).toEqual(['Vi', 'Viktor'])
-
-    const opener = findButton(i18n.t('lobby.quickPlay.searchSuggestions'))
-
-    opener?.focus()
-    await click(i18n.t('lobby.quickPlay.searchSuggestions'))
-    expect(readSheetField()?.value).toBe('vi')
-    expect(readSuggestions()).toEqual(['Vi', 'Viktor'])
-
-    // The grid waits for SEARCH
-    await type(readSheetField(), 'z')
-    expect(readSuggestions()).toEqual(['Zed'])
-    expect(readTiles()).toEqual(['Vi', 'Viktor'])
-
-    await clickInSheet(i18n.t('lobby.quickPlay.searchSheet'))
-    await settle(600)
-    expect(readTiles()).toEqual(['Zed'])
-    expect(readField()?.value).toBe('z')
-    expect(readSheetField()).toBeNull()
-    expect(document.activeElement).toBe(opener)
-  })
+      await clickInSheet(i18n.t('lobby.quickPlay.searchSheet'))
+      await settle(600)
+      expect(readChampionTiles()).toEqual(['Zed'])
+      expect(readSearchField()?.value).toBe('z')
+      expect(readSheetSearchField()).toBeNull()
+      expect(document.activeElement).toBe(opener)
+    },
+  )
 
   test('goes over the keyboard as it opens on the search, once', async () => {
     const scrolled: (string | undefined)[] = []
 
     Object.assign(HTMLElement.prototype, {
       scrollIntoView(this: HTMLElement, { block }: ScrollIntoViewOptions) {
-        scrolled.push(this.querySelector('input') === readField() ? block : undefined)
+        scrolled.push(this.querySelector('input') === readSearchField() ? block : undefined)
       },
     })
 
-    function setHeight(height: number): void {
-      vi.stubGlobal('innerHeight', height)
-      globalThis.dispatchEvent(new Event('resize'))
-    }
-
     try {
       await render(Swift)
-      setHeight(277)
-      setHeight(640)
+      setWindowHeight(277)
+      setWindowHeight(640)
       expect(scrolled).toEqual([])
 
-      readField()?.focus()
-      setHeight(277)
+      readSearchField()?.focus()
+      setWindowHeight(277)
       expect(scrolled).toEqual(['start'])
 
       // Its suggestions bar, a letter: nothing pulls it back from where the player scrolls
-      setHeight(260)
-      await type(readField(), 'vi')
+      setWindowHeight(260)
+      await typeIntoField(readSearchField(), 'vi')
       expect(scrolled).toHaveLength(1)
-      setHeight(640)
-      setHeight(277)
+      setWindowHeight(640)
+      setWindowHeight(277)
       expect(scrolled).toHaveLength(2)
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
@@ -3564,29 +3952,28 @@ describe('the champion grid', () => {
     await render(Swift)
     await click('Search suggestions')
     await clickInSheet('Viktor')
-    expect(readTiles()).toEqual(['Viktor'])
+    expect(readChampionTiles()).toEqual(['Viktor'])
 
     await click('Search suggestions')
-    await type(readSheetField(), 'zzz')
+    await typeIntoField(readSheetSearchField(), 'zzz')
     expect(document.querySelector('[role="dialog"] [role="status"]')?.textContent).toBe('No champions match your search.')
-    await act(async () => {
-      document.querySelector<HTMLElement>('[role="dialog"] button[aria-label="Back"]')?.click()
-    })
+    document.querySelector<HTMLElement>('[role="dialog"] button[aria-label="Back"]')?.click()
+    flush()
     await settle()
-    expect(readTiles()).toEqual(['Viktor'])
+    expect(readChampionTiles()).toEqual(['Viktor'])
 
     await click('Search suggestions')
-    expect(readSheetField()?.value).toBe('Viktor')
-    await type(readSheetField(), '')
-    await act(async () => {
-      readSheetField()?.form?.requestSubmit()
-    })
+    expect(readSheetSearchField()?.value).toBe('Viktor')
+    await typeIntoField(readSheetSearchField(), '')
+    readSheetSearchField()?.form?.requestSubmit()
+    flush()
     await settle()
-    expect(readTiles()).toEqual(['Ahri', 'Vi', 'Viktor', 'Zed'])
+    expect(readChampionTiles()).toEqual(['Ahri', 'Vi', 'Viktor', 'Zed'])
   })
 
   test.each(['en', 'es'])('says there is no match only once the champions came (%s)', async (language) => {
     await i18n.changeLanguage(language)
+
     const path = LcuPaths.champions.queueChampionsMinimal(9, 480)
 
     transport.setState(
@@ -3595,19 +3982,22 @@ describe('the champion grid', () => {
         return { ...champion, ownership: { owned: true } }
       }),
     )
+
     transport.setState(LcuPaths.lobby.lobby, createSwiftLobby({}))
+
     const release = hold(`GET ${path}`)
 
     await openRoute(QuickPlayRouteComponent, '/connected/quick-play?option=0&part=champion&slot=first')
     await click(i18n.t('lobby.quickPlay.searchSuggestions'))
-    await type(readSheetField(), 'vi')
+    await typeIntoField(readSheetSearchField(), 'vi')
+
     const status = document.querySelector('[role="dialog"] [role="status"]')
 
     expect(status?.textContent).toBe('')
     await release()
     expect(status?.textContent).toBe('')
-    expect(readSuggestions()).toEqual(['Vi', 'Viktor'])
-    await type(readSheetField(), 'zzz')
+    expect(readSearchSuggestions()).toEqual(['Vi', 'Viktor'])
+    await typeIntoField(readSheetSearchField(), 'zzz')
     expect(status?.textContent).toBe(i18n.t('lobby.quickPlay.noChampions'))
   })
 
@@ -3618,10 +4008,10 @@ describe('the champion grid', () => {
     await i18n.changeLanguage(language)
     await render(Draft)
     expect(findButton(i18n.t('lobby.quickPlay.searchSuggestions'))).toBeUndefined()
-    expect(readField()?.placeholder).toBe(placeholder)
-    expect(readField()?.getAttribute('aria-label')).toBe(name)
-    await type(readField(), 'vi')
-    expect(readTiles()).toEqual(['Vi', 'Viktor'])
+    expect(readSearchField()?.placeholder).toBe(placeholder)
+    expect(readSearchField()?.getAttribute('aria-label')).toBe(name)
+    await typeIntoField(readSearchField(), 'vi')
+    expect(readChampionTiles()).toEqual(['Vi', 'Viktor'])
   })
 
   test.each([
@@ -3630,13 +4020,14 @@ describe('the champion grid', () => {
   ])('says it is in another order (%s), until it is cleared', async (order, name) => {
     await render(Swift)
     await click('Sort by')
-    await act(async () => {
-      const label = [...document.querySelectorAll('[role="dialog"] label')].find(({ textContent }) => {
-        return textContent === order
-      })
 
-      label?.querySelector<HTMLElement>('[role="radio"]')?.click()
-    })
+    queryRadios(document.querySelector('[role="dialog"]') ?? document)
+      .find((radio) => {
+        return readRadioLabel(radio) === order
+      })
+      ?.click()
+
+    flush()
     await clickInSheet('Apply')
     expect(findButton(name)).toBeDefined()
     expect(findButton('Sort by')).toBeUndefined()
@@ -3648,10 +4039,6 @@ describe('the champion grid', () => {
 })
 
 describe('the controls the toasts stay over', () => {
-  function readFoot(): string {
-    return document.documentElement.style.getPropertyValue('--toast-screen-foot')
-  }
-
   beforeEach(() => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(80)
   })
@@ -3662,43 +4049,46 @@ describe('the controls the toasts stay over', () => {
 
   test("are the lobby's, with IN QUEUE's while it rises over them", async () => {
     await openLobby(createLobby({ gameMode: 'ARAM', mapId: 12, queueId: 450 }))
-    expect(readFoot()).toBe('80px')
+    expect(readToastFoot()).toBe('80px')
     await emit(LcuPaths.matchmaking.search, { isCurrentlyInQueue: true, searchState: 'Searching' })
     await emit(LcuPaths.gameflow.phase, 'Matchmaking')
     expect(findButton('Quit')).toBeDefined()
-    expect(readFoot()).toBe('160px')
+    expect(readToastFoot()).toBe('160px')
   })
 
   test("are a custom game's", async () => {
     await openLobby(createCustomLobby())
-    expect(readFoot()).toBe('80px')
+    expect(readToastFoot()).toBe('80px')
   })
 
-  test.each<[string, () => React.ReactNode, object]>([
+  test.each<[string, () => JSX.Element, object]>([
     ['/connected/quick-play?option=0&part=rune&slot=first', QuickPlayRouteComponent, createSwiftLobby({})],
     ['/connected/select-position?slot=first', SelectPositionRouteComponent, createLobby({ showPositionSelector: true })],
   ])("are the picker's (%s)", async (url, Route, lobby) => {
     transport.setState(LcuPaths.lobby.lobby, lobby)
     await openRoute(Route, url)
     expect(findButton('Confirm')).toBeDefined()
-    expect(readFoot()).toBe('80px')
+    expect(readToastFoot()).toBe('80px')
   })
 })
 
 async function pressOption(name: string): Promise<void> {
-  const option = [...document.querySelectorAll<HTMLElement>('main button, main [role="radio"]')].find((element) => {
-    return [element.getAttribute('aria-label'), element.textContent, element.closest('label')?.textContent].some((label) => {
-      return label?.startsWith(name)
-    })
+  const option = [...document.querySelectorAll<HTMLElement>('main button, main input[type="radio"]')].find((element) => {
+    const label = element instanceof HTMLInputElement ? readRadioLabel(element) : undefined
+
+    return [element.getAttribute('aria-label'), element.textContent, label, element.closest('label')?.textContent].some(
+      (text) => {
+        return text?.startsWith(name)
+      },
+    )
   })
 
   if (!option) {
     throw new Error(`Nothing to pick: ${name}`)
   }
 
-  await act(async () => {
-    option.click()
-  })
+  option.click()
+  flush()
   await settle()
 }
 
@@ -3725,8 +4115,24 @@ const QUEUES_WITHOUT_SLOTS: [string, object][] = [
   ['a queue whose catalog says it has none', { gameMode: 'SWIFTPLAY', queueId: 900 }],
 ]
 const CATALOG = [
-  { category: 'PvP', description: 'A', gameMode: 'SWIFTPLAY', id: 900, mapId: 11, showPositionSelector: false, showQuickPlaySlotSelection: false },
-  { category: 'PvP', description: 'B', gameMode: 'BRAWL', id: 901, mapId: 11, showPositionSelector: true, showQuickPlaySlotSelection: true },
+  {
+    category: 'PvP',
+    description: 'A',
+    gameMode: 'SWIFTPLAY',
+    id: 900,
+    mapId: 11,
+    showPositionSelector: false,
+    showQuickPlaySlotSelection: false,
+  },
+  {
+    category: 'PvP',
+    description: 'B',
+    gameMode: 'BRAWL',
+    id: 901,
+    mapId: 11,
+    showPositionSelector: true,
+    showQuickPlaySlotSelection: true,
+  },
 ].map((queue) => {
   return { ...queue, queueAvailability: 'Available' }
 })
@@ -3746,7 +4152,9 @@ function testPicker(
   ])('once %s, it goes back to the lobby and writes nothing', async (_name, event) => {
     await open()
     await pick()
+
     const release = hold(`GET ${LcuPaths.lobby.lobby}`)
+
     await click('Confirm')
     await emit(...event)
     await release()
@@ -3768,6 +4176,7 @@ function testPicker(
     ['has them', 901, 1],
   ])('confirmed before the catalog came, which says the queue %s', async (_name, queueId, sent) => {
     const release = hold(`GET ${LcuPaths.gameQueues.queues}`)
+
     await open(create(queueId))
     await pick()
     await click('Confirm')
@@ -3792,22 +4201,20 @@ function testPicker(
     }
 
     async function loseAndConnect(): Promise<void> {
-      await act(async () => {
-        useRelayStore.getState().lose('pc')
-      })
-      await act(async () => {
-        useRelayStore.getState().setConnected()
-      })
+      useRelayStore.getState().lose('pc')
+      flush()
+      useRelayStore.getState().setConnected()
+      flush()
       await settle()
       expect(reads.get(queues)).toBe(2)
     }
 
-    test.each<[string, number, object, number | undefined, number]>([
-      ['says the queue has none', 900, {}, undefined, 0],
-      ['says the queue has them', 901, {}, undefined, 1],
-      ["still isn't there", 900, {}, 404, 1],
-      ['says less than the lobby itself', 900, FLAGS, undefined, 1],
-    ])('and it %s', async (_name, queueId, flags, status, sent) => {
+    test.each<{ flags: object; name: string; queueId: number; sent: number; status?: number }>([
+      { flags: {}, name: 'says the queue has none', queueId: 900, sent: 0 },
+      { flags: {}, name: 'says the queue has them', queueId: 901, sent: 1 },
+      { flags: {}, name: "still isn't there", queueId: 900, sent: 1, status: 404 },
+      { flags: FLAGS, name: 'says less than the lobby itself', queueId: 900, sent: 1 },
+    ])('and it $name', async ({ flags, queueId, sent, status }) => {
       await openWithoutCatalog(create(queueId, flags))
 
       if (status !== undefined) {
@@ -3831,6 +4238,7 @@ function testPicker(
       ["goes by the lobby's own word", FLAGS, 1],
     ])('and it fails, %s', async (_name, flags, sent) => {
       await openWithoutCatalog(create(901, flags))
+
       const { promise, reject } = Promise.withResolvers<void>()
 
       holds.set(`GET ${queues}`, promise)
@@ -3838,9 +4246,7 @@ function testPicker(
       await click('Confirm')
       expect(calls).toEqual([])
       holds.delete(`GET ${queues}`)
-      await act(async () => {
-        reject(new Error('timeout'))
-      })
+      reject(new Error('timeout'))
       await settle(100)
       expect(calls).toHaveLength(sent)
 
@@ -3855,11 +4261,11 @@ function testPicker(
 }
 
 describe.each([
-  ['spells', 'Exhaust', { spell2: 12 }, { spell1: 3, spell2: 12 }],
-  ['champion', 'Annie', { championId: 99 }, { championId: 1 }],
-  ['position', 'Jungle', { positionPreference: 'TOP' }, { positionPreference: 'JUNGLE' }],
-  ['rune', 'Mine', { championId: 99 }, { championId: 99, perks: expect.stringContaining('8010') }],
-])("a Swift Play option's %s, left open", (part, pick, change, saved) => {
+  { change: { spell2: 12 }, part: 'spells', pick: 'Exhaust', saved: { spell1: 3, spell2: 12 } },
+  { change: { championId: 99 }, part: 'champion', pick: 'Annie', saved: { championId: 1 } },
+  { change: { positionPreference: 'TOP' }, part: 'position', pick: 'Jungle', saved: { positionPreference: 'JUNGLE' } },
+  { change: { championId: 99 }, part: 'rune', pick: 'Mine', saved: { championId: 99, perks: expect.stringContaining('8010') } },
+])("a Swift Play option's $part, left open", ({ change, part, pick, saved }) => {
   const SLOTS = `PUT ${LcuPaths.lobby.localMemberPlayerSlots}`
   const FIRST = {
     championId: 103,
@@ -3879,19 +4285,40 @@ describe.each([
   async function open(lobby: object = createOptions()): Promise<void> {
     transport.setState(
       LcuPaths.assetServing.summonerSpells,
-      ([[4, 'Flash'], [14, 'Ignite'], [3, 'Exhaust'], [12, 'Teleport'], [7, 'Heal'], [11, 'Smite']] as const).map(([id, name]) => {
+      (
+        [
+          [4, 'Flash'],
+          [14, 'Ignite'],
+          [3, 'Exhaust'],
+          [12, 'Teleport'],
+          [7, 'Heal'],
+          [11, 'Smite'],
+        ] as const
+      ).map(([id, name]) => {
         return { gameModes: ['SWIFTPLAY'], iconPath: '', id, name, summonerLevel: 1 }
       }),
     )
+
     transport.setState(LcuPaths.perks.pages, [
-      { id: 7, isActive: true, isEditable: true, name: 'Mine', order: 0, primaryStyleId: 8000, selectedPerkIds: [8010], subStyleId: 8400 },
+      {
+        id: 7,
+        isActive: true,
+        isEditable: true,
+        name: 'Mine',
+        order: 0,
+        primaryStyleId: 8000,
+        selectedPerkIds: [8010],
+        subStyleId: 8400,
+      },
     ])
+
     ;[480, 900, 901].forEach((queueId) => {
       transport.setState(LcuPaths.champions.queueChampionsMinimal(9, queueId), [
         { id: 1, name: 'Annie', ownership: { owned: true } },
         { id: 99, name: 'Lux', ownership: { owned: true } },
       ])
     })
+
     transport.setState(LcuPaths.gameQueues.queues, CATALOG)
     transport.setState(LcuPaths.lobby.lobby, lobby)
     await openRoute(QuickPlayRouteComponent, `/connected/quick-play?option=0&part=${part}&slot=first`)
@@ -3937,7 +4364,11 @@ describe.each([
 
     await pressOption(pick)
     await click('Confirm')
-    expect(calls).toEqual([{ body: [expect.objectContaining({ ...change, ...saved }), expect.objectContaining(SECOND)], path: SLOTS }])
+
+    expect(calls).toEqual([
+      { body: [expect.objectContaining({ ...change, ...saved }), expect.objectContaining(SECOND)], path: SLOTS },
+    ])
+
     expect(readScreen()).toBe('/connected/lobby')
   })
 
@@ -3968,9 +4399,12 @@ describe.each([
   test('goes to the lobby after its own change, even if its event comes first', async () => {
     await open()
     await pressOption(pick)
+
     const release = hold(SLOTS)
+
     await click('Confirm')
     expect(calls).toHaveLength(1)
+
     const [{ body } = { body: null }] = calls
 
     await emit(LcuPaths.lobby.lobby, createSwiftLobby({ playerSlots: body }))
@@ -3986,7 +4420,9 @@ describe.each([
   ])('while the client answers, the lobby is %s', async (_name, me, sent) => {
     await open()
     await pressOption(pick)
+
     const release = hold(`GET ${LcuPaths.lobby.lobby}`)
+
     await click('Confirm')
     await emit(LcuPaths.lobby.lobby, createOptions({}, me))
     await release()
@@ -3997,6 +4433,7 @@ describe.each([
     test.each(QUEUES_WITHOUT_SLOTS)('to %s, it goes back to the lobby and writes nothing', async (_name, gameConfig) => {
       await open()
       await pressOption(pick)
+
       const lobby = createOptions()
 
       // Its options may well still be there
@@ -4040,43 +4477,37 @@ describe('a Swift Play save left on its way', () => {
     spell2: 14,
   }
   const SECOND = { ...FIRST, championId: 22, positionPreference: 'BOTTOM', skinId: 22_000 }
-  const PAGE_7 = createPage(7, 8010)
-  const PAGE_8 = createPage(8, 8005)
-
-  function createPage(id: number, keystone: number) {
-    return {
-      id,
-      isActive: true,
-      isEditable: true,
-      name: `Page ${id}`,
-      order: id,
-      primaryStyleId: 8000,
-      selectedPerkIds: [keystone],
-      subStyleId: 8400,
-    }
-  }
+  const PAGE_7 = createPerkPage(7, [8010])
+  const PAGE_8 = createPerkPage(8, [8005])
 
   function createOptions(first: object = {}, lobby: object = {}) {
     return { ...createSwiftLobby({ playerSlots: [{ ...FIRST, ...first }, SECOND] }), partyId: 'A', ...lobby }
   }
 
-  async function openPart(part: string, slot = 'first'): Promise<void> {
-    await goTo(`/connected/quick-play?option=0&part=${part}&slot=${slot}`)
-  }
-
   async function open(part: string): Promise<void> {
     transport.setState(
       LcuPaths.assetServing.summonerSpells,
-      ([[1, 'Cleanse'], [3, 'Exhaust'], [4, 'Flash'], [12, 'Teleport'], [14, 'Ignite']] as const).map(([id, name]) => {
+      (
+        [
+          [1, 'Cleanse'],
+          [3, 'Exhaust'],
+          [4, 'Flash'],
+          [12, 'Teleport'],
+          [14, 'Ignite'],
+        ] as const
+      ).map(([id, name]) => {
         return { gameModes: ['SWIFTPLAY'], iconPath: '', id, name, summonerLevel: 1 }
       }),
     )
+
     transport.setState(LcuPaths.perks.pages, [PAGE_7, PAGE_8])
+
     transport.setState(LcuPaths.champions.queueChampionsMinimal(9, 480), [
       { id: 1, name: 'Annie', ownership: { owned: true } },
       { id: 99, name: 'Lux', ownership: { owned: true } },
       { id: 103, name: 'Ahri', ownership: { owned: true } },
     ])
+
     transport.setState(LcuPaths.lobby.lobby, createOptions())
     await openRoute(QuickPlayRouteComponent, `/connected/quick-play?option=0&part=${part}&slot=first`)
   }
@@ -4085,6 +4516,7 @@ describe('a Swift Play save left on its way', () => {
   async function saveAndLeave(part: string, pick: string): Promise<() => Promise<void>> {
     await open(part)
     await pressOption(pick)
+
     const release = hold(SLOTS)
 
     await click('Confirm')
@@ -4096,13 +4528,7 @@ describe('a Swift Play save left on its way', () => {
 
   // The options the client was sent last, as it keeps them
   function createSent(lobby: object = {}) {
-    const [first] = calls.at(-1)?.body as [object]
-
-    return createOptions(first, lobby)
-  }
-
-  function readSent(): object | undefined {
-    return (calls.at(-1)?.body as [object] | undefined)?.[0]
+    return createOptions(readFirstSlot(calls.at(-1)?.body), lobby)
   }
 
   // How the client's own word of the save comes: its event before or after the answer, or only when asked again
@@ -4127,7 +4553,7 @@ describe('a Swift Play save left on its way', () => {
     test.each(['before', 'after'])("keeps D's new spell as F is saved, picked %s it", async (when) => {
       const release = await saveAndLeave('spells', 'Cleanse')
 
-      await openPart('spells', 'second')
+      await openQuickPlayPart('spells', 'second')
 
       if (when === 'before') {
         await pressOption('Exhaust')
@@ -4141,7 +4567,7 @@ describe('a Swift Play save left on its way', () => {
       await click('Confirm')
       await settle(100)
       expect(readCalls()).toEqual([SLOTS, SLOTS])
-      expect(readSent()).toMatchObject({ spell1: 1, spell2: 3 })
+      expect(readLastSentSlot()).toMatchObject({ spell1: 1, spell2: 3 })
     })
 
     test.each([
@@ -4152,7 +4578,7 @@ describe('a Swift Play save left on its way', () => {
     ])('leaves its %s as they are when nothing else is picked', async (part, pick) => {
       const release = await saveAndLeave(part, pick)
 
-      await openPart(part)
+      await openQuickPlayPart(part)
       await answer(release, order)
       await click('Confirm')
       await settle(100)
@@ -4163,7 +4589,7 @@ describe('a Swift Play save left on its way', () => {
     test('takes no runes picked for the champion it changes', async () => {
       const release = await saveAndLeave('champion', 'Annie')
 
-      await openPart('rune')
+      await openQuickPlayPart('rune')
       await pressOption('Page 8')
       await answer(release, order, createOptions({ championId: 1, skinId: 1000 }))
 
@@ -4178,13 +4604,18 @@ describe('a Swift Play save left on its way', () => {
     test('keeps the runes picked meanwhile for the same champion', async () => {
       const release = await saveAndLeave('position', 'Top')
 
-      await openPart('rune')
+      await openQuickPlayPart('rune')
       await pressOption('Page 8')
       await answer(release, order)
       await click('Confirm')
       await settle(100)
       expect(readCalls()).toEqual([SLOTS, SLOTS])
-      expect(readSent()).toMatchObject({ championId: 103, perks: expect.stringContaining('8005'), positionPreference: 'TOP' })
+
+      expect(readLastSentSlot()).toMatchObject({
+        championId: 103,
+        perks: expect.stringContaining('8005'),
+        positionPreference: 'TOP',
+      })
     })
   })
 
@@ -4195,7 +4626,7 @@ describe('a Swift Play save left on its way', () => {
     const release = await saveAndLeave('position', 'Top')
 
     await emit(LcuPaths.lobby.lobby, createSent())
-    await openPart('rune')
+    await openQuickPlayPart('rune')
     await pressOption('Page 8')
     await emit(LcuPaths.lobby.lobby, createOptions(first, lobby))
     await release()
@@ -4209,7 +4640,7 @@ describe('a Swift Play save left on its way', () => {
     const release = await saveAndLeave('spells', 'Cleanse')
 
     replies.set(SLOTS, 500)
-    await openPart('spells', 'second')
+    await openQuickPlayPart('spells', 'second')
     await pressOption('Exhaust')
     await release()
     await settle(100)
@@ -4217,13 +4648,13 @@ describe('a Swift Play save left on its way', () => {
     replies.clear()
     await click('Confirm')
     await settle(100)
-    expect(readSent()).toMatchObject({ spell1: 4, spell2: 3 })
+    expect(readLastSentSlot()).toMatchObject({ spell1: 4, spell2: 3 })
   })
 
   test('never leaves the same spell on both keys', async () => {
     const release = await saveAndLeave('spells', 'Cleanse')
 
-    await openPart('spells', 'second')
+    await openQuickPlayPart('spells', 'second')
     await pressOption('Cleanse')
     await answer(release, 'asked again')
     await click('Confirm')
@@ -4232,44 +4663,46 @@ describe('a Swift Play save left on its way', () => {
   })
 })
 
+async function openPositionPicker(lobby: object = createDraftLobby()): Promise<void> {
+  transport.setState(LcuPaths.gameQueues.queues, CATALOG)
+  transport.setState(LcuPaths.lobby.lobby, lobby)
+  transport.mockGameflowPhase('Lobby')
+  await openRoute(SelectPositionRouteComponent, '/connected/select-position?slot=first')
+  await pressOption('Top')
+  await pressOption('Middle')
+}
+
 describe('the positions, left open', () => {
   const ROLES = `PUT ${LcuPaths.lobby.localMemberPositionPreferences}`
 
-  function createDraft(me: object = {}, gameConfig: object = {}) {
-    return { ...createLobby(gameConfig, { me }), partyId: 'A' }
-  }
-
-  async function open(lobby: object = createDraft()): Promise<void> {
-    transport.setState(LcuPaths.gameQueues.queues, CATALOG)
-    transport.setState(LcuPaths.lobby.lobby, lobby)
-    transport.mockGameflowPhase('Lobby')
-    await openRoute(SelectPositionRouteComponent, '/connected/select-position?slot=first')
-    await pressOption('Top')
-    await pressOption('Middle')
-  }
-
   testPicker(
-    open,
+    openPositionPicker,
     async () => {},
     (queueId, flags) => {
-      return createDraft({}, { queueId, ...flags })
+      return createDraftLobby({}, { queueId, ...flags })
     },
   )
 
   test('are saved, and it goes to the lobby even if their event comes first', async () => {
-    await open()
+    await openPositionPicker()
+
     const release = hold(ROLES)
+
     await click('Confirm')
-    expect(calls).toEqual([{ body: expect.objectContaining({ firstPreference: 'TOP', secondPreference: 'MIDDLE' }), path: ROLES }])
-    await emit(LcuPaths.lobby.lobby, createDraft({ firstPositionPreference: 'TOP', secondPositionPreference: 'MIDDLE' }))
+
+    expect(calls).toEqual([
+      { body: expect.objectContaining({ firstPreference: 'TOP', secondPreference: 'MIDDLE' }), path: ROLES },
+    ])
+
+    await emit(LcuPaths.lobby.lobby, createDraftLobby({ firstPositionPreference: 'TOP', secondPositionPreference: 'MIDDLE' }))
     await release()
     expect(readScreen()).toBe('/connected/lobby')
     expect(calls).toHaveLength(1)
   })
 
   test.each(HOW)('are not over ones changed from the PC, heard of %s', async (how) => {
-    await open()
-    await changeFromPc(createDraft({ firstPositionPreference: 'BOTTOM', secondPositionPreference: 'UTILITY' }), how)
+    await openPositionPicker()
+    await changeFromPc(createDraftLobby({ firstPositionPreference: 'BOTTOM', secondPositionPreference: 'UTILITY' }), how)
 
     if (how === 'when asked again') {
       await click('Confirm')
@@ -4280,7 +4713,10 @@ describe('the positions, left open', () => {
 
     await pressOption('Jungle')
     await click('Confirm')
-    expect(calls).toEqual([{ body: expect.objectContaining({ firstPreference: 'JUNGLE', secondPreference: 'UTILITY' }), path: ROLES }])
+
+    expect(calls).toEqual([
+      { body: expect.objectContaining({ firstPreference: 'JUNGLE', secondPreference: 'UTILITY' }), path: ROLES },
+    ])
   })
 
   describe.each(HOW)('with the queue changed from the PC, heard of %s', (how) => {
@@ -4290,8 +4726,8 @@ describe('the positions, left open', () => {
       ['Swift Play', { gameMode: 'SWIFTPLAY', queueId: 480, showQuickPlaySlotSelection: true }],
       ['a queue whose catalog says it has none', { gameMode: 'CLASSIC', queueId: 900 }],
     ])('to %s, it goes back to the lobby and writes nothing', async (_name, gameConfig) => {
-      await open()
-      await changeFromPc(createDraft({}, gameConfig), how)
+      await openPositionPicker()
+      await changeFromPc(createDraftLobby({}, gameConfig), how)
 
       if (how === 'when asked again') {
         await click('Confirm')
@@ -4306,8 +4742,8 @@ describe('the positions, left open', () => {
       ['Nexus Blitz', { gameMode: 'NEXUSBLITZ', queueId: 1300, showPositionSelector: true }],
       ['a queue whose catalog asks for them', { gameMode: 'BRAWL', queueId: 901 }],
     ])('to %s, it stays, and asks for them again', async (_name, gameConfig) => {
-      await open()
-      await changeFromPc(createDraft({}, gameConfig), how)
+      await openPositionPicker()
+      await changeFromPc(createDraftLobby({}, gameConfig), how)
 
       if (how === 'when asked again') {
         await click('Confirm')
@@ -4324,7 +4760,8 @@ describe('the positions, left open', () => {
   })
 
   test('are not left for later with the phone offline, nor sent over a search once back', async () => {
-    await open()
+    await openPositionPicker()
+
     const release = hold(`GET ${LcuPaths.lobby.lobby} #${(reads.get(LcuPaths.lobby.lobby) ?? 0) + 1}`)
 
     try {
@@ -4334,9 +4771,8 @@ describe('the positions, left open', () => {
       await settle(100)
       expect(readCalls()).toEqual([ROLES])
     } finally {
-      await act(async () => {
-        onlineManager.setOnline(true)
-      })
+      onlineManager.setOnline(true)
+      flush()
     }
 
     await settle(100)
@@ -4344,7 +4780,7 @@ describe('the positions, left open', () => {
   })
 
   test('champ select has its own way out', async () => {
-    await open()
+    await openPositionPicker()
     await emit(LcuPaths.gameflow.phase, 'ChampSelect')
     await emit(LcuPaths.lobby.lobby, null, 404)
     expect(readScreen()).not.toBe('/connected/lobby')
@@ -4352,56 +4788,32 @@ describe('the positions, left open', () => {
 })
 
 describe('over the real transport, whose first read of what it observes comes late', () => {
-  function connectRealTransport(): void {
-    const client = new MockRelayClient()
-    const { emitUpdate, request } = transport
-
-    client.send = async (payload) => {
-      const [opcode, id, path, method, body] = JSON.parse(payload)
-
-      if (opcode === MobileOpcode.REQUEST) {
-        void request(path, method, body).then(({ content, status }) => {
-          client.emitData([MobileOpcode.RESPONSE, id, status, content])
-        })
-      }
-    }
-    transport.emitUpdate = (path, content, status = 200) => {
-      emitUpdate(path, content, status)
-      client.emitData([MobileOpcode.UPDATE, path, status, content])
-    }
-    realTransport = new LcuTransport(client)
-  }
-
   const PARTY = { partyId: 'A' }
   const CUSTOM = { ...createCustomLobby(), ...PARTY }
   const SWIFT = createSwiftLobby({ isLeader: true })
   const SWIFT_LOBBY = { ...SWIFT, members: [SWIFT.localMember, { ...FRIEND, memberData: { isPlayerReady: 'true' } }], ...PARTY }
   const PENALTY = { errors: [{ errorType: 'QUEUE_DODGER', penaltyTimeRemaining: 90 }], searchState: 'Canceled' }
-  const PAGE = { id: 7, isActive: true, isEditable: true, name: 'Mine', order: 0, primaryStyleId: 8000, selectedPerkIds: [8010], subStyleId: 8400 }
+  const PAGE = {
+    id: 7,
+    isActive: true,
+    isEditable: true,
+    name: 'Mine',
+    order: 0,
+    primaryStyleId: 8000,
+    selectedPerkIds: [8010],
+    subStyleId: 8400,
+  }
   const SLOTS = `PUT ${LcuPaths.lobby.localMemberPlayerSlots}`
-  const RUNES_SENT = [`PUT ${LcuPaths.perks.page(7)}`, `PUT ${LcuPaths.perks.currentPage}`, `PATCH ${LcuPaths.champSelect.mySelection}`]
-
-  function createSession(championId: number) {
-    return {
-      actions: [],
-      benchEnabled: true,
-      gameId: 1,
-      localPlayerCellId: 0,
-      myTeam: [{ assignedPosition: '', cellId: 0, championId, summonerId: 9 }],
-      queueId: 450,
-      theirTeam: [],
-      timer: { adjustedTimeLeftInPhase: 30_000, phase: 'FINALIZATION', totalTimeInPhase: 30_000 },
-    }
-  }
-
-  function createGameflow(suppressRunesMasteriesPerks: boolean) {
-    return { gameData: { gameId: 1, queue: { id: 450 } }, map: { id: 12, properties: { suppressRunesMasteriesPerks } } }
-  }
+  const RUNES_SENT = [
+    `PUT ${LcuPaths.perks.page(7)}`,
+    `PUT ${LcuPaths.perks.currentPage}`,
+    `PATCH ${LcuPaths.champSelect.mySelection}`,
+  ]
 
   const mounts = ['panel', 'concurrent', 'layout first'] as const
 
   async function openRunes(mount: (typeof mounts)[number] = 'panel'): Promise<void> {
-    function renderScreen(Screen: () => React.ReactNode) {
+    function renderScreen(Screen: () => JSX.Element) {
       if (mount === 'panel') {
         return render(Screen)
       }
@@ -4415,7 +4827,9 @@ describe('over the real transport, whose first read of what it observes comes la
           <>
             <TurnNotifications />
 
-            {mount === 'concurrent' || phase === 'ChampSelect' ? <Screen /> : null}
+            <Show when={mount === 'concurrent' || phase() === 'ChampSelect'}>
+              <Screen />
+            </Show>
           </>
         )
       }, '/connected/champ-select')
@@ -4423,14 +4837,23 @@ describe('over the real transport, whose first read of what it observes comes la
 
     transport.setState(LcuPaths.perks.pages, [PAGE])
     transport.setState(LcuPaths.perks.currentPage, PAGE)
-    transport.setState(LcuPaths.champSelect.session, createSession(103))
-    transport.setState(LcuPaths.gameflow.session, createGameflow(false))
+    transport.setState(LcuPaths.champSelect.session, createChampSelectSession({ championId: 103 }))
+    transport.setState(LcuPaths.gameflow.session, createAramGameflow(false))
+
     transport.setState(RUNES, [
-      { keystone: { id: 8010 }, perks: [{ id: 8010 }], primaryPerkStyleId: 8000, secondaryPerkStyleId: 8400, summonerSpellIds: [4, 32] },
+      {
+        keystone: { id: 8010 },
+        perks: [{ id: 8010 }],
+        primaryPerkStyleId: 8000,
+        secondaryPerkStyleId: 8400,
+        summonerSpellIds: [4, 32],
+      },
     ])
 
     await renderScreen(() => {
-      return <RunesPanel actionSlot={null} champSelect={useChampSelect()} />
+      const champSelect = useChampSelect()
+
+      return <RunesPanel actionSlot={null} champSelect={champSelect} />
     })
 
     await click('Recommender')
@@ -4452,7 +4875,7 @@ describe('over the real transport, whose first read of what it observes comes la
       const version = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0
       const releasePrivate = when === 'during' ? hold(`GET ${path} #3`) : undefined
 
-      transport.setState(path, { ...createSession(103), queueId: 2400 })
+      transport.setState(path, { ...createChampSelectSession({ championId: 103 }), queueId: 2400 })
       await clickInSheet('Confirm')
       expect(reads.get(path)).toBe(3)
 
@@ -4472,7 +4895,7 @@ describe('over the real transport, whose first read of what it observes comes la
 
       expect(queryClient.getQueryState(queryKey)?.dataUpdateCount).toBe(version + 1)
       expect(reads.get(path)).toBe(3)
-      await emit(path, createSession(103))
+      await emit(path, createChampSelectSession({ championId: 103 }))
       expect(queryClient.getQueryData(queryKey)).toMatchObject({ queueId: 450 })
       expect(document.querySelector('[aria-label="Edit Mine"]')).not.toBeNull()
       expect(readCalls()).toEqual([])
@@ -4488,28 +4911,16 @@ describe('over the real transport, whose first read of what it observes comes la
 
     await openRunes()
     expect(reads.get(path)).toBe(2)
-    transport.setState(path, createGameflow(true))
+    transport.setState(path, createAramGameflow(true))
     await clickInSheet('Confirm')
     expect(reads.get(path)).toBe(3)
     expect(queryClient.getQueryData(queryKey)).toMatchObject({ map: { suppressesRunes: true } })
     await release()
     expect(queryClient.getQueryData(queryKey)).toMatchObject({ map: { suppressesRunes: true } })
     expect(readCalls()).toEqual([])
-    await emit(path, createGameflow(false))
+    await emit(path, createAramGameflow(false))
     expect(queryClient.getQueryData(queryKey)).toMatchObject({ map: { suppressesRunes: false } })
   })
-
-  async function pickBraum(): Promise<void> {
-    await click('Invite Player')
-    await act(async () => {
-      ;[...document.querySelectorAll<HTMLElement>('[role="dialog"] button, [role="dialog"] [role="checkbox"]')]
-        .find((element) => {
-          return (element.getAttribute('aria-label') ?? element.closest('label')?.textContent ?? element.textContent)?.includes('Braum')
-        })
-        ?.click()
-    })
-    await settle()
-  }
 
   interface Flow {
     // Another of what's read: nothing may be written on it
@@ -4571,15 +4982,16 @@ describe('over the real transport, whose first read of what it observes comes la
         transport.setState(LcuPaths.social.friends, [
           { availability: 'chat', gameName: 'Braum', gameTag: 'LAN', id: 'braum@pvp', puuid: 'braum', summonerId: 2 },
         ])
+
         transport.setState(LcuPaths.lobby.invitations, [])
         await openLobby(CUSTOM)
-        await pickBraum()
+        await pickBraumFromInviteSheet()
       },
       path: LcuPaths.lobby.lobby,
       press: () => {
         return click('Send invites')
       },
-      reopen: pickBraum,
+      reopen: pickBraumFromInviteSheet,
       sent: [`POST ${LcuPaths.lobby.invitations}`],
     },
     {
@@ -4596,7 +5008,13 @@ describe('over the real transport, whose first read of what it observes comes la
       },
       sent: [SLOTS],
     },
-    { ...SEARCH_FLOW, changed: { ...SWIFT_LOBBY, partyId: 'B' }, name: 'a search, in another lobby', path: LcuPaths.lobby.lobby, readLast: 4 },
+    {
+      ...SEARCH_FLOW,
+      changed: { ...SWIFT_LOBBY, partyId: 'B' },
+      name: 'a search, in another lobby',
+      path: LcuPaths.lobby.lobby,
+      readLast: 4,
+    },
     {
       ...SEARCH_FLOW,
       changed: { ...SWIFT_LOBBY, canStartActivity: false },
@@ -4604,83 +5022,101 @@ describe('over the real transport, whose first read of what it observes comes la
       path: LcuPaths.lobby.lobby,
       readLast: 4,
     },
-    { ...SEARCH_FLOW, changed: PENALTY, name: 'a search, after a penalty', read: 3, path: LcuPaths.matchmaking.search },
-    { ...RUNES_FLOW, changed: createSession(22), name: 'a rune page, for another champion', path: LcuPaths.champSelect.session },
-    { ...RUNES_FLOW, changed: createGameflow(true), name: 'a rune page, once the map hides runes', path: LcuPaths.gameflow.session },
+    { ...SEARCH_FLOW, changed: PENALTY, name: 'a search, after a penalty', path: LcuPaths.matchmaking.search, read: 3 },
+    {
+      ...RUNES_FLOW,
+      changed: createChampSelectSession({ championId: 22 }),
+      name: 'a rune page, for another champion',
+      path: LcuPaths.champSelect.session,
+    },
+    {
+      ...RUNES_FLOW,
+      changed: createAramGameflow(true),
+      name: 'a rune page, once the map hides runes',
+      path: LcuPaths.gameflow.session,
+    },
   ]
 
-  describe.each(FLOWS)('$name', ({ changed, open, path, press, read = 2, reopen = async () => {}, readLast = read + 1, sent, sentFirst = [] }) => {
-    // Resolves with what lets the first read of the observer go
-    async function openHeld(): Promise<() => Promise<void>> {
-      connectRealTransport()
-      const release = hold(`GET ${path} #${read}`)
-      await open()
-      expect(reads.get(path)).toBe(read)
+  describe.each(FLOWS)(
+    '$name',
+    ({ changed, open, path, press, read = 2, reopen = async () => {}, readLast = read + 1, sent, sentFirst = [] }) => {
+      // Resolves with what lets the first read of the observer go
+      async function openHeld(): Promise<() => Promise<void>> {
+        connectRealTransport()
 
-      return release
-    }
+        const release = hold(`GET ${path} #${read}`)
 
-    // Nobody says whether the answer or the event is the newer one
-    async function readOriginal(): Promise<object> {
-      const { content } = await transport.request(path)
+        await open()
+        expect(reads.get(path)).toBe(read)
 
-      reads.set(path, read)
-
-      return { ...(content as object) }
-    }
-
-    test.each([...HOW, 'by an answer its event contradicts'])('nothing is written on it, heard of %s', async (how) => {
-      const releaseFirst = await openHeld()
-      const original = await readOriginal()
-      const releaseLast = hold(`GET ${path} #${readLast}`)
-
-      if (how !== 'by its event') {
-        transport.setState(path, changed)
+        return release
       }
 
-      await press()
-      expect(reads.get(path)).toBe(readLast)
-      expect(readCalls()).toEqual(sentFirst)
+      // Nobody says whether the answer or the event is the newer one
+      async function readOriginal(): Promise<Record<string, unknown>> {
+        const { content } = await transport.request(path)
 
-      if (how !== 'when asked again') {
-        await emit(path, how === 'by its event' ? changed : original)
+        reads.set(path, read)
+
+        return isRecord(content) ? { ...content } : {}
       }
 
-      await releaseFirst()
-      await releaseLast()
-      expect(readCalls()).toEqual(sentFirst)
+      test.each([...HOW, 'by an answer its event contradicts'])('nothing is written on it, heard of %s', async (how) => {
+        const releaseFirst = await openHeld()
+        const original = await readOriginal()
+        const releaseLast = hold(`GET ${path} #${readLast}`)
 
-      // The client is back to what it was, so another try goes through
-      if (how === 'by an answer its event contradicts') {
-        await settle(300)
-        await reopen()
+        if (how !== 'by its event') {
+          transport.setState(path, changed)
+        }
+
         await press()
-        await settle(300)
-        expect(readCalls()).toEqual([...sentFirst, ...sent])
-      }
-    })
+        expect(reads.get(path)).toBe(readLast)
+        expect(readCalls()).toEqual(sentFirst)
 
-    test.each(['while it is asked again', 'before', 'never'])('goes through when nothing changed, with that read %s', async (when) => {
-      const releaseFirst = await openHeld()
-      const original = await readOriginal()
+        if (how !== 'when asked again') {
+          await emit(path, how === 'by its event' ? changed : original)
+        }
 
-      if (when === 'before') {
         await releaseFirst()
-      }
+        await releaseLast()
+        expect(readCalls()).toEqual(sentFirst)
 
-      const releaseLast = hold(`GET ${path} #${readLast}`)
+        // The client is back to what it was, so another try goes through
+        if (how === 'by an answer its event contradicts') {
+          await settle(300)
+          await reopen()
+          await press()
+          await settle(300)
+          expect(readCalls()).toEqual([...sentFirst, ...sent])
+        }
+      })
 
-      await press()
-      expect(readCalls()).toEqual(sentFirst)
+      test.each(['while it is asked again', 'before', 'never'])(
+        'goes through when nothing changed, with that read %s',
+        async (when) => {
+          const releaseFirst = await openHeld()
+          const original = await readOriginal()
 
-      if (when === 'while it is asked again') {
-        await releaseFirst()
-        // Something else changed, which is no matter of this
-        await emit(path, { ...original, partyType: 'open' })
-      }
+          if (when === 'before') {
+            await releaseFirst()
+          }
 
-      await releaseLast()
-      expect(readCalls()).toEqual(sent)
-    })
-  })
+          const releaseLast = hold(`GET ${path} #${readLast}`)
+
+          await press()
+          expect(readCalls()).toEqual(sentFirst)
+
+          if (when === 'while it is asked again') {
+            await releaseFirst()
+            // Something else changed, which is no matter of this
+            await emit(path, { ...original, partyType: 'open' })
+          }
+
+          await releaseLast()
+          expect(readCalls()).toEqual(sent)
+        },
+      )
+    },
+  )
 })

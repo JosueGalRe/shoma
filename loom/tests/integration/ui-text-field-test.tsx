@@ -1,42 +1,36 @@
-import { act } from 'react'
+import { flush } from 'solid-js'
 
 import { TextField } from '@shoma/ui/text-field'
-import { createRoot } from 'react-dom/client'
+import { cleanup, fireEvent, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { TextFieldProps } from '@shoma/ui/text-field'
 
-let root: ReturnType<typeof createRoot> | null = null
-
 function renderField(fieldProps: TextFieldProps) {
-  const container = document.createElement('div')
-
-  document.body.append(container)
-  root = createRoot(container)
-  act(() => {
-    root?.render(<TextField {...fieldProps} />)
+  const view = render(() => {
+    return <TextField {...fieldProps} />
   })
-
-  const input = container.querySelector('input')
+  const input = view.container.querySelector('input')
 
   if (!input) {
     throw new Error('TextField did not render an <input>')
   }
 
-  return { container, input }
+  return { container: view.container, input }
 }
 
 afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-  root = null
-  document.body.replaceChildren()
+  cleanup()
 })
 
 describe('@shoma/ui TextField', () => {
   it('labels the input and describes it with the error', () => {
-    const { input } = renderField({ error: 'Name taken', label: 'Game name', onValueChange: () => {}, value: 'Sol' })
+    const { input } = renderField({
+      error: 'Name taken',
+      label: 'Game name',
+      onValueChange: () => {},
+      value: 'Sol',
+    })
 
     expect(input.labels?.[0]?.textContent).toBe('Game name')
     expect(input.getAttribute('aria-invalid')).toBe('true')
@@ -51,15 +45,24 @@ describe('@shoma/ui TextField', () => {
     const { container, input } = renderField({ clearLabel: 'Clear', label: 'Search', onValueChange, value: 'Vi' })
     const clear = container.querySelector<HTMLButtonElement>('button[aria-label="Clear"]')
 
-    act(() => {
-      clear?.click()
-    })
+    if (!clear) {
+      throw new Error('TextField did not render the clear button')
+    }
+
+    fireEvent.click(clear)
+    flush()
+
     expect(onValueChange).toHaveBeenCalledWith('')
     expect(document.activeElement).toBe(input)
   })
 
   it('hides the clear button while empty', () => {
-    const { container } = renderField({ clearLabel: 'Clear', label: 'Search', onValueChange: () => {}, value: '' })
+    const { container } = renderField({
+      clearLabel: 'Clear',
+      label: 'Search',
+      onValueChange: () => {},
+      value: '',
+    })
 
     expect(container.querySelector('button')).toBeNull()
   })

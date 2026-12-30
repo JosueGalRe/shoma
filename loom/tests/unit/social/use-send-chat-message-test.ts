@@ -1,7 +1,6 @@
-import React, { act } from 'react'
+import { createRoot } from 'solid-js'
 
 import { LcuHttpMethod, LcuPaths } from '@shoma/protocol-contract'
-import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 interface SendChatMessageVariables {
@@ -25,53 +24,62 @@ interface LcuTransport {
   request: (path: string, method: string, body: unknown) => Promise<SendChatMessageResult>
 }
 
-let invalidateQueriesMock = vi.fn(async (_options: { queryKey: readonly unknown[] }) => {return undefined})
-let requestMock = vi.fn(async (): Promise<SendChatMessageResult> => {return { status: 200 }})
+let invalidateQueriesMock = vi.fn(async (_options: { queryKey: readonly unknown[] }) => {
+  return undefined
+})
+let requestMock = vi.fn(async (): Promise<SendChatMessageResult> => {
+  return { status: 200 }
+})
 let transport: LcuTransport | null = { request: requestMock }
-let container: HTMLDivElement | null = null
-let root: ReturnType<typeof createRoot> | null = null
+let disposeRoot: (() => void) | null = null
 
-const useMutationMock = vi.fn((options: MutationOptions) => {return {
-  mutateAsync: async (variables: SendChatMessageVariables) => {
-    try {
-      const result = await options.mutationFn(variables)
+const useMutationMock = vi.fn((getOptions: () => MutationOptions) => {
+  return {
+    mutate: async (variables: SendChatMessageVariables) => {
+      const options = getOptions()
 
-      await options.onSuccess?.(result, variables, undefined)
+      try {
+        const result = await options.mutationFn(variables)
 
-      return result
-    } catch (error) {
-      options.onError?.(error, variables, undefined)
-      throw error
-    }
-  },
-}})
+        await options.onSuccess?.(result, variables, undefined)
 
-const queryOptionsMock = vi.fn((options: unknown) => {return options})
-const useQueryMock = vi.fn(() => {return {
-  data: undefined,
-}})
+        return result
+      } catch (error) {
+        options.onError?.(error, variables, undefined)
+        throw error
+      }
+    },
+  }
+})
 
-const useQueryClientMock = vi.fn(() => {return {
-  invalidateQueries: invalidateQueriesMock,
-}})
+const queryOptionsMock = vi.fn((options: unknown) => {
+  return options
+})
+const useQueryMock = vi.fn(() => {
+  return {
+    data: undefined,
+  }
+})
 
-const useSharedLCUTransportMock = vi.fn(() => {return transport})
+const useQueryClientMock = vi.fn(() => {
+  return {
+    invalidateQueries: invalidateQueriesMock,
+  }
+})
+
+const useSharedLCUTransportMock = vi.fn(() => {
+  return () => {
+    return transport
+  }
+})
 
 function renderHookResult() {
   let result: ReturnType<typeof useSendChatMessage> | undefined
 
-  function TestComponent() {
+  disposeRoot = createRoot((dispose) => {
     result = useSendChatMessage()
 
-    return null
-  }
-
-  container = document.createElement('div')
-  document.body.appendChild(container)
-  root = createRoot(container)
-
-  act(() => {
-    root?.render(React.createElement(TestComponent))
+    return dispose
   })
 
   if (!result) {
@@ -82,33 +90,44 @@ function renderHookResult() {
 }
 
 function cleanupHarness() {
-  act(() => {
-    root?.unmount()
-  })
-
-  root = null
-  container?.remove()
-  container = null
+  disposeRoot?.()
+  disposeRoot = null
 }
 
-vi.mock('@tanstack/react-query', () => {return {
-  queryOptions: queryOptionsMock,
-  useMutation: useMutationMock,
-  useQuery: useQueryMock,
-  useQueryClient: useQueryClientMock,
-}})
+vi.mock('@tanstack/solid-query', () => {
+  return {
+    queryOptions: queryOptionsMock,
+    useQueryClient: useQueryClientMock,
+  }
+})
 
-vi.mock('../../../src/core/relay/use-relay-state', () => {return {
-  useSharedLCUTransport: useSharedLCUTransportMock,
-}})
+vi.mock('@/core/query', () => {
+  return {
+    useMutation: useMutationMock,
+    useQuery: useQueryMock,
+  }
+})
+
+vi.mock('../../../src/core/relay/use-relay-state', () => {
+  return {
+    useSharedLCUTransport: useSharedLCUTransportMock,
+  }
+})
 
 const { useAccountStore } = await import('../../../src/core/state/account-store')
 const { useSendChatMessage } = await import('../../../src/features/social/hooks/use-send-chat-message')
 
 function resetHarness() {
   useAccountStore.setState({ puuid: 'me' })
-  invalidateQueriesMock = vi.fn(async (_options: { queryKey: readonly unknown[] }) => {return undefined})
-  requestMock = vi.fn(async (): Promise<SendChatMessageResult> => {return { status: 200 }})
+
+  invalidateQueriesMock = vi.fn(async (_options: { queryKey: readonly unknown[] }) => {
+    return undefined
+  })
+
+  requestMock = vi.fn(async (): Promise<SendChatMessageResult> => {
+    return { status: 200 }
+  })
+
   transport = { request: requestMock }
 }
 
@@ -123,7 +142,7 @@ describe('useSendChatMessage', () => {
     const mutation = renderHookResult()
     const variables = { account: 'me', body: 'hello world', conversationId: 'conv-1' }
 
-    await expect(mutation.mutateAsync(variables)).resolves.toEqual({ status: 200 })
+    await expect(mutation.mutate(variables)).resolves.toEqual({ status: 200 })
 
     expect(requestMock).toHaveBeenCalledWith(LcuPaths.social.conversationMessages('conv-1'), LcuHttpMethod.POST, {
       body: 'hello world',
@@ -137,12 +156,18 @@ describe('useSendChatMessage', () => {
 
   test('surfaces a non-2xx transport response as an error', async () => {
     resetHarness()
-    requestMock = vi.fn(async (): Promise<SendChatMessageResult> => {return { status: 500 }})
+
+    requestMock = vi.fn(async (): Promise<SendChatMessageResult> => {
+      return { status: 500 }
+    })
+
     transport = { request: requestMock }
 
     const mutation = renderHookResult()
 
-    await expect(mutation.mutateAsync({ account: 'me', body: 'oops', conversationId: 'conv-2' })).rejects.toThrow('LCU send failed (500)')
+    await expect(mutation.mutate({ account: 'me', body: 'oops', conversationId: 'conv-2' })).rejects.toThrow(
+      'LCU send failed (500)',
+    )
   })
 
   test("opens a friend's conversation before their first message", async () => {
@@ -150,7 +175,7 @@ describe('useSendChatMessage', () => {
 
     const mutation = renderHookResult()
 
-    await mutation.mutateAsync({ account: 'me', body: 'una?', conversationId: 'friend@la1', isNew: true })
+    await mutation.mutate({ account: 'me', body: 'una?', conversationId: 'friend@la1', isNew: true })
 
     expect(requestMock.mock.calls).toEqual([
       [LcuPaths.social.conversations, LcuHttpMethod.POST, { id: 'friend@la1', type: 'chat' }],
@@ -164,6 +189,8 @@ describe('useSendChatMessage', () => {
 
     const mutation = renderHookResult()
 
-    await expect(mutation.mutateAsync({ account: 'me', body: 'missing transport', conversationId: 'conv-3' })).rejects.toThrow('No transport')
+    await expect(mutation.mutate({ account: 'me', body: 'missing transport', conversationId: 'conv-3' })).rejects.toThrow(
+      'No transport',
+    )
   })
 })

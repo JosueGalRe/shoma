@@ -1,32 +1,24 @@
-import { act } from 'react'
+import { flush } from 'solid-js'
 
 import { Modal } from '@shoma/ui/modal'
-import { createRoot } from 'react-dom/client'
+import { cleanup, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it } from 'vitest'
 
-let root: ReturnType<typeof createRoot> | null = null
-
 afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-  root = null
-  document.body.replaceChildren()
+  cleanup()
 })
 
 describe('@shoma/ui Modal', () => {
   it('is an alert dialog named by its title', () => {
-    const container = document.createElement('div')
-
-    document.body.append(container)
-    root = createRoot(container)
-    act(() => {
-      root?.render(
+    render(() => {
+      return (
         <Modal open title="Swap for Camille?" onOpenChange={() => {}}>
           <button type="button">Accept</button>
-        </Modal>,
+        </Modal>
       )
     })
+
+    flush()
 
     const dialog = document.querySelector('[role="alertdialog"]')
     const labelledBy = dialog?.getAttribute('aria-labelledby') ?? ''

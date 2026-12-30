@@ -1,8 +1,8 @@
-import { act } from 'react'
+import { render } from '@solidjs/web'
+import { flush } from 'solid-js'
 
 import { LcuHttpMethod, LcuPaths, MobileOpcode } from '@shoma/protocol-contract'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createRoot, type Root } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
@@ -10,9 +10,10 @@ import { LcuTransport } from '@/core/relay/lcu-transport'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { RelayClientContext } from '@/core/relay/relay-client-context'
 import { useRelayStore } from '@/core/state/relay-store'
+import { initialUiStoreState, useUiStore } from '@/core/state/ui-store'
 import { ConnectionLostModal } from '@/features/connect/components/connection-lost-modal'
 import { ReadyCheckOverlay } from '@/features/ready-check/components/ready-check-overlay'
-import { i18n } from '@/i18n/config'
+import { i18n } from '@/i18n'
 
 import { MockRelayClient } from '../helpers/mock-relay-client'
 
@@ -25,7 +26,7 @@ const MISSING: [number, unknown] = [404, { errorCode: 'RESOURCE_NOT_FOUND', http
 
 let client: MockRelayClient
 let transport: LcuTransport
-let root: Root | null = null
+let dispose: (() => void) | null = null
 // The reads of the ready check not answered yet
 let reads: number[] = []
 let readCount = 0
@@ -36,11 +37,13 @@ function createMatch(timer: number, playerResponse = 'None') {
 }
 
 async function settle(ms = 30): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, ms)
-    })
+  flush()
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, ms)
   })
+
+  flush()
 }
 
 function respond(id: number, status: number, content: unknown): void {
@@ -55,16 +58,12 @@ async function answer(status: number, content: unknown, which: 'first' | 'last' 
     throw new Error('Nothing is being read')
   }
 
-  await act(async () => {
-    respond(id, status, content)
-  })
+  respond(id, status, content)
   await settle()
 }
 
 async function tell(status: number, content: unknown): Promise<void> {
-  await act(async () => {
-    client.emitData([MobileOpcode.UPDATE, PATH, status, content])
-  })
+  client.emitData([MobileOpcode.UPDATE, PATH, status, content])
   await settle()
 }
 
@@ -82,18 +81,32 @@ function Screen() {
 
 async function open(): Promise<void> {
   const container = document.createElement('div')
+  const queryClient = new QueryClient()
 
   document.body.append(container)
-  root = createRoot(container)
-  await act(async () => {
-    root?.render(
-      <QueryClientProvider client={new QueryClient()}>
-        <RelayClientContext value={{ client: null, state: RelayClientState.CONNECTED, transport }}>
+
+  dispose = render(() => {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <RelayClientContext
+          value={{
+            client: () => {
+              return null
+            },
+            state: () => {
+              return RelayClientState.CONNECTED
+            },
+            transport: () => {
+              return transport
+            },
+          }}
+        >
           <Screen />
         </RelayClientContext>
-      </QueryClientProvider>,
+      </QueryClientProvider>
     )
-  })
+  }, container)
+
   await settle()
 }
 
@@ -107,19 +120,15 @@ async function openMatch(timer: number): Promise<void> {
 }
 
 async function drop(ms = 300): Promise<void> {
-  await act(async () => {
-    client.emitClose()
-    useRelayStore.getState().lose('pc')
-  })
+  client.emitClose()
+  useRelayStore.getState().lose('pc')
   reads = []
   await settle(ms)
 }
 
 async function comeBack(): Promise<void> {
-  await act(async () => {
-    client.emitOpen()
-    useRelayStore.getState().setConnected()
-  })
+  client.emitOpen()
+  useRelayStore.getState().setConnected()
   await settle(100)
 }
 
@@ -142,9 +151,8 @@ function isReady(key: string): boolean {
 }
 
 async function fire(target: Element | null | undefined, event: Event): Promise<void> {
-  await act(async () => {
-    target?.dispatchEvent(event)
-  })
+  target?.dispatchEvent(event)
+  flush()
 }
 
 async function press(target: Element | null | undefined): Promise<void> {
@@ -164,9 +172,8 @@ async function liftFinger(target: HTMLElement | undefined): Promise<void> {
   await fire(target, mouseDown)
 
   if (!mouseDown.defaultPrevented) {
-    act(() => {
-      target?.focus()
-    })
+    target?.focus()
+    flush()
   }
 
   await fire(target, new MouseEvent('mouseup', { bubbles: true, cancelable: true, detail: 1 }))
@@ -187,9 +194,8 @@ async function pressEnter(): Promise<void> {
 }
 
 async function choose(key: string): Promise<void> {
-  act(() => {
-    findAnswer(key)?.focus()
-  })
+  findAnswer(key)?.focus()
+  flush()
   await pressEnter()
 }
 
@@ -204,7 +210,6 @@ async function expectNewChoice([key, path]: [string, string]): Promise<void> {
 }
 
 beforeEach(async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   await i18n.changeLanguage('en')
   reads = []
   readCount = 0
@@ -219,6 +224,7 @@ beforeEach(async () => {
 
       if (method === LcuHttpMethod.POST) {
         posts.push(path)
+
         queueMicrotask(() => {
           respond(id, 204, null)
         })
@@ -236,14 +242,13 @@ beforeEach(async () => {
   }
 
   transport = new LcuTransport(client)
-  useRelayStore.setState({ code: '111111', lostReason: null, status: 'connected' })
+  useUiStore.setState(initialUiStoreState)
+  useRelayStore.setState({ code: '111111', error: null, lostReason: null, status: 'connected' })
 })
 
 afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-  root = null
+  dispose?.()
+  dispose = null
   transport.close()
   document.body.replaceChildren()
   vi.unstubAllGlobals()
@@ -336,9 +341,8 @@ describe('after a drop', () => {
     await openMatch(3)
     await drop()
     await comeBack()
-    act(() => {
-      findAnswer(DECLINE[0])?.focus()
-    })
+    findAnswer(DECLINE[0])?.focus()
+    flush()
     await drop()
     await comeBack()
     await settle(300)
@@ -359,9 +363,8 @@ describe('nobody tells of the match in time', { timeout: 15_000 }, () => {
   // Out of time, and waited on as long as it gets
   async function giveUp(): Promise<void> {
     await openMatch(9)
-    act(() => {
-      findAnswer(DECLINE[0])?.focus()
-    })
+    findAnswer(DECLINE[0])?.focus()
+    flush()
     await drop(2200)
     await comeBack()
     await settle(3600)
@@ -383,11 +386,7 @@ describe('nobody tells of the match in time', { timeout: 15_000 }, () => {
       expect(findDialog()).toBeUndefined()
     }
 
-    if (how === 'read') {
-      await answer(200, createMatch(1))
-    } else {
-      await tell(200, createMatch(1))
-    }
+    await (how === 'read' ? answer(200, createMatch(1)) : tell(200, createMatch(1)))
 
     await settle(300)
     await expectNewChoice(choice)
@@ -451,11 +450,9 @@ describe('a press', () => {
     await answer(200, createMatch(1))
     expect(isReady(key)).toBe(true)
 
-    if (how === 'pointer') {
-      await letGo(findAnswer(key))
-    } else {
-      await fire(findAnswer(key), new MouseEvent('click', { bubbles: true, cancelable: true }))
-    }
+    await (how === 'pointer'
+      ? letGo(findAnswer(key))
+      : fire(findAnswer(key), new MouseEvent('click', { bubbles: true, cancelable: true })))
 
     await settle()
     expect(posts).toEqual([])
@@ -465,15 +462,18 @@ describe('a press', () => {
     expect(posts).toEqual([path])
   })
 
-  test.each([ACCEPT, DECLINE])('of a finger, lifted after the drop, chooses nothing for the keyboard: %s', async (key, path) => {
-    await openMatch(3)
-    await press(findAnswer(key))
-    await drop()
-    await comeBack()
-    await answer(200, createMatch(1))
-    await liftFinger(findAnswer(key))
-    await expectNewChoice([key, path])
-  })
+  test.each([ACCEPT, DECLINE])(
+    'of a finger, lifted after the drop, chooses nothing for the keyboard: %s',
+    async (key, path) => {
+      await openMatch(3)
+      await press(findAnswer(key))
+      await drop()
+      await comeBack()
+      await answer(200, createMatch(1))
+      await liftFinger(findAnswer(key))
+      await expectNewChoice([key, path])
+    },
+  )
 
   test.each([
     [ACCEPT, DECLINE],
@@ -485,9 +485,8 @@ describe('a press', () => {
     await drop()
     await comeBack()
     await answer(200, createMatch(1))
-    act(() => {
-      findAnswer(chosen)?.focus()
-    })
+    findAnswer(chosen)?.focus()
+    flush()
     await liftFinger(findAnswer(key))
     expect(posts).toEqual([])
     expect(document.activeElement).toBe(findAnswer(chosen))

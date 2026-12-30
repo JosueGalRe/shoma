@@ -1,24 +1,16 @@
-import { act } from 'react'
-
-import { createRoot } from 'react-dom/client'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flush } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
+import { cleanup, fireEvent, render } from '@solidjs/testing-library'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ButtonProps } from '@shoma/ui/button'
 
-let root: ReturnType<typeof createRoot> | null = null
-
 function renderButton(buttonProps: ButtonProps) {
-  const container = document.createElement('div')
-
-  document.body.append(container)
-  root = createRoot(container)
-  act(() => {
-    root?.render(<Button {...buttonProps} />)
+  const view = render(() => {
+    return <Button {...buttonProps} />
   })
-
-  const button = container.querySelector('button')
+  const button = view.container.querySelector('button')
 
   if (!button) {
     throw new Error('Button did not render a <button>')
@@ -28,11 +20,7 @@ function renderButton(buttonProps: ButtonProps) {
 }
 
 afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-  root = null
-  document.body.replaceChildren()
+  cleanup()
 })
 
 describe('@shoma/ui Button', () => {
@@ -41,9 +29,10 @@ describe('@shoma/ui Button', () => {
     const button = renderButton({ children: 'Confirm', onClick })
 
     expect(button.type).toBe('button')
-    act(() => {
-      button.click()
-    })
+
+    fireEvent.click(button)
+    flush()
+
     expect(onClick).toHaveBeenCalledOnce()
   })
 
@@ -51,28 +40,28 @@ describe('@shoma/ui Button', () => {
     const onClick = vi.fn()
     const enabled = renderButton({ children: 'Next' }).className
 
-    act(() => {
-      root?.unmount()
-    })
+    cleanup()
 
     const button = renderButton({ children: 'Next', disabled: true, onClick })
 
     expect(button.disabled).toBe(true)
+    expect(button.hasAttribute('data-disabled')).toBe(true)
     expect(button.className).not.toBe(enabled)
-    act(() => {
-      button.click()
-    })
+
+    fireEvent.click(button)
+    flush()
+
     expect(onClick).not.toHaveBeenCalled()
   })
 
-  it('stays focusable when disabled on request', () => {
-    const button = renderButton({ children: 'In queue', disabled: true, focusableWhenDisabled: true })
+  it('stays focusable with aria-disabled when not natively disabled', () => {
+    const button = renderButton({ 'aria-disabled': 'true', children: 'In queue' })
 
     expect(button.disabled).toBe(false)
     expect(button.getAttribute('aria-disabled')).toBe('true')
-    act(() => {
-      button.focus()
-    })
+
+    button.focus()
+
     expect(document.activeElement).toBe(button)
   })
 })

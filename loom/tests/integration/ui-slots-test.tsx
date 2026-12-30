@@ -1,26 +1,10 @@
-import { act } from 'react'
+import { flush } from 'solid-js'
 
 import { EmptySlot } from '@shoma/ui/empty-slot'
 import { RoundTile } from '@shoma/ui/round-tile'
 import { Tile, TileGroup } from '@shoma/ui/tile'
-import { createRoot } from 'react-dom/client'
+import { cleanup, fireEvent, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-
-import type { ReactNode } from 'react'
-
-let root: ReturnType<typeof createRoot> | null = null
-
-function render(element: ReactNode) {
-  const container = document.createElement('div')
-
-  document.body.append(container)
-  root = createRoot(container)
-  act(() => {
-    root?.render(element)
-  })
-
-  return container
-}
 
 function buttonNamed(container: HTMLElement, name: string) {
   const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find((element) => {
@@ -35,43 +19,45 @@ function buttonNamed(container: HTMLElement, name: string) {
 }
 
 afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-  root = null
-  document.body.replaceChildren()
+  cleanup()
 })
 
 describe('@shoma/ui Tile', () => {
   it('picks a tile by its label and reports the group value', () => {
     const onValueChange = vi.fn()
-    const container = render(
-      <TileGroup aria-label="Champion" value={['Jinx']} onValueChange={onValueChange}>
-        <Tile image="jinx.png" label="Jinx" value="Jinx" />
-        <Tile image="ahri.png" label="Ahri" value="Ahri" />
-      </TileGroup>,
-    )
+    const view = render(() => {
+      return (
+        <TileGroup aria-label="Champion" value={['Jinx']} onValueChange={onValueChange}>
+          <Tile image="jinx.png" label="Jinx" value="Jinx" />
 
-    expect(buttonNamed(container, 'Jinx').getAttribute('aria-pressed')).toBe('true')
-    expect(buttonNamed(container, 'Ahri').getAttribute('aria-pressed')).toBe('false')
-    act(() => {
-      buttonNamed(container, 'Ahri').click()
+          <Tile image="ahri.png" label="Ahri" value="Ahri" />
+        </TileGroup>
+      )
     })
-    expect(onValueChange).toHaveBeenCalledWith(['Ahri'], expect.anything())
+
+    expect(buttonNamed(view.container, 'Jinx').getAttribute('aria-pressed')).toBe('true')
+    expect(buttonNamed(view.container, 'Ahri').getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(buttonNamed(view.container, 'Ahri'))
+    flush()
+
+    expect(onValueChange).toHaveBeenCalledWith(['Ahri'])
   })
 
   it('opens the info without picking the tile', () => {
     const onValueChange = vi.fn()
     const onInfo = vi.fn()
-    const container = render(
-      <TileGroup aria-label="Summoner spells" multiple value={[]} onValueChange={onValueChange}>
-        <Tile image="flash.png" infoLabel="Flash details" onInfoClick={onInfo} label="Flash" value="SummonerFlash" />
-      </TileGroup>,
-    )
-
-    act(() => {
-      buttonNamed(container, 'Flash details').click()
+    const view = render(() => {
+      return (
+        <TileGroup multiple aria-label="Summoner spells" value={[]} onValueChange={onValueChange}>
+          <Tile image="flash.png" infoLabel="Flash details" label="Flash" value="SummonerFlash" onInfoClick={onInfo} />
+        </TileGroup>
+      )
     })
+
+    fireEvent.click(buttonNamed(view.container, 'Flash details'))
+    flush()
+
     expect(onInfo).toHaveBeenCalledOnce()
     expect(onValueChange).not.toHaveBeenCalled()
   })
@@ -80,29 +66,35 @@ describe('@shoma/ui Tile', () => {
 describe('@shoma/ui RoundTile', () => {
   it('is named by its label since it shows no text', () => {
     const onValueChange = vi.fn()
-    const container = render(
-      <TileGroup aria-label="Primary path" value={['Precision']} onValueChange={onValueChange}>
-        <RoundTile image="precision.png" label="Precision" value="Precision" />
-        <RoundTile image="sorcery.png" label="Sorcery" value="Sorcery" />
-      </TileGroup>,
-    )
+    const view = render(() => {
+      return (
+        <TileGroup aria-label="Primary path" value={['Precision']} onValueChange={onValueChange}>
+          <RoundTile image="precision.png" label="Precision" value="Precision" />
 
-    expect(buttonNamed(container, 'Precision').getAttribute('aria-pressed')).toBe('true')
-    act(() => {
-      buttonNamed(container, 'Sorcery').click()
+          <RoundTile image="sorcery.png" label="Sorcery" value="Sorcery" />
+        </TileGroup>
+      )
     })
-    expect(onValueChange).toHaveBeenCalledWith(['Sorcery'], expect.anything())
+
+    expect(buttonNamed(view.container, 'Precision').getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(buttonNamed(view.container, 'Sorcery'))
+    flush()
+
+    expect(onValueChange).toHaveBeenCalledWith(['Sorcery'])
   })
 })
 
 describe('@shoma/ui EmptySlot', () => {
   it('is a named button that ignores clicks while disabled', () => {
     const onClick = vi.fn()
-    const container = render(<EmptySlot aria-label="Pick a champion" disabled icon={null} onClick={onClick} />)
-
-    act(() => {
-      buttonNamed(container, 'Pick a champion').click()
+    const view = render(() => {
+      return <EmptySlot disabled aria-label="Pick a champion" icon={null} onClick={onClick} />
     })
+
+    fireEvent.click(buttonNamed(view.container, 'Pick a champion'))
+    flush()
+
     expect(onClick).not.toHaveBeenCalled()
   })
 })

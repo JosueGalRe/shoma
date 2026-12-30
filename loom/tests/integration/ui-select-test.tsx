@@ -1,7 +1,5 @@
-import { act } from 'react'
-
 import { Select } from '@shoma/ui/select'
-import { createRoot } from 'react-dom/client'
+import { cleanup, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { SelectProps } from '@shoma/ui/select'
@@ -11,18 +9,11 @@ const options = [
   { label: 'Draft Mode', value: 'draft' },
 ]
 
-let root: ReturnType<typeof createRoot> | null = null
-
 function renderSelect(selectProps: Pick<SelectProps, 'placeholder' | 'value'> & { label: string }) {
-  const container = document.createElement('div')
-
-  document.body.append(container)
-  root = createRoot(container)
-  act(() => {
-    root?.render(<Select {...selectProps} options={options} onValueChange={() => {}} />)
+  const view = render(() => {
+    return <Select {...selectProps} options={options} onValueChange={() => {}} />
   })
-
-  const trigger = container.querySelector<HTMLElement>('[role="combobox"]')
+  const trigger = view.container.querySelector('button')
 
   if (!trigger) {
     throw new Error('Select did not render its trigger')
@@ -32,11 +23,7 @@ function renderSelect(selectProps: Pick<SelectProps, 'placeholder' | 'value'> & 
 }
 
 afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-  root = null
-  document.body.replaceChildren()
+  cleanup()
 })
 
 describe('@shoma/ui Select', () => {
@@ -45,7 +32,12 @@ describe('@shoma/ui Select', () => {
     const labelledBy = trigger.getAttribute('aria-labelledby') ?? ''
 
     expect(trigger.textContent).toContain('Draft Mode')
-    expect(labelledBy.split(' ').some((id) => document.getElementById(id)?.textContent === 'Game type')).toBe(true)
+
+    expect(
+      labelledBy.split(' ').some((id) => {
+        return document.getElementById(id)?.textContent === 'Game type'
+      }),
+    ).toBe(true)
   })
 
   it('shows the placeholder without a value', () => {

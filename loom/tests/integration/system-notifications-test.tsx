@@ -1,28 +1,33 @@
-import { act } from 'react'
+import { Match, render, Switch } from '@solidjs/web'
+import type { JSX } from '@solidjs/web'
+import { flush } from 'solid-js'
 
 import { LcuHttpMethod, LcuPaths, MobileOpcode } from '@shoma/protocol-contract'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, createRouter, Outlet, RouterProvider } from '@tanstack/react-router'
-import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/solid-query'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { createLcuQueryOptions, gameflowPhaseDescriptor, lobbySessionDescriptor } from '@/core/lcu/queries'
 import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
+import { pathToScreen, resetNavigationForTest, screenToPath, useNavigationStore } from '@/core/navigation'
+import { readQueryData } from '@/core/query-utils'
 import { LcuTransport } from '@/core/relay/lcu-transport'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { RelayClientContext } from '@/core/relay/relay-client-context'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
-import { useRelayStore } from '@/core/state/relay-store'
+import { createInitialRelayStoreState, useRelayStore } from '@/core/state/relay-store'
 import { useSessionStore } from '@/core/state/session-store'
+import { initialUiStoreState, useUiStore } from '@/core/state/ui-store'
 import { TurnNotifications } from '@/features/champ-select/components/turn-notifications'
 import { useQueuePopFeedback } from '@/features/feedback/queue-pop-feedback'
+import { isGameflowPhase } from '@/features/gameflow/lib/resolve-gameflow-navigation'
 import { useStickyLobbyStore } from '@/features/lobby/lobby-store'
 import { requestNotificationPermission } from '@/features/notifications/notification-manager'
 import { useQueue } from '@/features/queue/use-queue'
-import { i18n } from '@/i18n/config'
-import { routeTree } from '@/routeTree.gen'
+import { i18n } from '@/i18n'
+import { ConnectedRouteComponent } from '@/routes/connected/-route-component'
+import { ChampSelectRouteComponent } from '@/routes/connected/champ-select/-route-component'
+import { LobbyRouteComponent } from '@/routes/connected/lobby/-route-component'
 import { createMockLcuTransport, type MockLcuTransport } from '@/testing/lcu-mock'
-import { useQuery } from '@tanstack/react-query'
 
 import { MockRelayClient } from '../helpers/mock-relay-client'
 
@@ -37,26 +42,8 @@ let tray: { close: () => void; data: unknown; tag: string | undefined }[] = []
 let shown: (string | undefined)[] = []
 let transport: MockLcuTransport
 let realTransport: LcuTransport | undefined
-let root: Root | null = null
-let lobbyRead: Promise<void> | undefined
-
-vi.mock('@/routes/__root/-route-component', () => {
-  return {
-    RootRouteComponent() {
-      useLcuCacheClear()
-
-      return <Outlet />
-    },
-  }
-})
-
-vi.mock('@/core/relay/route-loader', () => {
-  return {
-    ensureLcuRouteData() {
-      return lobbyRead
-    },
-  }
-})
+let dispose: (() => void) | null = null
+let container: HTMLDivElement | null = null
 
 // Each notification has a tag of its own, after its kind
 function readKind(tag: string | undefined): string | undefined {
@@ -71,12 +58,12 @@ const registration = {
   }),
   showNotification: vi.fn(async (_title: string, { data, tag }: NotificationOptions) => {
     const notification = {
-      data: data,
       close: () => {
         tray = tray.filter((other) => {
           return other !== notification
         })
       },
+      data,
       tag,
     }
 
@@ -101,7 +88,15 @@ class AndroidNotification {
 }
 
 function Screens() {
-  const phase = useQuery(createLcuQueryOptions(gameflowPhaseDescriptor, useSharedLCUTransport())).data ?? null
+  const sharedTransport = useSharedLCUTransport()
+  const phaseQuery = useQuery(() => {
+    return createLcuQueryOptions(gameflowPhaseDescriptor, sharedTransport())
+  })
+  const phase = () => {
+    const current = readQueryData(phaseQuery) ?? null
+
+    return isGameflowPhase(current) ? current : null
+  }
 
   useQueue()
   useQueuePopFeedback(phase)
@@ -109,31 +104,54 @@ function Screens() {
   return (
     <>
       <TurnNotifications />
+
       <button type="button">Accept</button>
     </>
+  )
+}
+
+function ConnectedApp() {
+  useLcuCacheClear()
+
+  const navigation = useNavigationStore()
+
+  return (
+    <ConnectedRouteComponent>
+      <Switch fallback={<LobbyRouteComponent />}>
+        <Match when={navigation.screen.screen === 'lobby'}>
+          <LobbyRouteComponent />
+        </Match>
+
+        <Match when={navigation.screen.screen === 'champ-select'}>
+          <ChampSelectRouteComponent />
+        </Match>
+      </Switch>
+    </ConnectedRouteComponent>
   )
 }
 
 vi.mock('@/core/relay/use-relay-state', () => {
   return {
     useSharedLCUTransport: () => {
-      return realTransport ?? transport
+      return () => {
+        return realTransport ?? transport
+      }
     },
   }
 })
 
 async function settle(ms = 20): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, ms)
-    })
+  flush()
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, ms)
   })
+
+  flush()
 }
 
 async function emit(path: string, content: unknown): Promise<void> {
-  await act(async () => {
-    transport.emitUpdate(path, content)
-  })
+  transport.emitUpdate(path, content)
   await settle()
 }
 
@@ -145,7 +163,9 @@ function readTray() {
 
 function createSession(type: 'ban' | 'pick' | null, seconds = 30) {
   return {
-    actions: type ? [[{ actorCellId: 0, championId: 0, completed: false, id: type === 'ban' ? 1 : 2, isInProgress: true, type }]] : [],
+    actions: type
+      ? [[{ actorCellId: 0, championId: 0, completed: false, id: type === 'ban' ? 1 : 2, isInProgress: true, type }]]
+      : [],
     localPlayerCellId: 0,
     myTeam: [{ cellId: 0, championId: 0 }],
     theirTeam: [],
@@ -157,11 +177,12 @@ beforeEach(async () => {
   permission = 'granted'
   tray = []
   shown = []
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('Notification', AndroidNotification)
+
   vi.stubGlobal('fetch', async () => {
     throw new Error('offline')
   })
+
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(play)
   Object.defineProperty(navigator, 'vibrate', { configurable: true, value: vibrate })
   Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration } })
@@ -169,29 +190,49 @@ beforeEach(async () => {
   transport = createMockLcuTransport()
   transport.mockGameflowPhase('Lobby')
 
-  const container = document.createElement('div')
-
+  container = document.createElement('div')
   document.body.append(container)
-  root = createRoot(container)
 })
 
-async function render(screen: React.ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
-  await act(async () => {
-    root?.render(
+async function renderScreen(
+  screen: () => JSX.Element,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
+  dispose?.()
+
+  if (!container) {
+    throw new Error('Missing container')
+  }
+
+  dispose = render(() => {
+    return (
       <QueryClientProvider client={client}>
-        <RelayClientContext value={{ client: null, state: RelayClientState.CONNECTED, transport: null }}>
-          {screen}
+        <RelayClientContext
+          value={{
+            client: () => {
+              return null
+            },
+            state: () => {
+              return RelayClientState.CONNECTED
+            },
+            transport: () => {
+              return null
+            },
+          }}
+        >
+          {screen()}
         </RelayClientContext>
-      </QueryClientProvider>,
+      </QueryClientProvider>
     )
-  })
+  }, container)
+
   await settle()
 }
 
 afterEach(async () => {
-  act(() => {
-    root?.unmount()
-  })
+  dispose?.()
+  dispose = null
+  container = null
   await settle()
 
   if (realTransport) {
@@ -205,9 +246,11 @@ afterEach(async () => {
   Reflect.deleteProperty(navigator, 'serviceWorker')
   vi.restoreAllMocks()
   vi.clearAllMocks()
+
   getRegistration.mockImplementation(async () => {
     return registration
   })
+
   vi.unstubAllGlobals()
 })
 
@@ -231,29 +274,17 @@ describe('match status and notifications', () => {
   }
   const friend = { gameName: 'Ahri', isLeader: false, memberData: { isPlayerReady: 'true' }, puuid: 'friend', summonerId: 1 }
 
-  // Keep the first Vite transform of the lazy screens out of the timed transition.
-  beforeAll(async () => {
-    await Promise.all([
-      import('@/routes/connected/-route-component'),
-      import('@/routes/connected/champ-select/-route-component'),
-      import('@/routes/connected/lobby/-route-component'),
-    ])
-  })
-
   afterEach(() => {
-    lobbyRead = undefined
-
-    act(() => {
-      useSessionStore.getState().setConnectionCode('')
-      useRelayStore.setState(useRelayStore.getInitialState())
-    })
+    useSessionStore.getState().setConnectionCode('')
+    useRelayStore.setState(createInitialRelayStoreState())
+    useUiStore.setState(initialUiStoreState)
+    resetNavigationForTest({ pairingCode: undefined, screen: { screen: 'connect' } })
+    flush()
   })
 
   async function openPendingLobby(phase: string | null, kind: 'custom' | 'missing' | 'swift' = 'swift') {
     const client = new MockRelayClient()
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const history = createMemoryHistory({ initialEntries: ['/connected/lobby'] })
-    const router = createRouter({ context: { queryClient }, history, routeTree })
     const writes: string[] = []
     const gameConfig =
       kind === 'custom'
@@ -272,6 +303,7 @@ describe('match status and notifications', () => {
     vi.stubGlobal('scrollTo', () => {})
     useSessionStore.getState().setConnectionCode('111111')
     useRelayStore.setState({ status: 'connected' })
+    resetNavigationForTest({ pairingCode: undefined, screen: { screen: 'lobby' } })
     transport.setState(LcuPaths.gameflow.phase, phase, phase === null ? 404 : 200)
 
     if (kind !== 'missing') {
@@ -314,8 +346,10 @@ describe('match status and notifications', () => {
 
     realTransport = new LcuTransport(client)
 
-    await router.load()
-    await render(<RouterProvider router={router} />, queryClient)
+    await renderScreen(() => {
+      return <ConnectedApp />
+    }, queryClient)
+
     await settle(200)
 
     expect(reads).toBeGreaterThan(0)
@@ -325,7 +359,7 @@ describe('match status and notifications', () => {
       kind === 'missing' ? lobbySessionDescriptor.notFoundValue : { localSummonerId: 9, partyId: 'A' },
     )
 
-    expect(history.location.pathname).toBe('/connected/lobby')
+    expect(screenToPath(useNavigationStore.getState().screen)).toBe('/connected/lobby')
 
     return {
       readAgain: async (action: 'refetch' | 'retry') => {
@@ -333,29 +367,25 @@ describe('match status and notifications', () => {
 
         pending = Promise.withResolvers<void>()
 
-        await act(async () => {
-          if (action === 'refetch') {
-            void queryClient.refetchQueries({ queryKey: gameflowPhaseDescriptor.queryKey })
-          } else {
-            const retry = [...document.querySelectorAll('button')].find((button) => {
-              return button.textContent === 'Retry'
-            })
+        if (action === 'refetch') {
+          void queryClient.refetchQueries({ queryKey: gameflowPhaseDescriptor.queryKey })
+        } else {
+          const retry = [...document.querySelectorAll('button')].find((button) => {
+            return button.textContent === 'Retry'
+          })
 
-            retry?.click()
-          }
-        })
+          retry?.click()
+        }
 
         await settle()
         expect(reads).toBe(previous + 1)
       },
       release: async (error?: Error) => {
-        await act(async () => {
-          if (error) {
-            pending.reject(error)
-          } else {
-            pending.resolve()
-          }
-        })
+        if (error) {
+          pending.reject(error)
+        } else {
+          pending.resolve()
+        }
 
         await settle(60)
 
@@ -364,11 +394,8 @@ describe('match status and notifications', () => {
         }
       },
       update: async (path: string, content: unknown) => {
-        await act(async () => {
-          transport.setState(path, content)
-          client.emitData([MobileOpcode.UPDATE, path, 200, content])
-        })
-
+        transport.setState(path, content)
+        client.emitData([MobileOpcode.UPDATE, path, 200, content])
         await settle(60)
       },
       writes,
@@ -381,10 +408,7 @@ describe('match status and notifications', () => {
 
     expect.soft(privacy).toBeNull()
 
-    await act(async () => {
-      privacy?.click()
-    })
-
+    privacy?.click()
     await settle()
     expect.soft(writes).toEqual([])
 
@@ -401,10 +425,7 @@ describe('match status and notifications', () => {
 
     await release()
 
-    await act(async () => {
-      document.querySelector<HTMLElement>('[role="switch"]')?.click()
-    })
-
+    document.querySelector<HTMLElement>('[role="switch"]')?.click()
     await settle()
     expect(writes).toEqual([`PUT ${LcuPaths.lobby.partyType}`])
   })
@@ -432,10 +453,7 @@ describe('match status and notifications', () => {
 
     expect.soft(privacy).toBeNull()
 
-    await act(async () => {
-      privacy?.click()
-    })
-
+    privacy?.click()
     await settle()
     expect.soft(writes).toEqual([])
     expect.soft(document.querySelector('[role="alert"]')?.textContent).toBe('Something went wrong.')
@@ -570,14 +588,20 @@ describe('match status and notifications', () => {
     })
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const history = createMemoryHistory({ initialEntries: [path] })
-    const router = createRouter({ context: { queryClient }, history, routeTree })
     const writes: string[] = []
     const request = transport.request.bind(transport)
+    const pending = Promise.withResolvers<void>()
 
     transport.request = (url, method, body) => {
       if (method && method !== LcuHttpMethod.GET) {
         writes.push(url)
+      }
+
+      // The destination must not keep an expired picker mounted while it waits for lobby data.
+      if (path === '/connected/champ-select' && url === LcuPaths.lobby.lobby) {
+        return pending.promise.then(() => {
+          return request(url, method, body)
+        })
       }
 
       return request(url, method, body)
@@ -585,6 +609,7 @@ describe('match status and notifications', () => {
 
     useSessionStore.getState().setConnectionCode('111111')
     useRelayStore.setState({ status: 'connected' })
+    resetNavigationForTest({ pairingCode: undefined, screen: pathToScreen(path) })
     transport.mockGameflowPhase(phase)
     transport.setState(LcuPaths.gameflow.session, { gameData, phase })
     transport.mockChampSelectSession(null)
@@ -598,15 +623,10 @@ describe('match status and notifications', () => {
       })
     }
 
-    const pending = Promise.withResolvers<void>()
+    await renderScreen(() => {
+      return <ConnectedApp />
+    }, queryClient)
 
-    // The destination must not keep an expired picker mounted while it waits for lobby data.
-    if (path === '/connected/champ-select') {
-      lobbyRead = pending.promise
-    }
-
-    await router.load()
-    await render(<RouterProvider router={router} />, queryClient)
     await settle(60)
 
     if (phase === 'ChampSelect') {
@@ -616,14 +636,12 @@ describe('match status and notifications', () => {
         await emit(LcuPaths.gameflow.phase, 'GameStart')
       }
 
-      await act(async () => {
-        transport.emitUpdate(LcuPaths.champSelect.session, null, 404)
-        transport.emitUpdate(LcuPaths.gameflow.session, { gameData, phase: 'GameStart' })
+      transport.emitUpdate(LcuPaths.champSelect.session, null, 404)
+      transport.emitUpdate(LcuPaths.gameflow.session, { gameData, phase: 'GameStart' })
 
-        if (!docked) {
-          transport.emitUpdate(LcuPaths.gameflow.phase, 'GameStart')
-        }
-      })
+      if (!docked) {
+        transport.emitUpdate(LcuPaths.gameflow.phase, 'GameStart')
+      }
 
       await settle(60)
     }
@@ -638,7 +656,7 @@ describe('match status and notifications', () => {
       const screen = {
         buttons,
         champions: document.querySelector('[aria-label="Champion"]')?.childElementCount,
-        path: history.location.pathname,
+        path: screenToPath(useNavigationStore.getState().screen),
         time: document.querySelector('[role="timer"]')?.textContent,
         title: document.querySelector('h1')?.textContent,
       }
@@ -666,15 +684,14 @@ describe('match status and notifications', () => {
       expectMatch()
     }
 
-    await act(async () => {
-      pending.resolve()
-    })
-
+    pending.resolve()
     await settle()
     expectMatch()
 
     for (const next of ['InProgress', 'Reconnect']) {
+      // eslint-disable-next-line no-await-in-loop -- Sequential phase transitions
       await emit(LcuPaths.gameflow.phase, next)
+      // eslint-disable-next-line no-await-in-loop -- Sequential phase transitions
       await emit(LcuPaths.gameflow.session, { gameData, phase: next })
       expectMatch()
     }
@@ -683,17 +700,18 @@ describe('match status and notifications', () => {
     await emit(LcuPaths.gameflow.session, { phase: 'Lobby' })
     await settle(60)
 
-    expect(history.location.pathname).toBe('/connected/lobby')
+    expect(screenToPath(useNavigationStore.getState().screen)).toBe('/connected/lobby')
     expect(document.body.textContent).toContain('Create new lobby')
     expect(document.body.textContent).toContain('Pilot invited')
     expect(writes).toEqual([])
-    history.destroy()
   })
 })
 
 describe('system notifications on Chrome for Android', () => {
   beforeEach(async () => {
-    await render(<Screens />)
+    await renderScreen(() => {
+      return <Screens />
+    })
   })
 
   test('starting the search only vibrates', async () => {
@@ -791,7 +809,9 @@ describe('system notifications on Chrome for Android', () => {
 
 describe('tapping a notification', () => {
   beforeEach(async () => {
-    await render(<Screens />)
+    await renderScreen(() => {
+      return <Screens />
+    })
   })
 
   const focus = vi.fn(async () => {})
@@ -801,15 +821,19 @@ describe('tapping a notification', () => {
     const listeners = new Map<string, (event: Event) => void>()
 
     vi.resetModules()
+
     vi.doMock('workbox-core', () => {
       return { clientsClaim() {} }
     })
+
     vi.doMock('workbox-precaching', () => {
       return { cleanupOutdatedCaches() {}, precacheAndRoute() {} }
     })
+
     vi.doMock('workbox-routing', () => {
       return { registerRoute() {} }
     })
+
     vi.stubGlobal('self', {
       addEventListener: (type: string, listener: (event: Event) => void) => {
         listeners.set(type, listener)
@@ -822,6 +846,7 @@ describe('tapping a notification', () => {
       },
       skipWaiting() {},
     })
+
     await import('@/pwa-sw')
 
     let work: Promise<unknown> = Promise.resolve()

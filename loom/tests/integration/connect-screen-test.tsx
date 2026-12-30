@@ -1,24 +1,20 @@
-import { act } from 'react'
+import { render } from '@solidjs/web'
+import { flush } from 'solid-js'
 
-import {
-  createBrowserHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  Outlet,
-  type RouterHistory,
-  RouterProvider,
-} from '@tanstack/react-router'
-import i18n from 'i18next'
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  type AppScreen,
+  initNavigationHistory,
+  type NavigationHistoryState,
+  resetNavigationForTest,
+  useNavigationStore,
+} from '@/core/navigation'
+import { RelayClientState } from '@/core/relay/relay-client'
 import { useRelayStore } from '@/core/state/relay-store'
 import { ConnectScreen } from '@/features/connect'
-import { connectSearchSchema } from '@/features/connect/connect-utils'
 import { useRecentSessionsStore } from '@/features/connect/recent-sessions-store'
-import '@/i18n/config'
-import { parseSearch, stringifySearch } from '@/lib/search-params'
+import { i18n } from '@/i18n'
 
 const frame = vi.hoisted((): { text: string | null } => {
   return { text: null }
@@ -35,7 +31,14 @@ vi.mock('@/features/connect/scan/read-qr-frame', () => {
 vi.mock('@/core/relay/use-relay-client', () => {
   return {
     useSharedRelayClient: () => {
-      return { client: null, state: 'DISCONNECTED' }
+      return {
+        client: () => {
+          return null
+        },
+        state: () => {
+          return RelayClientState.DISCONNECTED
+        },
+      }
     },
   }
 })
@@ -43,8 +46,7 @@ vi.mock('@/core/relay/use-relay-client', () => {
 const connect = vi.fn()
 const realConnect = useRelayStore.getState().connect
 
-let root: ReturnType<typeof createRoot> | null = null
-let history: RouterHistory | null = null
+let dispose: (() => void) | null = null
 let tracks: { readyState: string; stop: ReturnType<typeof vi.fn> }[] = []
 
 const getUserMedia = vi.fn()
@@ -66,16 +68,31 @@ function createStream() {
   }
 }
 
+function createHistoryState(screen: AppScreen, index = 0): NavigationHistoryState {
+  return { index, screen, shomaNav: true, socialLevel: 0 }
+}
+
+function parseInitialScreen(url: string): AppScreen {
+  const view = new URL(url, globalThis.location.origin).searchParams.get('view')
+
+  if (view === 'scan' || view === 'sessions') {
+    return { screen: 'connect', view }
+  }
+
+  return { screen: 'connect' }
+}
+
 async function settle(ms = 0): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, ms)
-    })
+  flush()
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, ms)
   })
+
+  flush()
 }
 
 async function waitFor(assertion: () => void): Promise<void> {
-  // `act` holds the renders until it ends, so each try gets its own
   await vi.waitFor(
     async () => {
       await settle(20)
@@ -85,31 +102,26 @@ async function waitFor(assertion: () => void): Promise<void> {
   )
 }
 
-async function open(url: string): Promise<void> {
-  globalThis.history.replaceState(null, '', url)
+async function open(url: string, historyIndex = 0): Promise<void> {
+  const initialScreen = parseInitialScreen(url)
 
-  const rootRoute = createRootRoute({ component: Outlet })
-  const indexRoute = createRoute({
-    component: ConnectScreen,
-    getParentRoute: () => {
-      return rootRoute
-    },
-    path: '/',
-    validateSearch: connectSearchSchema,
-  })
+  globalThis.history.replaceState(createHistoryState(initialScreen, historyIndex), '', url)
+  resetNavigationForTest({ screen: initialScreen })
 
-  history = createBrowserHistory()
+  if (historyIndex > 0) {
+    useNavigationStore.setState({ historyIndex })
+  }
 
-  const router = createRouter({ history, parseSearch, routeTree: rootRoute.addChildren([indexRoute]), stringifySearch })
+  initNavigationHistory()
+
   const container = document.createElement('div')
 
   document.body.append(container)
-  root = createRoot(container)
 
-  await act(async () => {
-    await router.load()
-    root?.render(<RouterProvider router={router} />)
-  })
+  dispose = render(() => {
+    return <ConnectScreen />
+  }, container)
+
   await settle()
 }
 
@@ -126,18 +138,13 @@ async function tap(name: string): Promise<void> {
     throw new Error(`No button "${name}" in: ${document.body.textContent}`)
   }
 
-  await act(async () => {
-    button.focus()
-    button.click()
-  })
+  button.focus()
+  button.click()
+  flush()
 }
 
 function readForm(): string {
-  return [...document.querySelectorAll<HTMLInputElement>('input[placeholder]')]
-    .map((input) => {
-      return input.value
-    })
-    .join('')
+  return document.querySelector<HTMLInputElement>('input[inputmode="numeric"]')?.value ?? ''
 }
 
 const isFormOpen = () => {
@@ -154,10 +161,11 @@ beforeEach(async () => {
   tracks = []
   connect.mockReset()
   getUserMedia.mockReset()
+
   getUserMedia.mockImplementation(() => {
     return Promise.resolve(createStream())
   })
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
   Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { configurable: true, value: null, writable: true })
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
@@ -167,11 +175,8 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-  history?.destroy()
-  root = null
+  dispose?.()
+  dispose = null
   document.body.replaceChildren()
   useRelayStore.setState({ connect: realConnect })
   vi.restoreAllMocks()
@@ -215,6 +220,7 @@ describe('recent sessions', () => {
     useRecentSessionsStore.setState({ recentSessions: sessions })
     await open('/?code=123456')
     await tap('Recent sessions')
+
     await waitFor(() => {
       expect(document.querySelector('h1')?.textContent).toBe('Recent Sessions')
     })
@@ -251,6 +257,7 @@ describe('recent sessions', () => {
 
     await tap('Remove 222222')
     await waitFor(isFormOpen)
+
     await waitFor(() => {
       expect(globalThis.location.search).toBe('')
     })
@@ -287,9 +294,11 @@ describe('scanner', () => {
     await waitFor(isScanning)
 
     frame.text = 'https://evil.example/?code=999999'
+
     await waitFor(() => {
       expect(document.querySelector('[role=status]')?.textContent).toContain("isn't from Conduit")
     })
+
     expect(tracks[0]?.stop).not.toHaveBeenCalled()
     expect(connect).not.toHaveBeenCalled()
 
@@ -309,6 +318,7 @@ describe('scanner', () => {
     getUserMedia.mockRejectedValueOnce(new DOMException('', name))
     await open('/')
     await tap('or scan the QR code')
+
     await waitFor(() => {
       expect(document.body.textContent).toContain(message)
     })
@@ -325,6 +335,7 @@ describe('scanner', () => {
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined })
     await open('/')
     await tap('or scan the QR code')
+
     await waitFor(() => {
       expect(document.body.textContent).toContain("The camera couldn't start.")
     })
@@ -337,9 +348,11 @@ describe('scanner', () => {
     frame.text = `${globalThis.location.origin}/?code=012345`
     await open('/')
     await tap('or scan the QR code')
+
     await waitFor(() => {
       expect(getUserMedia).toHaveBeenCalled()
     })
+
     await tap('Back')
     await waitFor(isFormOpen)
 
@@ -360,9 +373,11 @@ describe('scanner', () => {
     expect(tracks[0]?.readyState).toBe('ended')
 
     globalThis.history.forward()
+
     await waitFor(() => {
       expect(findButton('Turn on camera')).toBeDefined()
     })
+
     expect(getUserMedia).toHaveBeenCalledTimes(1)
   })
 
@@ -376,9 +391,11 @@ describe('scanner', () => {
     expect(tracks[0]?.readyState).toBe('ended')
 
     globalThis.history.forward()
+
     await waitFor(() => {
       expect(findButton('or enter the code')).toBeDefined()
     })
+
     await settle(100)
 
     expect(findButton('Turn on camera')).toBeDefined()
@@ -387,18 +404,21 @@ describe('scanner', () => {
 
   it('stays off when the history opens it after a tap on the recent sessions', async () => {
     useRecentSessionsStore.setState({ recentSessions: [{ code: '111111', deviceName: 'Desk' }] })
-    globalThis.history.replaceState(null, '', '/?view=scan')
-    globalThis.history.pushState(null, '', '/')
-    await open('/')
+    globalThis.history.replaceState(createHistoryState({ screen: 'connect', view: 'scan' }, 0), '', '/')
+    globalThis.history.pushState(createHistoryState({ screen: 'connect' }, 1), '', '/')
+    await open('/', 1)
     await tap('Recent sessions')
+
     await waitFor(() => {
       expect(findButton('Remove Desk')).toBeDefined()
     })
 
     globalThis.history.go(-2)
+
     await waitFor(() => {
       expect(findButton('or enter the code')).toBeDefined()
     })
+
     await settle(100)
 
     expect(findButton('Turn on camera')).toBeDefined()
@@ -413,15 +433,13 @@ describe('scanner', () => {
     await waitFor(isScanning)
 
     visibility.mockReturnValue('hidden')
-    act(() => {
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
+    document.dispatchEvent(new Event('visibilitychange'))
+    flush()
     expect(tracks[0]?.readyState).toBe('ended')
 
     visibility.mockReturnValue('visible')
-    act(() => {
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
+    document.dispatchEvent(new Event('visibilitychange'))
+    flush()
     await settle(300)
 
     expect(getUserMedia).toHaveBeenCalledTimes(1)
