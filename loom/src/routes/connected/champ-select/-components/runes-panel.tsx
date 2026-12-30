@@ -48,7 +48,7 @@ import type { ChampSelectPanelProps } from './champ-select-screen-types'
 import type { PerkPage, RecommendedPage } from '@/core/lcu/parsers/perks'
 import type { ChampSelectSession } from '@/features/champ-select/champ-select-actions'
 
-type RuneSheet = 'editor' | 'recommender'
+type RuneSheet = { readonly editorPageId: string } | 'recommender' | 'lost' | undefined
 
 function isSessionLocked(queryClient: QueryClient) {
   return isRunePhaseLocked(queryClient.getQueryData<ChampSelectSession | null>(champSelectSessionDescriptor.queryKey))
@@ -119,10 +119,6 @@ export function RunesPanel(props: ChampSelectPanelProps) {
     }
   })
 
-  const [picked, setPicked] = createSignal<string | undefined>(undefined)
-  // Kept after closing, so the sheet that slides away keeps its content
-  const [sheet, setSheet] = createSignal<RuneSheet>('recommender')
-  const [isSheetOpen, setIsSheetOpen] = createSignal(false)
   const [isApplying, setIsApplying] = createSignal(false)
 
   const pages = createMemo(() => {
@@ -130,6 +126,30 @@ export function RunesPanel(props: ChampSelectPanelProps) {
   })
   const currentId = createMemo(() => {
     return String(readQueryData(currentQuery)?.id ?? '')
+  })
+  const [sheet, setSheet] = createSignal<RuneSheet>((previous) => {
+    const available = pages()
+
+    if (typeof previous !== 'object') {
+      return previous
+    }
+
+    const editable = available.some((page) => {
+      return String(page.id) === previous.editorPageId && page.isEditable
+    })
+
+    return editable ? previous : 'lost'
+  })
+
+  // Keep the override while its sheet is open and until the client confirms the page in use.
+  function pendingPick(pageId: string | undefined) {
+    const open = sheet()
+
+    return (open === undefined || open === 'lost') && isLastWord(currentQuery) && pageId === currentId() ? undefined : pageId
+  }
+
+  const [picked, setPicked] = createSignal<string | undefined>((previous) => {
+    return pendingPick(previous)
   })
   const value = createMemo(() => {
     return picked() ?? currentId()
@@ -167,9 +187,6 @@ export function RunesPanel(props: ChampSelectPanelProps) {
   const editorPage = createMemo<PerkPage | undefined>((prev) => {
     return pickedPage() ?? prev
   })
-  const isEditorOpen = createMemo(() => {
-    return isSheetOpen() && sheet() === 'editor'
-  })
 
   function showError() {
     toast.add({ title: t('errors.generic'), type: 'error' })
@@ -202,28 +219,11 @@ export function RunesPanel(props: ChampSelectPanelProps) {
 
   createEffect(
     () => {
-      return isEditorOpen() && !pickedPage()?.isEditable ? editorPage() : undefined
+      return sheet() === 'lost'
     },
     (lost) => {
-      if (!lost) {
-        return
-      }
-
-      setIsSheetOpen(false)
-      showError()
-    },
-  )
-
-  // Kept until it's read back as the one in use, and while its sheet is open
-  createEffect(
-    () => {
-      const currentPicked = picked()
-
-      return currentPicked !== undefined && currentPicked === currentId() && !isSheetOpen() && isLastWord(currentQuery)
-    },
-    (shouldClear) => {
-      if (shouldClear) {
-        setPicked(undefined)
+      if (lost) {
+        showError()
       }
     },
   )
@@ -239,15 +239,14 @@ export function RunesPanel(props: ChampSelectPanelProps) {
   function handleOpenChange(isOpen: boolean) {
     if (!isOpen) {
       leaveSheet()
+      setSheet(undefined)
     }
-
-    setIsSheetOpen(isOpen)
   }
 
   // Saved, but not in use: that's tried again from the list, without saving it twice
   function handleUnused() {
     showError()
-    setIsSheetOpen(false)
+    setSheet(undefined)
   }
 
   async function saveEdited(page: PerkPage) {
@@ -294,7 +293,7 @@ export function RunesPanel(props: ChampSelectPanelProps) {
     }
 
     if (epoch === sheetEpoch) {
-      setIsSheetOpen(false)
+      setSheet(undefined)
       setPicked(undefined)
     }
   }
@@ -333,12 +332,13 @@ export function RunesPanel(props: ChampSelectPanelProps) {
     }
   }
 
-  function openSheet(next: RuneSheet) {
+  function openSheet(next: 'editor' | 'recommender') {
+    const pageId = value()
+
     leaveSheet()
-    setSheet(next)
-    setIsSheetOpen(true)
+    setSheet(next === 'editor' ? { editorPageId: pageId } : 'recommender')
     // The sheet is for this page, even if the PC makes another the current one meanwhile
-    setPicked(value())
+    setPicked(pageId)
   }
 
   // Asked through the query, so the list and Picks have the same word, and nothing read before it comes after
@@ -499,7 +499,7 @@ export function RunesPanel(props: ChampSelectPanelProps) {
 
     // With its page in use there's nothing to try again, even without its spells
     if (isUsed && !signal.aborted) {
-      setIsSheetOpen(false)
+      setSheet(undefined)
     }
   }
 
@@ -509,7 +509,14 @@ export function RunesPanel(props: ChampSelectPanelProps) {
         <h2 {...attrs(text.heading2, styles.subtitle)}>{t('champSelect.selectRunes')}</h2>
 
         <ScrollArea contentStyle={styles.content} style={styles.scroll}>
-          <RadioGroup aria-label={t('champSelect.runes')} style={styles.list} value={value()} onValueChange={setPicked}>
+          <RadioGroup
+            aria-label={t('champSelect.runes')}
+            style={styles.list}
+            value={value()}
+            onValueChange={(pageId) => {
+              setPicked(pendingPick(pageId))
+            }}
+          >
             <For each={pages()}>
               {(page) => {
                 const isPicked = () => {
@@ -573,7 +580,7 @@ export function RunesPanel(props: ChampSelectPanelProps) {
               <RunePageEditor
                 hasError={savePage.isError}
                 isSaving={writingCount() > 0 || isApplying() || isReading()}
-                open={isEditorOpen() && Boolean(pickedPage()?.isEditable)}
+                open={typeof sheet() === 'object'}
                 page={currentEditorPage()}
                 onOpenChange={handleOpenChange}
                 onRetry={hasFailedRead() ? readAgain : undefined}
@@ -589,7 +596,7 @@ export function RunesPanel(props: ChampSelectPanelProps) {
           championId={props.champSelect.runeTarget.championId}
           isApplying={writingCount() > 0 || isApplying()}
           mapId={props.champSelect.runeTarget.mapId}
-          open={isSheetOpen() && sheet() === 'recommender'}
+          open={sheet() === 'recommender'}
           position={props.champSelect.runeTarget.position}
           onApply={(page) => {
             void applyRecommended(page)

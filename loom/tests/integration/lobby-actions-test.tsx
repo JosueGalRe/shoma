@@ -1416,6 +1416,43 @@ describe('the rune recommender in ARAM', () => {
       await click('Edit Eight')
     }
 
+    test('an editor stays closed after its page becomes editable again', async () => {
+      await editEight(SEVEN)
+      expect(findSheetButton('Confirm')).toBeDefined()
+
+      transport.setState(LcuPaths.perks.pages, [SEVEN, { ...EIGHT, isEditable: false }])
+      await queryClient.invalidateQueries({ queryKey: ['lcu'] })
+      await settle(500)
+      expect(document.body.textContent).toContain('Something went wrong.')
+
+      transport.setState(LcuPaths.perks.pages, [SEVEN, EIGHT])
+      await queryClient.invalidateQueries({ queryKey: ['lcu'] })
+      await settle()
+      expect(findSheetButton('Confirm')).toBeUndefined()
+      expect(findButton('Edit Eight')).toBeDefined()
+    })
+
+    test('a pick follows later PC changes once confirmed with the sheet closed', async () => {
+      await editEight(SEVEN)
+      await tellCurrentPage(EIGHT)
+      await tellCurrentPage(SEVEN)
+      await closeSheet()
+      expect(readPickedRadios()).toEqual(['Eight'])
+
+      await tellCurrentPage(EIGHT)
+      await tellCurrentPage(SEVEN)
+      expect(readPickedRadios()).toEqual(['Seven'])
+    })
+
+    test('picking the current page again releases the local override', async () => {
+      await listEight(SEVEN)
+      await pressRadio('Seven')
+      expect(readPickedRadios()).toEqual(['Seven'])
+
+      await tellCurrentPage(EIGHT)
+      expect(readPickedRadios()).toEqual(['Eight'])
+    })
+
     // Editing 8, with 7 in use and a client that keeps what it's sent, and has no page it was told to delete
     async function editPage8WithKeep(): Promise<void> {
       queryDefaults = {
