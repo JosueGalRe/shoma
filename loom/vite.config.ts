@@ -44,7 +44,7 @@ export default defineConfig(({ mode }) => {
             groups: [
               {
                 name: 'solid',
-                test: /node_modules\/(?<pkg>solid-js|@solidjs\/)\//,
+                test: /node_modules\/(?<pkg>solid-js|@solidjs)\//,
               },
               {
                 name: 'tanstack',
