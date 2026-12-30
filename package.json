@@ -6,6 +6,7 @@
     "build": "pnpm -r run build",
     "test": "pnpm -r run test",
     "fmt": "pnpm run fmt:loom && pnpm run fmt:conduit && pnpm run fmt:leyline && vp fmt --check packages",
+    "fmt:check": "pnpm run fmt:loom && pnpm run fmt:conduit && pnpm --filter @shoma/leyline exec oxfmt --check src tests && vp fmt --check packages",
     "fmt:loom": "pnpm --filter @shoma/loom fmt",
     "fmt:conduit": "pnpm --filter @shoma/conduit fmt",
     "fmt:leyline": "pnpm --filter @shoma/leyline fmt",

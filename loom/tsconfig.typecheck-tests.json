@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["tests/integration/ui-icon-button-test.tsx", "tests/integration/ui-otp-field-test.tsx"]
+}

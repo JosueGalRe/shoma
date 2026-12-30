@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vp dev",
     "build": "tsrs -p tsconfig.build.json --noEmit --fast --pretty false && vp build",
-    "typecheck": "tsrs -p tsconfig.build.json --noEmit --fast --pretty false",
+    "typecheck": "tsrs -p tsconfig.build.json --noEmit --fast --pretty false && pnpm run typecheck:tests",
+    "typecheck:tests": "tsrs -p tsconfig.typecheck-tests.json --noEmit --pretty false",
     "typecheck:debug": "tsrs -p tsconfig.build.json --noEmit --extendedDiagnostics --pretty false",
     "fmt": "vp fmt --check",
     "lint": "vp lint --max-warnings=0",
