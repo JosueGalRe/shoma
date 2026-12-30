@@ -1,16 +1,13 @@
 import { createEffect, createMemo, lazy, Loading, Match, Show, Switch } from 'solid-js'
 
-import { Loader } from '@shoma/ui/loader'
-import { attrs, create } from '@stylexjs/stylex'
-
 import { AppShell } from '@/components/layout'
+import { RouteFallback } from '@/components/route-fallback'
 import { UpdatePrompt } from '@/components/update-prompt'
 import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
 import { isConnectedScreen, useNavigationStore } from '@/core/navigation'
 import { usePwaUpdate } from '@/core/pwa/use-pwa-update'
 import { useRelayStore } from '@/core/state/relay-store'
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
-import { useTranslation } from '@/i18n'
 import { useGlobalSessionReconnect } from '@/lib/reconnect-utils'
 
 const ConnectScreenRoute = lazy(async () => {
@@ -54,16 +51,6 @@ const ChampSelectScreen = lazy(async () => {
 
   return { default: mod.ChampSelectRouteComponent }
 })
-
-function RouteFallback() {
-  const { t } = useTranslation()
-
-  return (
-    <main {...attrs(styles.loading)}>
-      <Loader aria-label={t('common.loading')} />
-    </main>
-  )
-}
 
 export function App() {
   useGlobalSessionReconnect()
@@ -138,13 +125,3 @@ export function App() {
     </AppShell>
   )
 }
-
-const styles = create({
-  loading: {
-    alignItems: 'center',
-    display: 'flex',
-    flexGrow: 1,
-    justifyContent: 'center',
-    minHeight: 0,
-  },
-})

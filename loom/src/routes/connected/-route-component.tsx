@@ -1,10 +1,9 @@
 import { Show } from '@solidjs/web'
 import type { JSX } from '@solidjs/web'
-import { createSignal, onCleanup } from 'solid-js'
+import { createSignal } from 'solid-js'
 
 import { OverlayContainer, OverlayCounter } from '@shoma/ui/overlay-container'
 import { ToastProvider } from '@shoma/ui/toast'
-import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
 import { useSocialHistory } from '@/core/navigation'
@@ -21,19 +20,12 @@ import { SocialScreen } from '@/features/social/components/social-screen'
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
 import { useTranslation } from '@/i18n'
 
+import { PanelSlot } from './-components/panel-slot'
 import { useDdragonPrefetch } from './-hooks/use-dd-prefetch'
 import { useSocialWait } from './-hooks/use-social-wait'
 
 export interface ConnectedRouteComponentProps {
   children?: JSX.Element
-}
-
-function PanelSlot(props: { onElement: (element: HTMLDivElement | null) => void }) {
-  onCleanup(() => {
-    props.onElement(null)
-  })
-
-  return <div ref={props.onElement} {...attrs(styles.panel)} />
 }
 
 // Each screen draws its own TopBar and background; this layout keeps only what runs across all of them, and in a wide
@@ -143,20 +135,6 @@ const styles = create({
     pointerEvents: 'none',
     position: 'absolute',
     zIndex: 40,
-  },
-  // Social at the screens' right, as in the client; it gives up its width first. Contained, so the sheets Social opens
-  // In it keep their fixed viewport to its box
-  panel: {
-    // The toasts are over the screens, not here
-    '--toast-height': '0px',
-    borderInlineStartColor: color.border,
-    borderInlineStartStyle: 'solid',
-    borderInlineStartWidth: 1,
-    contain: 'paint',
-    flexBasis: 412,
-    flexShrink: 1,
-    minWidth: 320,
-    position: 'relative',
   },
   screen: {
     display: 'flex',

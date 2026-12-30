@@ -1,14 +1,10 @@
 import { Show } from '@solidjs/web'
-import { createEffect, createMemo, createSignal, flush, onCleanup, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, flush, untrack } from 'solid-js'
 
-import { BottomNav, BottomNavTab } from '@shoma/ui/bottom-nav'
-import { Icon } from '@shoma/ui/icon'
 import { ScreenBackground } from '@shoma/ui/screen-background'
 import { Tabs, TabsPanel } from '@shoma/ui/tabs'
-import { color } from '@shoma/ui/tokens/color.stylex'
-import { attrs, create } from '@stylexjs/stylex'
+import { create } from '@stylexjs/stylex'
 
-import { screenFoot } from '@/components/layout/toast-feet'
 import { useChampSelect } from '@/features/champ-select'
 import { useCompanionEditor } from '@/features/champ-select/hooks/use-companion-editor'
 import { useEmoteEditor } from '@/features/champ-select/hooks/use-emote-editor'
@@ -16,6 +12,7 @@ import { focusSectionTab } from '@/features/champ-select/hooks/use-return-focus'
 import { useTranslation } from '@/i18n'
 
 import { AssignedPositions } from './-components/assigned-positions'
+import { ChampSelectFoot } from './-components/champ-select-foot'
 import { ChampSelectHeader } from './-components/champ-select-header'
 import { isBanStage, readChampSelectStage, STAGE_TITLES } from './-components/champ-select-screen-utils'
 import { ChampionPanel } from './-components/champion-panel'
@@ -43,71 +40,6 @@ function isChampSelectTab(value: string): value is ChampSelectTab {
     value === 'rune' ||
     value === 'spell' ||
     value === 'ward'
-  )
-}
-
-interface ChampSelectFootProps {
-  hasCompanions: boolean
-  hasEmotes: boolean
-  hasRunes: boolean
-  hasWards: boolean
-  isPickingCards: boolean
-  setActionSlot: (element: HTMLDivElement | null) => void
-}
-
-// Separate component inside <Show when={!isStarting()}> so screenFoot cleans up its height when the footer unmounts
-function ChampSelectFoot(props: ChampSelectFootProps) {
-  const { t } = useTranslation()
-  const footRef = screenFoot()
-
-  onCleanup(() => {
-    props.setActionSlot(null)
-  })
-
-  return (
-    <div ref={footRef} data-sections="" {...attrs(styles.foot)}>
-      <div ref={props.setActionSlot} {...attrs(styles.action)} />
-
-      <BottomNav aria-label={t('champSelect.sections')} dense={props.hasRunes && props.hasCompanions && props.hasEmotes}>
-        <BottomNavTab icon={<Icon name="champion" />} value="champion">
-          {t('champSelect.champion')}
-        </BottomNavTab>
-
-        <Show when={!props.isPickingCards}>
-          <BottomNavTab icon={<Icon name="spell" />} value="spell">
-            {t('champSelect.spell')}
-          </BottomNavTab>
-        </Show>
-
-        <BottomNavTab icon={<Icon name="dashboard" />} value="picks">
-          {t('champSelect.picks')}
-        </BottomNavTab>
-
-        <Show when={props.hasRunes}>
-          <BottomNavTab icon={<Icon name="rune" />} value="rune">
-            {t('champSelect.rune')}
-          </BottomNavTab>
-        </Show>
-
-        <Show when={props.hasWards}>
-          <BottomNavTab icon={<Icon name="sentinel" />} value="ward">
-            {t('champSelect.wards')}
-          </BottomNavTab>
-        </Show>
-
-        <Show when={props.hasCompanions}>
-          <BottomNavTab icon={<Icon name="tacticians" />} value="companion">
-            {t('champSelect.companions.tab')}
-          </BottomNavTab>
-        </Show>
-
-        <Show when={props.hasEmotes}>
-          <BottomNavTab icon={<Icon name="emote" />} value="emote">
-            {t('champSelect.emotes.title')}
-          </BottomNavTab>
-        </Show>
-      </BottomNav>
-    </div>
   )
 }
 
@@ -316,25 +248,10 @@ export function ChampSelectRouteComponent() {
 }
 
 const styles = create({
-  // Figma "Bottom Action": 16 above and below the button, 24 at the sides; gone when the section has no button
-  action: {
-    backgroundColor: color.background,
-    display: 'flex',
-    flexDirection: 'column',
-    flexShrink: 0,
-    paddingBlock: { ':empty': 0, default: 16 },
-    paddingInline: 24,
-  },
   // Over an open keyboard there's no room for a grid that scrolls inside: it takes its own height, and the screen scrolls
   // Over the bottom action
   championPanel: {
     flexShrink: { '@media (max-height: 500px)': 0, default: 1 },
-  },
-  foot: {
-    bottom: 0,
-    flexShrink: 0,
-    position: { '@media (max-height: 500px)': 'sticky', default: 'static' },
-    zIndex: { '@media (max-height: 500px)': 1, default: 'auto' },
   },
   panel: {
     display: 'flex',
