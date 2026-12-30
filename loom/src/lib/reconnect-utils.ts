@@ -57,10 +57,10 @@ export function useGlobalSessionReconnect(): void {
       return {
         clientState: clientState(),
         isDevRoute: isReconnectDevRoute(screenToPath(navigation.screen)),
-        status: relay.status,
       }
     },
-    ({ clientState: currentClientState, isDevRoute, status }) => {
+    ({ clientState: currentClientState, isDevRoute }) => {
+      const { status } = useRelayStore.getState()
       const isNewClientState = lastClientState !== currentClientState
 
       lastClientState = currentClientState

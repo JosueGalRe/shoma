@@ -21,13 +21,14 @@ export function useRelayClient(options: Accessor<UseRelayClientOptions> | UseRel
   const [client, setClient] = createSignal<RelayClient | null>(null)
   let currentClient: RelayClient | null = null
 
-  const readOptions = () => {
-    return typeof options === 'function' ? options() : options
-  }
+  let latestOptions: UseRelayClientOptions = typeof options === 'function' ? { code: '' } : options
 
   const connectionKey = createMemo(
     () => {
-      const next = readOptions()
+      const next = typeof options === 'function' ? options() : options
+
+      latestOptions = next
+
       const isEnabled = next.enabled !== false && next.code.length > 0
 
       return { code: next.code, isEnabled }
@@ -46,7 +47,6 @@ export function useRelayClient(options: Accessor<UseRelayClientOptions> | UseRel
       return undefined
     }
 
-    const latestOptions = readOptions()
     const relayClient = new RelayClient({
       ...latestOptions,
       autoConnect: false,

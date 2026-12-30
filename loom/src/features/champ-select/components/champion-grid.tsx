@@ -10,7 +10,6 @@ import { TextField } from '@shoma/ui/text-field'
 import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/solid-query'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import {
@@ -19,6 +18,7 @@ import {
   favoriteChampionsDescriptor,
   recommendedChampionPositionsDescriptor,
 } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { BRAVERY_CHAMPION_ID, BRAVERY_TILE_URL } from '@/features/champ-select/arena'
 import { ROLE_ICONS } from '@/features/lobby/role-icons'

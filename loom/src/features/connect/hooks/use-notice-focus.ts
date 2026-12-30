@@ -1,4 +1,4 @@
-import { type Accessor, createEffect } from 'solid-js'
+import { type Accessor, createRenderEffect } from 'solid-js'
 
 // Who gets the focus when a notice over everything leaves, as its `finalFocus`: what had it before. The window's width may
 // Have opened that anew under the notice: then the dialog on top, whoever's it is, which gives it back itself as it closes
@@ -6,7 +6,7 @@ export function useNoticeFocus(isShown: Accessor<boolean>): () => boolean {
   let before: Element | null = null
   let wasInSocial = false
 
-  createEffect(isShown, (shown) => {
+  createRenderEffect(isShown, (shown) => {
     if (shown) {
       before = document.activeElement
       wasInSocial = Boolean(document.activeElement?.closest('[data-social]'))

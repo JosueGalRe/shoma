@@ -11,7 +11,6 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { useToast } from '@shoma/ui/use-toast'
 import { attrs, create } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/solid-query'
 
 import { screenFoot } from '@/components/layout/toast-feet'
 import { TopBar } from '@/components/layout/top-bar'
@@ -30,6 +29,7 @@ import {
   gameMapsDescriptor,
   recommendedChampionPositionsDescriptor,
 } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
 import { useTranslation } from '@/i18n'

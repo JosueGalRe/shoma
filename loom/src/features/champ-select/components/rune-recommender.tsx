@@ -8,7 +8,6 @@ import { Radio, RadioGroup } from '@shoma/ui/radio-group'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/solid-query'
 
 import {
   createLcuQueryOptions,
@@ -18,6 +17,7 @@ import {
   recommendedPagesDescriptor,
   summonerSpellsDescriptor,
 } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useTranslation } from '@/i18n'
 

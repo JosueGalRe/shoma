@@ -14,10 +14,11 @@ export function useSocialHistory(waiting: Accessor<boolean>, docked: Accessor<bo
   // A chat open beside the screens moves over Social once the viewport narrows below the docked width.
   createEffect(
     () => {
-      return { docked: docked(), openChatOpen: ui.openChat.open }
+      return { docked: docked(), openChatOpen: ui.openChat.open, waiting: waiting() }
     },
-    ({ docked: isDocked, openChatOpen }) => {
+    ({ docked: isDocked, openChatOpen, waiting: isWaiting }) => {
       navigation.setSocialListLevel(isDocked ? 0 : 1)
+      navigation.setSocialWaiting(isWaiting)
 
       if (!isDocked && openChatOpen) {
         ui.setSocialOpen(true)

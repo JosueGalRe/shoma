@@ -1,7 +1,5 @@
 import { createMemo } from 'solid-js'
 
-import { useQuery } from '@tanstack/solid-query'
-
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import {
   createLcuQueryOptions,
@@ -11,6 +9,7 @@ import {
   parseLcuFriends,
   useLcuFriendGroups,
 } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { readQueryData } from '@/core/query-utils'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { useSharedRelayClient } from '@/core/relay/use-relay-client'

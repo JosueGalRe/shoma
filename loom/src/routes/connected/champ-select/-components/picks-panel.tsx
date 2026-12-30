@@ -7,7 +7,6 @@ import { Icon } from '@shoma/ui/icon'
 import { ScrollArea } from '@shoma/ui/scroll-area'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/solid-query'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { EMOTE_WHEEL_SLOTS, EMPTY_EMOTE_ID } from '@/core/lcu/parsers/cosmetics'
@@ -20,6 +19,7 @@ import {
   perksDescriptor,
   writablePerksPagesDescriptor,
 } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { BRAVERY_CHAMPION_ID, BRAVERY_CIRCLE_URL } from '@/features/champ-select/arena'
 import { AbilitiesSheet } from '@/features/champ-select/components/abilities-sheet'

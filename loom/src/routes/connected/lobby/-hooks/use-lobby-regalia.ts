@@ -1,8 +1,7 @@
 import { type Accessor, createMemo } from 'solid-js'
 
-import { useQueries, useQuery } from '@tanstack/solid-query'
-
 import { bannerSkinsDescriptor, createLcuQueryOptions, playerRegaliaDescriptor } from '@/core/lcu/queries'
+import { useQueries, useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
 

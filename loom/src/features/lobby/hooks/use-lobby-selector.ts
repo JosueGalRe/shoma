@@ -1,6 +1,6 @@
 import { type Accessor, createEffect, createMemo } from 'solid-js'
 
-import { useQuery, useQueryClient } from '@tanstack/solid-query'
+import { useQueryClient } from '@tanstack/solid-query'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import {
@@ -13,6 +13,7 @@ import {
   watchLcu,
 } from '@/core/lcu/queries'
 import { useNavigationStore } from '@/core/navigation'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import { canPick, type LobbyPick } from '../utils/lobby-selectors'

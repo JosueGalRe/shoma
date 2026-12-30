@@ -13,7 +13,6 @@ import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { useToast } from '@shoma/ui/use-toast'
 import { attrs, create } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/solid-query'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
@@ -23,6 +22,7 @@ import {
   companionRarityTagsDescriptor,
   createLcuQueryOptions,
 } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { type CompanionDecision, findCompanionLevel, NO_COMPANION_CONTENT_ID } from '@/features/champ-select/account-save'
 import { CompanionSheet } from '@/features/champ-select/components/companion-sheet'
@@ -199,8 +199,9 @@ export function CompanionsPanel(props: CompanionsPanelProps) {
   // What can't be saved anymore isn't asked about, nor is it once it can be again
   const [isDecidingState, setIsDecidingState] = createSignal<{ contextId: number; open: boolean }>((prev) => {
     const currentContextId = props.contextId
+    const allowed = canSave()
 
-    if (!prev || prev.contextId !== currentContextId || !canSave()) {
+    if (!prev || prev.contextId !== currentContextId || !allowed) {
       return { contextId: currentContextId, open: false }
     }
 

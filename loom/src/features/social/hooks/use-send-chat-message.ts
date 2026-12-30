@@ -1,9 +1,10 @@
 import type { Accessor } from 'solid-js'
 
 import { LcuHttpMethod, LcuPaths } from '@shoma/protocol-contract'
-import { useMutation, useQueryClient } from '@tanstack/solid-query'
+import { useQueryClient } from '@tanstack/solid-query'
 
 import { conversationMessagesDescriptor, conversationsDescriptor } from '@/core/lcu/queries'
+import { useMutation } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useAccountStore } from '@/core/state/account-store'
 

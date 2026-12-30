@@ -1,5 +1,5 @@
 import { For, Show } from '@solidjs/web'
-import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
@@ -15,7 +15,6 @@ import {
   type QueryStatus,
   useIsMutating,
   useMutationState,
-  useQuery,
   useQueryClient,
 } from '@tanstack/solid-query'
 
@@ -34,6 +33,7 @@ import {
   readLcuNow,
   writablePerksPagesDescriptor,
 } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { RuneId, SpellId } from '@/core/types/branded'
 import { RunePageEditor } from '@/features/champ-select/components/rune-page-editor'
@@ -190,7 +190,14 @@ export function RunesPanel(props: ChampSelectPanelProps) {
   onCleanup(() => {
     isMounted = false
     sheetEpoch += 1
-    applying?.abort()
+
+    applying?.abort(
+      untrack(() => {
+        return props.champSelect.runeTarget.suppressesRunes
+      })
+        ? 'suppressed'
+        : 'unmount',
+    )
   })
 
   createEffect(
@@ -481,7 +488,7 @@ export function RunesPanel(props: ChampSelectPanelProps) {
         signal,
       })
     } catch {
-      if (!signal.aborted) {
+      if (!signal.aborted || signal.reason === 'suppressed') {
         showError()
       }
     } finally {

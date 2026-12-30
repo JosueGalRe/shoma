@@ -9,7 +9,7 @@ import { Stepper } from '@shoma/ui/stepper'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create, keyframes } from '@stylexjs/stylex'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/solid-query'
+import { useQueryClient } from '@tanstack/solid-query'
 
 import { screenFoot } from '@/components/layout/toast-feet'
 import { TopBar } from '@/components/layout/top-bar'
@@ -22,6 +22,7 @@ import {
   watchLcu,
 } from '@/core/lcu/queries'
 import { useNavigationStore } from '@/core/navigation'
+import { useMutation, useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import {
   DEFAULT_CUSTOM_GAME_FORM,
@@ -160,7 +161,7 @@ export function CreateLobbyRouteComponent() {
   })
 
   function goToLobbyAfterCreate() {
-    navigation.replaceScreen({ screen: 'lobby' })
+    navigation.pushScreen({ screen: 'lobby' })
   }
 
   function handleBack() {

@@ -1,10 +1,11 @@
 import { createMemo } from 'solid-js'
 
 import { LcuHttpMethod, LcuPaths } from '@shoma/protocol-contract'
-import { onlineManager, useQuery, useQueryClient } from '@tanstack/solid-query'
+import { onlineManager, useQueryClient } from '@tanstack/solid-query'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { createLcuQueryOptions, gameflowPhaseDescriptor, invitesDescriptor, watchLcu } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useRelayStore } from '@/core/state/relay-store'
 

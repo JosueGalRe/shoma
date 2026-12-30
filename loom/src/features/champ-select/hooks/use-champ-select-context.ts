@@ -56,9 +56,16 @@ export function useChampSelectContext(
   const now = createMemo<ChampSelectContext | null>(() => {
     const currentSession = game.session
 
-    return currentSession && findLocalMember(currentSession)
-      ? { puuid: puuid(), reconnections: reconnections(), session: currentSession }
-      : null
+    if (!currentSession || !findLocalMember(currentSession)) {
+      return null
+    }
+
+    // Snapshot key identity fields explicitly so context changes always register
+    return {
+      puuid: puuid(),
+      reconnections: reconnections(),
+      session: { ...currentSession },
+    }
   })
 
   // The account can answer before the cached session even starts refetching. Wait for a new read or update.

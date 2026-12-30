@@ -1,7 +1,7 @@
 import { type Accessor, createEffect, createMemo, untrack } from 'solid-js'
 
 import { LcuPaths } from '@shoma/protocol-contract'
-import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/solid-query'
+import { useIsMutating, useMutationState, useQueryClient } from '@tanstack/solid-query'
 import { string } from 'valibot'
 
 import { quickPlaySlotWritesKey, useSavePerkPage, useSetQuickplayPlayerSlots } from '@/core/lcu/lcu-mutations'
@@ -14,6 +14,7 @@ import {
   summonerSpellsDescriptor,
   watchLcu,
 } from '@/core/lcu/queries'
+import { useMutation, useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import {
@@ -173,6 +174,11 @@ export function useQuickPlaySlots(
       draft: isOwnChange ? previous.draft : previous.draft + 1,
       knownId: isOwnChange ? sent.id : previous.knownId,
     }
+  })
+
+  // Memoize the numeric draft so own-save updates to `base` never invalidate downstream drafts when `draft` is unchanged
+  const draft = createMemo(() => {
+    return base().draft
   })
 
   const spells = createMemo(() => {
@@ -358,7 +364,7 @@ export function useQuickPlaySlots(
     },
     // Another one once the options change from elsewhere: what was picked on the old ones is for no others
     get draft() {
-      return base().draft
+      return draft()
     },
     get error() {
       return setSlots.error

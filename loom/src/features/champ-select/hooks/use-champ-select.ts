@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createRenderEffect, createSignal } from 'solid-js'
 
-import { hashKey, useQuery, useQueryClient } from '@tanstack/solid-query'
+import { hashKey, useQueryClient } from '@tanstack/solid-query'
 
 import { type ChampionSummary, useChampions } from '@/core/http/ddragon'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
@@ -18,6 +18,7 @@ import {
   wardSkinsDescriptor,
   watchLcu,
 } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import {
   type ChampSelectAction,
@@ -275,6 +276,8 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
   }>((prev) => {
     const currentContextId = context.id
     const member = localMember()
+    const memberSpell1 = member?.spell1Id
+    const memberSpell2 = member?.spell2Id
 
     if (!prev || prev.contextId !== currentContextId) {
       return { contextId: currentContextId, value: {} }
@@ -283,7 +286,7 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
     const { spell1Id, spell2Id, ...otherOverrides } = prev.value
 
     // Once the client echoes both spells, its next pair takes precedence.
-    if (spell1Id !== undefined && spell2Id !== undefined && member?.spell1Id === spell1Id && member.spell2Id === spell2Id) {
+    if (spell1Id !== undefined && spell2Id !== undefined && memberSpell1 === spell1Id && memberSpell2 === spell2Id) {
       return { contextId: currentContextId, value: otherOverrides }
     }
 

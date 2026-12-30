@@ -1,8 +1,9 @@
-import { useQuery, useQueryClient } from '@tanstack/solid-query'
+import { useQueryClient } from '@tanstack/solid-query'
 
 import { useSaveChatSettings } from '@/core/lcu/lcu-mutations'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { chatSettingsDescriptor, createLcuQueryOptions } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { readQueryData } from '@/core/query-utils'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 

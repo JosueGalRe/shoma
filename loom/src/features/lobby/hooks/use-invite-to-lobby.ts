@@ -1,7 +1,8 @@
-import { useMutation, useQueryClient } from '@tanstack/solid-query'
+import { useQueryClient } from '@tanstack/solid-query'
 
 import { useInvitePlayer } from '@/core/lcu/lcu-mutations'
 import { queueDescriptor, sentInvitesDescriptor, watchLcu } from '@/core/lcu/queries'
+import { useMutation } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import { canInviteOthers, isInvited } from '../utils/lobby-invites'

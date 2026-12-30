@@ -25,7 +25,10 @@ interface PendingReplace {
 let pendingReplace: PendingReplace | null = null
 let pendingGoOver = false
 let socialListLevel: 0 | 1 = 1
+let socialWaiting = false
+let lastKnownIndex = 0
 let historyInitialized = false
+let isInsideViewTransition = false
 
 function isConnectView(value: unknown): value is ConnectView {
   return value === 'scan' || value === 'sessions'
@@ -141,17 +144,28 @@ function canUseViewTransitions(): boolean {
 }
 
 function runWithViewTransition(shouldTransition: boolean, update: () => void): void {
-  if (!shouldTransition || !canUseViewTransitions()) {
+  if (!shouldTransition || isInsideViewTransition || !canUseViewTransitions()) {
     update()
 
     return
   }
 
   try {
-    document.startViewTransition(() => {
-      update()
-      flush()
+    const transition = document.startViewTransition(() => {
+      isInsideViewTransition = true
+
+      try {
+        update()
+        flush()
+      } finally {
+        isInsideViewTransition = false
+      }
     })
+
+    // Test mocks may only provide updateCallbackDone; guard optional promises defensively.
+    Reflect.get(transition, 'ready')?.catch?.(() => {})
+    Reflect.get(transition, 'finished')?.catch?.(() => {})
+    Reflect.get(transition, 'updateCallbackDone')?.catch?.(() => {})
   } catch {
     update()
   }
@@ -174,6 +188,10 @@ function writeHistory(mode: 'push' | 'replace', snapshot: NavigationHistoryState
 }
 
 function readCurrentUiSocialLevel(): SocialHistoryLevel {
+  if (socialWaiting) {
+    return 0
+  }
+
   const { isSocialOpen, openChat } = useUiStore.getState()
 
   if (openChat.open) {
@@ -245,6 +263,8 @@ export const useNavigationStore = createSolidStore<NavigationStore>((set, get) =
       const nextIndex = current.historyIndex + 1
       const shouldTransition = options?.transition !== false && current.screen.screen !== next.screen
 
+      lastKnownIndex = nextIndex
+
       runWithViewTransition(shouldTransition, () => {
         set({
           historyIndex: nextIndex,
@@ -299,6 +319,9 @@ export const useNavigationStore = createSolidStore<NavigationStore>((set, get) =
     setSocialListLevel(listLevel) {
       socialListLevel = listLevel
     },
+    setSocialWaiting(waiting) {
+      socialWaiting = waiting
+    },
     syncSocialHistory(targetLevel) {
       const current = get()
 
@@ -332,6 +355,8 @@ export const useNavigationStore = createSolidStore<NavigationStore>((set, get) =
           )
         }
 
+        lastKnownIndex = nextIndex
+
         set({
           historyIndex: nextIndex,
           historySocialLevel: targetLevel,
@@ -350,9 +375,20 @@ export const useNavigationStore = createSolidStore<NavigationStore>((set, get) =
   }
 })
 
+function scheduleSocialResync(): void {
+  queueMicrotask(() => {
+    useNavigationStore.getState().syncSocialHistory(readCurrentUiSocialLevel())
+  })
+}
+
 function handlePopState(event: PopStateEvent): void {
   const current = useNavigationStore.getState()
   const nextEntry = isNavigationHistoryState(event.state) ? event.state : null
+  const previousIndex = current.historyIndex
+
+  if (nextEntry) {
+    lastKnownIndex = Math.max(lastKnownIndex, nextEntry.index, previousIndex)
+  }
 
   if (pendingReplace !== null) {
     const queued = pendingReplace
@@ -378,18 +414,7 @@ function handlePopState(event: PopStateEvent): void {
       queued.url,
     )
 
-    return
-  }
-
-  if (pendingGoOver) {
-    pendingGoOver = false
-
-    if (nextEntry) {
-      useNavigationStore.setState({
-        historyIndex: nextEntry.index,
-        historySocialLevel: nextEntry.socialLevel,
-      })
-    }
+    scheduleSocialResync()
 
     return
   }
@@ -422,7 +447,30 @@ function handlePopState(event: PopStateEvent): void {
     return
   }
 
-  const shouldTransition = current.screen.screen !== nextEntry.screen.screen
+  const wasGoOver = pendingGoOver
+
+  pendingGoOver = false
+
+  const uiLevel = readCurrentUiSocialLevel()
+
+  // Skip over closed overlay levels BEFORE updating `screen` or starting a ViewTransition so
+  // Gameflow redirection never reacts to a skipped entry and no transition is cut short.
+  if (nextEntry.socialLevel > uiLevel && typeof globalThis.history?.go === 'function') {
+    const isMovingForward = nextEntry.index > previousIndex
+    const hasScreenAhead = isMovingForward && nextEntry.index < lastKnownIndex
+
+    useNavigationStore.setState({
+      historyIndex: nextEntry.index,
+      historySocialLevel: nextEntry.socialLevel,
+    })
+
+    pendingGoOver = true
+    globalThis.history.go(hasScreenAhead ? 1 : uiLevel - nextEntry.socialLevel)
+
+    return
+  }
+
+  const shouldTransition = !wasGoOver && current.screen.screen !== nextEntry.screen.screen
 
   runWithViewTransition(shouldTransition, () => {
     useNavigationStore.setState({
@@ -432,18 +480,12 @@ function handlePopState(event: PopStateEvent): void {
     })
   })
 
-  const uiLevel = readCurrentUiSocialLevel()
-
   if (nextEntry.socialLevel < uiLevel) {
-    closeOverlaysToLevel(nextEntry.socialLevel)
-
-    return
-  }
-
-  // Forward landed on a closed overlay entry: step back over it so it doesn't ghost over the screen.
-  if (nextEntry.socialLevel > uiLevel && typeof globalThis.history?.go === 'function') {
-    pendingGoOver = true
-    globalThis.history.go(uiLevel - nextEntry.socialLevel)
+    if (wasGoOver) {
+      scheduleSocialResync()
+    } else {
+      closeOverlaysToLevel(nextEntry.socialLevel)
+    }
   }
 }
 
@@ -457,6 +499,8 @@ export function initNavigationHistory(): void {
   const existing = isNavigationHistoryState(globalThis.history.state) ? globalThis.history.state : null
   const current = useNavigationStore.getState()
   const initialIndex = existing?.index ?? 0
+
+  lastKnownIndex = initialIndex
 
   useNavigationStore.setState({
     historyIndex: initialIndex,
@@ -481,6 +525,8 @@ export function resetNavigationForTest(options?: { pairingCode?: string; screen?
   pendingReplace = null
   pendingGoOver = false
   socialListLevel = 1
+  socialWaiting = false
+  lastKnownIndex = 0
 
   const nextScreen: AppScreen = options?.screen ?? { screen: 'connect' }
   const nextCode = options && 'pairingCode' in options ? options.pairingCode : readCurrentPairingCode()

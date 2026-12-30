@@ -2,10 +2,10 @@ import { For } from '@solidjs/web'
 import { createMemo, createSignal } from 'solid-js'
 
 import { attrs, create } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/solid-query'
 
 import { createLcuQueryOptions, currentSummonerDescriptor } from '@/core/lcu/queries'
 import { useNavigationStore } from '@/core/navigation'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { InfoSheet } from '@/features/champ-select/components/info-sheet'
 import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'

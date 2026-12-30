@@ -24,22 +24,44 @@ const NONE = 'none'
 // Figma "Emote/Bottom Sheet Selection" (390:23458): the player's emotes for one slot. CONFIRM leaves it in the draft
 export function EmotePickerSheet(props: EmotePickerSheetProps) {
   const { t } = useTranslation()
-  // Each opening starts on the slot's emote; resetting on close would show while the sheet slides away
+  // Track only real open/close booleans; `null` suspends during reconnect without resetting the draft on resume.
+  let wasOpen = false
+  let wasSearchOpen = false
   const [draft, setDraft] = createSignal<number | null>((prev) => {
-    if (props.open === true) {
+    const isOpen = props.open
+
+    if (isOpen === null) {
+      return prev !== undefined
+        ? prev
+        : untrack(() => {
+            return props.value
+          })
+    }
+
+    const didJustOpen = isOpen && !wasOpen
+
+    wasOpen = isOpen
+
+    if (didJustOpen || prev === undefined) {
       return untrack(() => {
         return props.value
       })
     }
 
-    return prev !== undefined
-      ? prev
-      : untrack(() => {
-          return props.value
-        })
+    return prev
   })
   const [search, setSearch] = createSignal<string>((prev) => {
-    if (props.open === true) {
+    const isOpen = props.open
+
+    if (isOpen === null) {
+      return prev ?? ''
+    }
+
+    const didJustOpen = isOpen && !wasSearchOpen
+
+    wasSearchOpen = isOpen
+
+    if (didJustOpen) {
       return ''
     }
 
@@ -52,6 +74,18 @@ export function EmotePickerSheet(props: EmotePickerSheetProps) {
   })
   const shown = createMemo(() => {
     return searchEmotes(sortEmotes(owned(), sort()), search(), props.championNames)
+  })
+  const shownIds = createMemo(() => {
+    return shown().map((emote) => {
+      return emote.itemId
+    })
+  })
+  const shownById = createMemo(() => {
+    return new Map(
+      shown().map((emote) => {
+        return [emote.itemId, emote] as const
+      }),
+    )
   })
   const canPick = createMemo(() => {
     const currentDraft = draft()
@@ -156,16 +190,20 @@ export function EmotePickerSheet(props: EmotePickerSheetProps) {
               }
             }}
           >
-            <For each={shown()}>
-              {(emote) => {
+            <For each={shownIds()}>
+              {(itemId) => {
+                const emote = () => {
+                  return shownById().get(itemId)
+                }
+
                 return (
                   <Tile
                     fallbackToLabel
-                    image={emote.imagePath ? communityDragonGameDataUrl(emote.imagePath) : ''}
-                    label={emote.name || t('champSelect.emotes.unknown', { id: emote.itemId })}
+                    image={emote()?.imagePath ? communityDragonGameDataUrl(emote()?.imagePath ?? '') : ''}
+                    label={emote()?.name || t('champSelect.emotes.unknown', { id: itemId })}
                     loading="lazy"
                     style={styles.tile}
-                    value={String(emote.itemId)}
+                    value={String(itemId)}
                   />
                 )
               }}

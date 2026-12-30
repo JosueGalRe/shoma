@@ -1,11 +1,12 @@
 import { createMemo, createSignal } from 'solid-js'
 
 import { LcuHttpMethod, LcuPaths } from '@shoma/protocol-contract'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/solid-query'
+import { useQueryClient } from '@tanstack/solid-query'
 import { boolean, object, string } from 'valibot'
 
 import { finiteNumber, parseObjectOrNull, parseOrNull } from '@/core/lcu/parsers/base'
 import { createLcuQueryOptions, type LcuQueryDescriptor } from '@/core/lcu/queries'
+import { useMutation, useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import { readQueryData } from './use-lobby-support'

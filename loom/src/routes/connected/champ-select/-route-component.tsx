@@ -138,7 +138,10 @@ export function ChampSelectRouteComponent() {
   })
   // A closed loadout tab must not reopen when the deal ends or runes return.
   const [chosenTab, setChosenTab] = createSignal<ChampSelectTab>((prev: ChampSelectTab = 'champion') => {
-    if ((isPickingCards() && prev !== 'champion' && prev !== 'picks') || (prev === 'rune' && !hasRunes())) {
+    const pickingCards = isPickingCards()
+    const runesAvailable = hasRunes()
+
+    if ((pickingCards && prev !== 'champion' && prev !== 'picks') || (prev === 'rune' && !runesAvailable)) {
       return 'picks'
     }
 
@@ -155,7 +158,7 @@ export function ChampSelectRouteComponent() {
     return isGone ? 'picks' : current
   })
   const [isTeamsOpen, setIsTeamsOpen] = createSignal(false)
-  const [actionSlot, setActionSlot] = createSignal<HTMLDivElement | null>(null)
+  const [actionSlot, setActionSlot] = createSignal<HTMLDivElement | null>(null, { ownedWrite: true })
   const [isIntroShown, setIsIntroShown] = createSignal(untrack(stage) === 'planning')
   const [askedTradeId, setAskedTradeId] = createSignal<number | null>(null)
   // Figma "prepare for battle": once the game is starting nothing can change, so only the picks stay

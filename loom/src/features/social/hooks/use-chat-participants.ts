@@ -1,9 +1,8 @@
 import { type Accessor, createMemo } from 'solid-js'
 
-import { useQuery } from '@tanstack/solid-query'
-
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { conversationParticipantsDescriptor, createLcuQueryOptions } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { readQueryData } from '@/core/query-utils'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 

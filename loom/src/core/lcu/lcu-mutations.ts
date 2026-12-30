@@ -8,9 +8,10 @@ import {
   LcuPaths,
   type LcuQuickplayPlayerSlotsBody,
 } from '@shoma/protocol-contract'
-import { hashKey, type QueryClient, useMutation, useQueryClient } from '@tanstack/solid-query'
+import { hashKey, type QueryClient, useQueryClient } from '@tanstack/solid-query'
 
 import { debugError, debugLog } from '@/core/debug'
+import { useMutation } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import { champSelectSettingsDescriptor, perksCurrentPageDescriptor, perksPagesDescriptor } from './queries/game-data'

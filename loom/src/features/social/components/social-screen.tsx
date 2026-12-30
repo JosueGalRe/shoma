@@ -59,8 +59,10 @@ export function SocialScreen(props: SocialScreenProps) {
       return ui.isLossDismissed || (props.panel === null && !ui.isSocialOpen)
     },
     (shouldCloseSheet) => {
-      if (shouldCloseSheet && sheet() !== null) {
-        setSheet(null)
+      if (shouldCloseSheet) {
+        setSheet((current) => {
+          return current === null ? current : null
+        })
       }
     },
   )

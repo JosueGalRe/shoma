@@ -2,11 +2,11 @@ import { createMemo, createSignal } from 'solid-js'
 
 import { Tab, Tabs, TabsList, TabsPanel } from '@shoma/ui/tabs'
 import { create } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/solid-query'
 
 import { useSaveChampSelectSettings } from '@/core/lcu/lcu-mutations'
 import { champSelectSettingsDescriptor, createLcuQueryOptions, queueChampionsDescriptor } from '@/core/lcu/queries'
 import { useNavigationStore } from '@/core/navigation'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { ChampionGrid } from '@/features/champ-select/components/champion-grid'
 import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'

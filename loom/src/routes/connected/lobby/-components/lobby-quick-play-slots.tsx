@@ -4,11 +4,11 @@ import { createMemo } from 'solid-js'
 
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/solid-query'
 
 import { communityDragonGameDataUrl, useChampions, useRunes } from '@/core/http/ddragon'
 import { readQuickPlayKeystone, readRole } from '@/core/lcu/parsers/lobby'
 import { createLcuQueryOptions, summonerSpellsDescriptor } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
 import { ROLE_ICONS } from '@/features/lobby/role-icons'

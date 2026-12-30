@@ -9,9 +9,9 @@ import { OverlayContainer } from '@shoma/ui/overlay-container'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create, keyframes } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/solid-query'
 
 import { createLcuQueryOptions, lobbySessionDescriptor } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { readQueryData } from '@/core/query-utils'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { BlockBehind } from '@/features/connect/components/block-behind'
@@ -135,10 +135,10 @@ export function ReadyCheckOverlay() {
   // Chooses again, as it drops, also while still updating, and after what it was got confirmed
   createEffect(
     () => {
-      return { drops: readyCheck.drops, isUpdating: readyCheck.isUpdating }
+      return { button: acceptButton(), drops: readyCheck.drops, isUpdating: readyCheck.isUpdating }
     },
-    () => {
-      const dialog = readDialog(acceptButton())
+    ({ button }) => {
+      const dialog = readDialog(button)
 
       if (dialog?.contains(document.activeElement)) {
         dialog.focus({ preventScroll: true })

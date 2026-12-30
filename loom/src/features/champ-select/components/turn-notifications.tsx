@@ -1,9 +1,8 @@
-import { createEffect, createMemo } from 'solid-js'
-
-import { useQuery } from '@tanstack/solid-query'
+import { createEffect, createMemo, onCleanup } from 'solid-js'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { champSelectSessionDescriptor, createLcuQueryOptions } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useRelayStore } from '@/core/state/relay-store'
 import { normalizeTimer, readClockKey, readCurrentAction } from '@/features/champ-select/champ-select-actions'
@@ -12,6 +11,12 @@ import { closeNotification, notify } from '@/features/notifications/notification
 import { useCountdown } from '@/hooks/use-countdown'
 
 const LOW_TIMER_SECONDS = 10
+
+function closeTurnNotifications(): void {
+  closeNotification('your-turn-ban')
+  closeNotification('your-turn-pick')
+  closeNotification('low-timer')
+}
 
 // Tells the player's turn and its last seconds, once per action, whatever screen is open. It draws nothing: a component
 // Only so its countdown doesn't render the layout every second
@@ -95,6 +100,15 @@ export function TurnNotifications() {
     },
   )
 
+  let activeTurnKey: string | null = null
+
+  onCleanup(() => {
+    if (activeTurnKey !== null) {
+      closeTurnNotifications()
+      activeTurnKey = null
+    }
+  })
+
   createEffect(
     () => {
       return {
@@ -106,6 +120,13 @@ export function TurnNotifications() {
       }
     },
     ({ isBan, key, lost, remaining, updatedAt }) => {
+      // Once the turn is over (or changes), close its notifications before showing the next turn's
+      if (activeTurnKey !== null && activeTurnKey !== key) {
+        closeTurnNotifications()
+      }
+
+      activeTurnKey = key
+
       if (key === null || lost || updatedAt === updatedAtLoss) {
         return
       }
@@ -123,19 +144,6 @@ export function TurnNotifications() {
       }
     },
   )
-
-  // Once the turn is over, its notifications no longer apply
-  createEffect(turnKey, (key) => {
-    if (key === null) {
-      return undefined
-    }
-
-    return () => {
-      closeNotification('your-turn-ban')
-      closeNotification('your-turn-pick')
-      closeNotification('low-timer')
-    }
-  })
 
   return null
 }

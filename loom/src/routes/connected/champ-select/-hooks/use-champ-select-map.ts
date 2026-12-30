@@ -1,9 +1,8 @@
 import { type Accessor, createMemo } from 'solid-js'
 
-import { useQuery } from '@tanstack/solid-query'
-
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { createLcuQueryOptions, gameMapsDescriptor, gameQueuesDescriptor } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { readQueryData } from '@/features/champ-select/query-utils'
 import { findQueueMap } from '@/features/lobby/create-lobby-utils'

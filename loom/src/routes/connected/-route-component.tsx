@@ -41,8 +41,8 @@ function PanelSlot(props: { onElement: (element: HTMLDivElement | null) => void 
 export function ConnectedRouteComponent(props: ConnectedRouteComponentProps) {
   const { t } = useTranslation()
   const docked = useSocialDocked()
-  const [panel, setPanel] = createSignal<HTMLDivElement | null>(null)
-  const [overlays, setOverlays] = createSignal<HTMLDivElement | null>(null)
+  const [panel, setPanel] = createSignal<HTMLDivElement | null>(null, { ownedWrite: true })
+  const [overlays, setOverlays] = createSignal<HTMLDivElement | null>(null, { ownedWrite: true })
   const ui = useUiStore()
   const { countOverlay, isWaiting } = useSocialWait(docked)
   // Social over the screens leaves the snackbar at the bottom, as the Figma's Add Friend draws it, or over a chat's composer

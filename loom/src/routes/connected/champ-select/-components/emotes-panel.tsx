@@ -9,12 +9,12 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { useToast } from '@shoma/ui/use-toast'
 import { attrs, create } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/solid-query'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { EMOTE_REACTION_SLOTS, type EmoteSlot, EMPTY_EMOTE_ID } from '@/core/lcu/parsers/cosmetics'
 import { accountLoadoutDescriptor, createLcuQueryOptions, emoteCatalogDescriptor } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { EmotePickerSheet } from '@/features/champ-select/components/emote-picker-sheet'
 import { EmoteSlotButton } from '@/features/champ-select/components/emote-slot-button'
@@ -114,8 +114,9 @@ export function EmotesPanel(props: EmotesPanelProps) {
   // What can't be saved anymore isn't asked about, nor is it once it can be again
   const [isDecidingState, setIsDecidingState] = createSignal<{ contextId: number; open: boolean }>((prev) => {
     const currentContextId = props.contextId
+    const allowed = canSave()
 
-    if (!prev || prev.contextId !== currentContextId || !canSave()) {
+    if (!prev || prev.contextId !== currentContextId || !allowed) {
       return { contextId: currentContextId, open: false }
     }
 
@@ -132,8 +133,10 @@ export function EmotesPanel(props: EmotesPanelProps) {
   // Nor is a place picked for that its mode turned out not to have
   const [isPickerState, setIsPickerState] = createSignal<{ contextId: number; open: boolean }>((prev) => {
     const currentContextId = props.contextId
+    const validSlots = slots()
+    const activeSlot = slot()
 
-    if (!prev || prev.contextId !== currentContextId || !slots().includes(slot())) {
+    if (!prev || prev.contextId !== currentContextId || !validSlots.includes(activeSlot)) {
       return { contextId: currentContextId, open: false }
     }
 

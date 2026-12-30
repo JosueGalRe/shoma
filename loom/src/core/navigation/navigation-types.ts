@@ -40,6 +40,7 @@ export interface NavigationActions {
   pushScreen: (next: AppScreen, options?: Pick<NavigationTransitionOptions, 'transition'>) => void
   replaceScreen: (next: AppScreen, options?: NavigationTransitionOptions) => void
   setSocialListLevel: (listLevel: 0 | 1) => void
+  setSocialWaiting: (waiting: boolean) => void
   syncSocialHistory: (targetLevel: SocialHistoryLevel) => void
 }
 

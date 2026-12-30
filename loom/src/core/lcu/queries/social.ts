@@ -1,8 +1,9 @@
 import type { Accessor } from 'solid-js'
 
 import { LcuPaths } from '@shoma/protocol-contract'
-import { useQuery } from '@tanstack/solid-query'
 import { boolean, fallback, type InferInput, object, optional, pipe, regex, string, transform, union, unknown } from 'valibot'
+
+import { useQuery } from '@/core/query'
 
 import { Puuid, SummonerId } from '../../types/branded'
 import { finiteNumber, parseObjectOrNull, parseOrNull, unknownArray } from '../parsers/base'

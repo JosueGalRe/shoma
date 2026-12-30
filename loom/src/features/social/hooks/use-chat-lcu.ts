@@ -1,10 +1,11 @@
 import { type Accessor, createEffect, createMemo } from 'solid-js'
 
 import { LcuPaths } from '@shoma/protocol-contract'
-import { useQuery, useQueryClient } from '@tanstack/solid-query'
+import { useQueryClient } from '@tanstack/solid-query'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { conversationMessagesDescriptor, conversationsDescriptor, createLcuQueryOptions } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { readQueryData } from '@/core/query-utils'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { useSharedRelayClient } from '@/core/relay/use-relay-client'

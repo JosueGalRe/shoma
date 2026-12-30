@@ -1,5 +1,15 @@
 import { Show } from '@solidjs/web'
-import { type Accessor, createContext, createEffect, createSignal, onCleanup, onSettled, useContext } from 'solid-js'
+import {
+  type Accessor,
+  createContext,
+  createEffect,
+  createRenderEffect,
+  createSignal,
+  onCleanup,
+  onSettled,
+  untrack,
+  useContext,
+} from 'solid-js'
 
 import { Dialog } from '@kobalte/core/dialog'
 import { Icon } from '@shoma/ui/icon'
@@ -18,10 +28,55 @@ import type { SocialLayerProps } from '../social-types'
 // The layer a nested one (a chat over Social) opened in, which takes the focus back when it closes
 const ParentPopup = createContext<Accessor<HTMLDivElement | null> | null>(null)
 
+const FOCUSABLE_SELECTOR =
+  'a[href]:not([tabindex="-1"]), button:not([tabindex="-1"]):not(:disabled), input:not([tabindex="-1"]):not(:disabled), textarea:not([tabindex="-1"]):not(:disabled), select:not([tabindex="-1"]):not(:disabled), [tabindex]:not([tabindex="-1"])'
+
+function afterPaint(callback: () => void): () => void {
+  if (typeof requestAnimationFrame !== 'function') {
+    let cancelled = false
+
+    queueMicrotask(() => {
+      if (!cancelled) {
+        callback()
+      }
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }
+
+  let raf2: number | undefined
+  const raf1 = requestAnimationFrame(() => {
+    raf2 = requestAnimationFrame(() => {
+      raf2 = undefined
+      callback()
+    })
+  })
+
+  return () => {
+    cancelAnimationFrame(raf1)
+
+    if (raf2 !== undefined) {
+      cancelAnimationFrame(raf2)
+    }
+  }
+}
+
+function findFirstFocusable(container: HTMLElement): HTMLElement | null {
+  for (const element of container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)) {
+    if (!element.closest('[hidden], [inert]')) {
+      return element
+    }
+  }
+
+  return null
+}
+
 // A screen that slides in over the current one, so Social and its chats open from any screen without leaving it. In a
 // Wide window it docks in the panel beside the screens instead, without blocking them
 export function SocialLayer(props: SocialLayerProps) {
-  const [popup, setPopup] = createSignal<HTMLDivElement | null>(null)
+  const [popup, setPopup] = createSignal<HTMLDivElement | null>(null, { ownedWrite: true })
   const parentPopup = useContext(ParentPopup)
   const docked = () => {
     return (props.panel ?? null) !== null
@@ -56,7 +111,7 @@ export function SocialLayer(props: SocialLayerProps) {
     }
   })
 
-  createEffect(
+  createRenderEffect(
     () => {
       return props.open
     },
@@ -69,13 +124,124 @@ export function SocialLayer(props: SocialLayerProps) {
     },
   )
 
+  let wasOpenForClose = untrack(() => {
+    return props.open
+  })
+
+  // Restore focus only on an actual open -> closed transition, never when `modal` toggles under a notice or on resize
+  createEffect(
+    () => {
+      return props.open
+    },
+    (isOpen) => {
+      const didClose = wasOpenForClose && !isOpen
+
+      wasOpenForClose = isOpen
+
+      if (!didClose) {
+        return undefined
+      }
+
+      const keyboard = isKeyboardInteraction
+      const targetOpener = opener
+      const parent = untrack(() => {
+        return parentPopup?.() ?? null
+      })
+
+      return afterPaint(() => {
+        if (props.open || untrack(isUnderNotice)) {
+          return
+        }
+
+        const active = document.activeElement
+
+        if (active?.closest('[role="alertdialog"]:not([data-closed])')) {
+          return
+        }
+
+        if (keyboard && (!parentPopup || targetOpener?.isConnected)) {
+          if (
+            targetOpener instanceof HTMLElement &&
+            targetOpener.isConnected &&
+            !targetOpener.closest('[inert], [aria-hidden="true"]')
+          ) {
+            targetOpener.focus({ preventScroll: true })
+
+            return
+          }
+
+          if (!parentPopup) {
+            const main = document.querySelector<HTMLElement>('main')
+            const mainTarget = (main ? findFirstFocusable(main) : null) ?? main
+
+            mainTarget?.focus({ preventScroll: true })
+
+            return
+          }
+        }
+
+        if (parent && parent.isConnected && !parent.closest('[inert], [aria-hidden="true"]')) {
+          parent.focus({ preventScroll: true })
+        }
+      })
+    },
+  )
+
   return (
     // Docking or undocking starts it over: a popup sliding out of the removed panel never finishes leaving
     <Show when={docked() ? 'docked' : 'over'} keyed>
       {(mode) => {
+        let didInitialFocus = false
+
         onCleanup(() => {
           setPopup(null)
         })
+
+        // Initial focus runs once per open/mount, never when `modal` toggles as a notice leaves
+        createEffect(
+          () => {
+            return { el: popup(), isOpen: props.open, pinned: props.pinned }
+          },
+          ({ el, isOpen, pinned }) => {
+            if (!isOpen) {
+              didInitialFocus = false
+
+              return undefined
+            }
+
+            if (!el || didInitialFocus) {
+              return undefined
+            }
+
+            didInitialFocus = true
+
+            if (pinned || untrack(isUnderNotice)) {
+              return undefined
+            }
+
+            const keyboard = isKeyboardInteraction
+
+            return afterPaint(() => {
+              if (!props.open || untrack(isUnderNotice) || !el.isConnected || el.closest('[inert]')) {
+                return
+              }
+
+              const active = document.activeElement
+
+              if (active && active !== el && active !== document.body && el.contains(active)) {
+                return
+              }
+
+              if (keyboard) {
+                const first = findFirstFocusable(el)
+
+                ;(first ?? el).focus({ preventScroll: true })
+              } else {
+                el.focus({ preventScroll: true })
+              }
+            })
+          },
+        )
 
         return (
           <Dialog
@@ -92,20 +258,9 @@ export function SocialLayer(props: SocialLayerProps) {
               <Dialog.Content
                 ref={setPopup}
                 data-social={mode}
-                // Focus moves the default way for the keyboard only: after a tap or click, Chrome would ring the back arrow on
-                // Opening and the button that opened it on closing. A tap leaves it in the layer underneath instead, ringless
+                // Managed explicitly above so toggling `modal` under a notice never steals or overwrites focus
                 onCloseAutoFocus={(event) => {
-                  if (isKeyboardInteraction && (!parentPopup || opener?.isConnected)) {
-                    if (opener instanceof HTMLElement && opener.isConnected) {
-                      event.preventDefault()
-                      opener.focus({ preventScroll: true })
-                    }
-
-                    return
-                  }
-
                   event.preventDefault()
-                  parentPopup?.()?.focus({ preventScroll: true })
                 }}
                 onEscapeKeyDown={(event) => {
                   if (props.pinned || isUnderNotice()) {
@@ -123,16 +278,7 @@ export function SocialLayer(props: SocialLayerProps) {
                   }
                 }}
                 onOpenAutoFocus={(event) => {
-                  if (props.pinned || isUnderNotice()) {
-                    event.preventDefault()
-
-                    return
-                  }
-
-                  if (!isKeyboardInteraction) {
-                    event.preventDefault()
-                    popup()?.focus({ preventScroll: true })
-                  }
+                  event.preventDefault()
                 }}
                 onPointerDownOutside={(event) => {
                   if (docked() || isUnderNotice()) {

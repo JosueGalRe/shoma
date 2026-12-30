@@ -1,9 +1,8 @@
-import { createEffect, createMemo, createSignal } from 'solid-js'
-
-import { useQuery } from '@tanstack/solid-query'
+import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { createLcuQueryOptions, gameflowPhaseDescriptor, queueSearchDescriptor } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { vibrate } from '@/features/notifications/notification-manager'
 
@@ -76,8 +75,8 @@ export function useQueue(): UseQueueResult {
         return undefined
       }
 
-      if (!anchor()) {
-        setAnchor({ base: snapshotTimer(), startedAt: Date.now() })
+      if (!untrack(anchor)) {
+        setAnchor({ base: untrack(snapshotTimer), startedAt: Date.now() })
       }
 
       const interval = globalThis.setInterval(() => {

@@ -1,7 +1,5 @@
 import { createMemo } from 'solid-js'
 
-import { useQuery } from '@tanstack/solid-query'
-
 import { type EmoteLoadout, type EmoteSlot, EMPTY_EMOTE_ID } from '@/core/lcu/parsers/cosmetics'
 import {
   accountLoadoutDescriptor,
@@ -10,6 +8,7 @@ import {
   emoteCatalogDescriptor,
   emotePanelDescriptor,
 } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import { type EmoteDecision, emoteLoadoutDescriptor, saveEmotes, type SaveOutcome, type SaveProblem } from '../account-save'

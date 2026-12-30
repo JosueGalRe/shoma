@@ -1,7 +1,5 @@
 import { createMemo } from 'solid-js'
 
-import { useQuery } from '@tanstack/solid-query'
-
 import {
   clashTournamentsDescriptor,
   createLcuQueryOptions,
@@ -9,6 +7,7 @@ import {
   gameQueuesDescriptor,
   platformConfigDescriptor,
 } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import {

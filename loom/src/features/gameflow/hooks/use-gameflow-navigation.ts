@@ -1,10 +1,9 @@
 import { type Accessor, createEffect, createMemo, createSignal } from 'solid-js'
 
-import { useQuery } from '@tanstack/solid-query'
-
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { champSelectSessionDescriptor, createLcuQueryOptions, gameflowPhaseDescriptor } from '@/core/lcu/queries'
 import { pathToScreen, screenToPath, useNavigationStore } from '@/core/navigation'
+import { useQuery } from '@/core/query'
 import { readQueryData } from '@/core/query-utils'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useUiStore } from '@/core/state/ui-store'
@@ -147,9 +146,9 @@ export function useGameflowNavigation(): SolidGameflowNavigationState {
     () => {
       const nav = resolvedNavigation()
 
-      return nav.shouldNavigate ? nav.targetRoute : null
+      return { isDocked: docked(), targetRoute: nav.shouldNavigate ? nav.targetRoute : null }
     },
-    (targetRoute) => {
+    ({ isDocked, targetRoute }) => {
       if (!targetRoute) {
         return undefined
       }
@@ -164,7 +163,7 @@ export function useGameflowNavigation(): SolidGameflowNavigationState {
         setSocialOpen(false)
 
         // Beside the screens, Social and its chat cover nothing
-        if (!docked()) {
+        if (!isDocked) {
           setOpenChat({ ...openChat, open: false })
         }
       }

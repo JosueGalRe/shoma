@@ -30,6 +30,7 @@ export function useConnectionFlow() {
 
   let hasRequestedNotificationPermission = false
   let pendingRecentSessionCode: string | null = null
+  let sawActiveConnection = false
 
   const initialPairingCode = useNavigationStore.getState().pairingCode
   const [formCode, setFormCode] = createSignal(
@@ -58,6 +59,10 @@ export function useConnectionFlow() {
       }
     },
     ({ activeClient, currentClientState }) => {
+      if (activeClient !== null || currentClientState !== RelayClientState.DISCONNECTED) {
+        sawActiveConnection = true
+      }
+
       if (currentClientState === RelayClientState.CONNECTED) {
         relay.setConnected()
 
@@ -94,10 +99,13 @@ export function useConnectionFlow() {
         navigation.clearPairingCode()
         navigation.replaceScreen({ screen: 'lobby' })
       } else if (currentClientState === RelayClientState.DISCONNECTED) {
+        const hadActiveConnection = sawActiveConnection
+
+        sawActiveConnection = false
         pendingRecentSessionCode = null
 
-        // Idle never had a client to lose: a pairing link leaves the last session saved until its CONNECT
-        if (useRelayStore.getState().status !== 'idle') {
+        // Only tear down an attempt that actually started; initial DISCONNECTED before RelayClient mounts must not wipe auto-resume
+        if (hadActiveConnection && useRelayStore.getState().status !== 'idle') {
           relay.disconnect()
         }
       } else {

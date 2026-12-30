@@ -10,7 +10,7 @@ import { DEFAULT_CONNECTED_PATH, getReconnectErrorKey, isReconnectDevRoute } fro
 import type { RelayStatus } from '@/core/state/relay-store'
 
 const [clientStateSignal, setClientStateSignal] = createSignal<RelayClientState>(RelayClientState.DISCONNECTED)
-const [relayStatusSignal, setRelayStatusSignal] = createSignal<RelayStatus>('idle')
+let currentRelayStatus: RelayStatus = 'idle'
 const [screenSignal, setScreenSignal] = createSignal<AppScreen>({ screen: 'lobby' })
 
 const mocks = vi.hoisted(() => {
@@ -93,14 +93,23 @@ vi.mock('@/core/state/relay-store', () => {
     setConnected: mocks.setConnected,
     setError: mocks.setError,
     get status() {
-      return relayStatusSignal()
+      return currentRelayStatus
     },
   }
 
-  return {
-    useRelayStore: () => {
+  const useRelayStore = Object.assign(
+    () => {
       return store
     },
+    {
+      getState: () => {
+        return store
+      },
+    },
+  )
+
+  return {
+    useRelayStore,
   }
 })
 
@@ -131,7 +140,7 @@ function mountHook(): void {
 beforeEach(() => {
   vi.clearAllMocks()
   setClientStateSignal(RelayClientState.DISCONNECTED)
-  setRelayStatusSignal('idle')
+  currentRelayStatus = 'idle'
   setScreenSignal({ screen: 'lobby' })
   flush()
   mocks.code = '123456'
@@ -158,8 +167,7 @@ describe('reconnect utils', () => {
   })
 
   test('does not auto reconnect for a disconnected six-digit code', () => {
-    setRelayStatusSignal('disconnected')
-    flush()
+    currentRelayStatus = 'disconnected'
 
     mountHook()
 
@@ -167,7 +175,7 @@ describe('reconnect utils', () => {
   })
 
   test('does not auto reconnect on the connect screen', () => {
-    setRelayStatusSignal('disconnected')
+    currentRelayStatus = 'disconnected'
     setScreenSignal({ screen: 'connect' })
     flush()
 
@@ -190,7 +198,7 @@ describe('reconnect utils', () => {
 
   test('keeps the session lost when the relay drops while connected', () => {
     setClientStateSignal(RelayClientState.DISCONNECTED)
-    setRelayStatusSignal('connected')
+    currentRelayStatus = 'connected'
     flush()
 
     mountHook()
@@ -202,7 +210,7 @@ describe('reconnect utils', () => {
 
   test('keeps a lost session while its retries find no desktop', () => {
     setClientStateSignal(RelayClientState.FAILED_RELAY_UNREACHABLE)
-    setRelayStatusSignal('lost')
+    currentRelayStatus = 'lost'
     flush()
 
     mountHook()
@@ -213,7 +221,7 @@ describe('reconnect utils', () => {
 
   test('ends a lost session the relay refuses for good and returns to connect', () => {
     setClientStateSignal(RelayClientState.FAILED_SESSION_EXPIRED)
-    setRelayStatusSignal('lost')
+    currentRelayStatus = 'lost'
     flush()
 
     mountHook()
@@ -225,7 +233,7 @@ describe('reconnect utils', () => {
 
   test("loses the session on Conduit's notice and stays lost while the socket is still up", () => {
     setClientStateSignal(RelayClientState.CONNECTED)
-    setRelayStatusSignal('connected')
+    currentRelayStatus = 'connected'
     flush()
 
     mountHook()
@@ -233,8 +241,7 @@ describe('reconnect utils', () => {
     clientClosed.listener?.()
     expect(mocks.lose).toHaveBeenCalledWith('client-closed')
 
-    setRelayStatusSignal('lost')
-    flush()
+    currentRelayStatus = 'lost'
 
     expect(mocks.setConnected).toHaveBeenCalledTimes(1)
 

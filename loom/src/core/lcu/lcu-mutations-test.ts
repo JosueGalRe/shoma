@@ -11,17 +11,22 @@ vi.mock('@tanstack/solid-query', () => {
     hashKey: (key: readonly unknown[]) => {
       return JSON.stringify(key)
     },
-    useMutation: (getConfig: () => { mutationFn: () => Promise<unknown> }) => {
-      return {
-        mutate: () => {
-          return getConfig().mutationFn()
-        },
-      }
-    },
     useQueryClient: () => {
       return {
         invalidateQueries: async () => {
           return undefined
+        },
+      }
+    },
+  }
+})
+
+vi.mock('@/core/query', () => {
+  return {
+    useMutation: (getConfig: () => { mutationFn: () => Promise<unknown> }) => {
+      return {
+        mutate: () => {
+          return getConfig().mutationFn()
         },
       }
     },

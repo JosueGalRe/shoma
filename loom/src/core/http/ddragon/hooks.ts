@@ -1,7 +1,8 @@
 import type { Accessor } from 'solid-js'
 
-import { type QueryClient, queryOptions, useQuery } from '@tanstack/solid-query'
+import { type QueryClient, queryOptions } from '@tanstack/solid-query'
 
+import { useQuery } from '@/core/query'
 import { readQueryData } from '@/core/query-utils'
 import { ChampionId } from '@/core/types/branded'
 

@@ -1,9 +1,8 @@
 import type { Accessor } from 'solid-js'
 
-import { useQuery } from '@tanstack/solid-query'
-
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { createLcuQueryOptions, currentSummonerDescriptor } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import { isLocalPlayer, readPuuid } from '../save-context'

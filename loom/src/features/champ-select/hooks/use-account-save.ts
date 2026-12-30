@@ -1,6 +1,6 @@
 import { type Accessor, createEffect } from 'solid-js'
 
-import { useIsMutating, useMutation, useQueryClient } from '@tanstack/solid-query'
+import { useIsMutating, useQueryClient } from '@tanstack/solid-query'
 
 import {
   champSelectSessionDescriptor,
@@ -8,6 +8,7 @@ import {
   gameflowPhaseDescriptor,
   gameflowSessionDescriptor,
 } from '@/core/lcu/queries'
+import { useMutation } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useAccountStore } from '@/core/state/account-store'
 

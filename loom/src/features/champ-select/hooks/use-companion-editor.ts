@@ -1,13 +1,12 @@
 import { createMemo } from 'solid-js'
 
-import { useQuery } from '@tanstack/solid-query'
-
 import {
   companionInventoryDescriptor,
   companionPickerDescriptor,
   createLcuQueryOptions,
   disabledCompanionsDescriptor,
 } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import {

@@ -1,9 +1,10 @@
 import { createEffect, createMemo } from 'solid-js'
 
-import { useQuery, useQueryClient } from '@tanstack/solid-query'
+import { useQueryClient } from '@tanstack/solid-query'
 
 import { prefetchDdragonData, useLatestDdragonVersion } from '@/core/http/ddragon'
 import { createLcuQueryOptions, regionLocaleDescriptor } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 export function useDdragonPrefetch() {

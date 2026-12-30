@@ -2,9 +2,9 @@ import { createMemo, createSignal } from 'solid-js'
 
 import { useToast } from '@shoma/ui/use-toast'
 import { attrs, create } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/solid-query'
 
 import { createLcuQueryOptions, queueChampionsDescriptor } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { ChampionId } from '@/core/types/branded'
 import { BRAVERY_CHAMPION_ID } from '@/features/champ-select/arena'

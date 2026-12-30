@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
 
 import { LcuHttpMethod, type LcuLobbyPositionPreferencesBody, LcuPaths } from '@shoma/protocol-contract'
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/solid-query'
+import { useQueryClient } from '@tanstack/solid-query'
 
 import { profileIconQueryOptions, useLatestDdragonVersion } from '@/core/http/ddragon'
 import {
@@ -32,6 +32,7 @@ import {
   sentInvitesDescriptor,
   watchLcu,
 } from '@/core/lcu/queries'
+import { useMutation, useQueries, useQuery } from '@/core/query'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { useSharedRelayClient } from '@/core/relay/use-relay-client'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
@@ -220,11 +221,13 @@ export function useLobby(): UseLobbyResult {
     })
   })
   const summonersQuery = useQuery(() => {
+    const currentIds = summonerIds()
+
     return {
-      enabled: Boolean(transport() && isConnected() && summonerIds().length > 0),
+      enabled: Boolean(transport() && isConnected() && currentIds.length > 0),
       queryFn: async () => {
-        const currentTransport = transport()
-        const ids = summonerIds()
+        const currentTransport = untrack(transport)
+        const ids = untrack(summonerIds)
 
         if (!currentTransport) {
           throw new Error('No transport')
@@ -248,7 +251,7 @@ export function useLobby(): UseLobbyResult {
           }),
         )
       },
-      queryKey: ['lcu', 'lobby', 'summoners', summonerIds()] as const,
+      queryKey: ['lcu', 'lobby', 'summoners', currentIds] as const,
       staleTime: Infinity,
     }
   })
