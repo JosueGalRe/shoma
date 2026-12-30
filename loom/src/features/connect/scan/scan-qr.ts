@@ -2,6 +2,10 @@ import type { ScanQrOptions } from './scan-qr-types'
 
 const FRAME_INTERVAL_MS = 120
 
+export class QrDecoderLoadError extends Error {
+  override readonly name = 'QrDecoderLoadError'
+}
+
 function waitForNextFrame(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, FRAME_INTERVAL_MS)
@@ -35,13 +39,23 @@ export async function scanQr({ onScanning, readText, signal, video }: ScanQrOpti
     signal.throwIfAborted()
     video.srcObject = stream
 
-    const [{ readQrFrame }] = await Promise.all([import('./read-qr-frame'), video.play()])
+    const [decoder] = await Promise.all([
+      import('./read-qr-frame').catch(() => {
+        return null
+      }),
+      video.play(),
+    ])
 
     signal.throwIfAborted()
+
+    if (!decoder) {
+      throw new QrDecoderLoadError()
+    }
+
     onScanning()
 
     for (;;) {
-      const text = readQrFrame(video)
+      const text = decoder.readQrFrame(video)
       const result = text === null ? null : readText(text)
 
       if (result !== null) {

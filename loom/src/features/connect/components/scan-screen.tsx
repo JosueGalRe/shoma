@@ -23,6 +23,7 @@ const MESSAGE_KEYS: Record<QrScannerStatus, string> = {
   paused: 'connection.scan.paused',
   scanning: 'connection.scan.point',
   starting: 'connection.scan.starting',
+  unavailable: 'connection.scan.unavailable',
 }
 
 // Figma "Scanner" (99:3600), without its line on the code's expiry. A code that isn't Conduit's says so and the camera
@@ -45,7 +46,7 @@ export function ScanScreen(props: ScanScreenProps) {
   })
 
   const isError = createMemo(() => {
-    return isUnknownCode() || status() === 'denied' || status() === 'failed'
+    return isUnknownCode() || status() === 'denied' || status() === 'failed' || status() === 'unavailable'
   })
 
   onSettled(() => {

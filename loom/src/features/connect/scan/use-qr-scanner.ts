@@ -2,7 +2,7 @@ import { createEffect, createSignal, onSettled } from 'solid-js'
 
 import { readPairingLink } from '../connect-utils'
 
-import { scanQr } from './scan-qr'
+import { QrDecoderLoadError, scanQr } from './scan-qr'
 
 import type { QrScannerStatus, UseQrScannerOptions } from './use-qr-scanner-types'
 
@@ -72,6 +72,13 @@ export function useQrScanner(options: UseQrScannerOptions) {
       }
 
       scan = null
+
+      if (error instanceof QrDecoderLoadError) {
+        setStatus('unavailable')
+
+        return
+      }
+
       setStatus(error instanceof DOMException && error.name === 'NotAllowedError' ? 'denied' : 'failed')
     }
   }

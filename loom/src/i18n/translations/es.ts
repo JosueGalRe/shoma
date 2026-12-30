@@ -230,6 +230,7 @@ const es = {
       start: 'Activar cámara',
       starting: 'Iniciando la cámara...',
       title: 'Escanea el código QR de Conduit',
+      unavailable: 'No se pudo cargar el escáner. Vuelve a cargar o ingresa el código.',
       unknown: 'Ese código QR no es de Conduit. Prueba con otro.',
     },
     securingConnection: 'Asegurando la conexión...',

@@ -233,6 +233,7 @@ const en = {
       start: 'Turn on camera',
       starting: 'Starting the camera...',
       title: 'Scan the QR code from Conduit',
+      unavailable: "The scanner couldn't load. Reload or enter the code.",
       unknown: "That QR code isn't from Conduit. Try another one.",
     },
     securingConnection: 'Securing connection...',
