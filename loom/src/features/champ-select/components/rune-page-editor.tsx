@@ -3,13 +3,11 @@ import { createMemo, createSignal, flush } from 'solid-js'
 
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Button } from '@shoma/ui/button'
-import { RoundTile } from '@shoma/ui/round-tile'
 import { text } from '@shoma/ui/text'
 import { TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
-import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { createLcuQueryOptions, perksDescriptor, perkStylesDescriptor } from '@/core/lcu/queries'
 import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
@@ -34,86 +32,12 @@ import { readQueryData } from '../query-utils'
 
 import { InfoSheet } from './info-sheet'
 import { toPlainText } from './picker-utils'
-import { RunePathIcon } from './rune-path-icon'
+import { RunePathTile } from './rune-path-tile'
 import { RUNE_PATHS } from './rune-paths'
-import { RuneShardIcon } from './rune-shard-icon'
+import { RuneRow } from './rune-row'
 
 import type { RunePageEditorProps } from './picker-types'
 import type { Perk, PerkStyle } from '@/core/lcu/parsers/perks'
-import type { StyleXStyles } from '@stylexjs/stylex'
-
-interface RuneRowProps {
-  isShard?: boolean
-  onInfo: (perk: Perk | undefined) => void
-  onPick: (perkId: number) => void
-  perks: ReadonlyMap<number, Perk>
-  picked: number
-  row: readonly number[]
-  style: StyleXStyles
-}
-
-// One tile group per row: a row holds one pick, and shard rows share perks
-function RuneRow(props: RuneRowProps) {
-  const { t } = useTranslation()
-
-  return (
-    <TileGroup
-      aria-label={props.row
-        .map((perkId) => {
-          return props.perks.get(perkId)?.name
-        })
-        .join(', ')}
-      style={props.style}
-      value={props.picked > 0 ? [String(props.picked)] : []}
-      onValueChange={(values) => {
-        const perkId = Number(values[0])
-
-        // Tapping the picked rune again keeps it
-        if (perkId > 0) {
-          props.onPick(perkId)
-        }
-      }}
-    >
-      <For each={props.row}>
-        {(perkId) => {
-          const perk = () => {
-            return props.perks.get(perkId)
-          }
-          const iconUrl = () => {
-            const current = perk()
-
-            return current ? communityDragonGameDataUrl(current.iconPath) : ''
-          }
-
-          return (
-            <RoundTile
-              image={props.isShard ? <RuneShardIcon iconUrl={iconUrl()} perkId={perkId} /> : iconUrl()}
-              infoLabel={t('lobby.quickPlay.aboutRune', { name: perk()?.name ?? '' })}
-              label={perk()?.name ?? String(perkId)}
-              size="small"
-              value={String(perkId)}
-              onInfoClick={() => {
-                props.onInfo(perk())
-              }}
-            />
-          )
-        }}
-      </For>
-    </TileGroup>
-  )
-}
-
-function RunePathTile(props: { row: 'primary' | 'secondary'; style: PerkStyle }) {
-  return (
-    <RoundTile
-      image={<RunePathIcon iconUrl={communityDragonGameDataUrl(props.style.iconPath)} styleId={props.style.id} />}
-      label={props.style.name}
-      size="medium"
-      style={[styles.path, styles.pathTransition(`rune-path-${props.row}-${props.style.id}`)]}
-      value={String(props.style.id)}
-    />
-  )
-}
 
 // Figma "Editor" (201:11328): the page's two paths and their rows, then the shards. CONFIRM saves the page, as the
 // Client's editor does from Swift Play, and the caller puts it on the option
@@ -395,9 +319,6 @@ function findStyle(perkStyles: readonly PerkStyle[], styleId: number): PerkStyle
   })
 }
 
-// Figma's sizes at 412px wide, shrunk so five paths and four keystones still fit at 375
-const PATH_SIZE = 'clamp(48px, 21.6vw - 25px, 64px)'
-
 // Figma: the path's line runs down the tree, and each row's runs right from it, both fading to the sheet. Figma draws them
 // Shimmer; as in the client they take their path's color, and the shards keep shimmer
 const pathColorVar = `var(--path-color, ${color.accent})`
@@ -431,14 +352,8 @@ const styles = create({
     color: color.text,
     margin: 0,
   },
-  path: {
-    height: PATH_SIZE,
-    width: PATH_SIZE,
-  },
   // eslint-disable-next-line arrow-body-style -- StyleX only compiles dynamic styles written as (x) => ({ ... })
   pathColor: (pathHex: string) => ({ '--path-color': pathHex }),
-  // eslint-disable-next-line arrow-body-style -- StyleX only compiles dynamic styles written as (x) => ({ ... })
-  pathTransition: (name: string) => ({ viewTransitionName: name }),
   // Figma: 64px paths, 8 apart, 7 in from the body's edge
   paths: {
     flexWrap: 'nowrap',
