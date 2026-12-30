@@ -1,58 +1,68 @@
-import type { MouseEvent } from 'react'
+import { Portal, Show } from '@solidjs/web'
 
 import { Button } from '@shoma/ui/button'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { createPortal } from 'react-dom'
+import { attrs, create } from '@stylexjs/stylex'
 
 import type { ChampSelectActionProps } from './champ-select-screen-types'
 
 // A panel's button, drawn in the screen's "Bottom Action" below the teams, where the Figma puts it. A second one goes
 // Beside it, and what's to say of them over both, so neither moves
-export function ChampSelectAction({ disabled, label, note, onClick, secondary, slot }: ChampSelectActionProps) {
-  function handleClick({ currentTarget }: MouseEvent<HTMLElement>) {
-    onClick(currentTarget)
+export function ChampSelectAction(props: ChampSelectActionProps) {
+  function handleClick(event: MouseEvent) {
+    if (event.currentTarget instanceof HTMLElement) {
+      props.onClick(event.currentTarget)
+    }
   }
 
-  if (!slot) {
-    return null
-  }
+  return (
+    <Show when={props.slot}>
+      {(slot) => {
+        return (
+          <Portal mount={slot()}>
+            <Show
+              when={props.secondary}
+              fallback={
+                <Button disabled={props.disabled} onClick={handleClick}>
+                  {props.label}
+                </Button>
+              }
+            >
+              {(secondary) => {
+                return (
+                  <>
+                    {/* Always there, so screen readers hear what comes into it */}
+                    <p role="status" {...attrs(text.body3, styles.note, props.note?.isError && styles.error)}>
+                      {props.note?.text}
+                    </p>
 
-  if (!secondary) {
-    return createPortal(
-      <Button disabled={disabled} onClick={handleClick}>
-        {label}
-      </Button>,
-      slot,
-    )
-  }
+                    <div {...attrs(styles.row)}>
+                      <Button
+                        disabled={secondary().disabled}
+                        style={styles.button}
+                        variant="secondary"
+                        onClick={(event: MouseEvent) => {
+                          if (event.currentTarget instanceof HTMLElement) {
+                            secondary().onClick(event.currentTarget)
+                          }
+                        }}
+                      >
+                        {secondary().label}
+                      </Button>
 
-  return createPortal(
-    <>
-      {/* Always there, so screen readers hear what comes into it */}
-      <p role="status" {...props(text.body3, styles.note, note?.isError && styles.error)}>
-        {note?.text}
-      </p>
-
-      <div {...props(styles.row)}>
-        <Button
-          disabled={secondary.disabled}
-          style={styles.button}
-          variant="secondary"
-          onClick={({ currentTarget }) => {
-            secondary.onClick(currentTarget)
-          }}
-        >
-          {secondary.label}
-        </Button>
-
-        <Button disabled={disabled} style={styles.button} onClick={handleClick}>
-          {label}
-        </Button>
-      </div>
-    </>,
-    slot,
+                      <Button disabled={props.disabled} style={styles.button} onClick={handleClick}>
+                        {props.label}
+                      </Button>
+                    </div>
+                  </>
+                )
+              }}
+            </Show>
+          </Portal>
+        )
+      }}
+    </Show>
   )
 }
 

@@ -1,8 +1,11 @@
-import { Radio } from '@base-ui/react/radio'
+import { Show } from '@solidjs/web'
+
+import { RadioGroup } from '@kobalte/core/radio-group'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, defaultMarker, props, when } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create, defaultMarker, when } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import { ModeIconVideo } from './mode-icon-video'
 
@@ -12,35 +15,55 @@ const TEAM_SIZES: Record<string, string> = { aram: '5v5', clash: '5v5', classic:
 
 // Figma "Mode": the client's mode icon, lit while pressed (its hover still) and animated when picked, over its team size
 // And name. Every still stays mounted, so pressing and picking crossfade instead of waiting for an image to load
-export function ModeTile({ mode, selected }: ModeTileProps) {
+export function ModeTile(props: ModeTileProps) {
   const { t } = useTranslation()
-  const { icon } = mode
-  const teamSize = TEAM_SIZES[mode.id]
+
+  const teamSize = () => {
+    return TEAM_SIZES[props.mode.id]
+  }
 
   return (
-    <Radio.Root value={mode.id} {...props(defaultMarker(), text.body1, styles.tile)}>
-      <span {...props(styles.iconBox)}>
-        {icon ? (
-          <>
-            <img alt="" src={icon.default} {...props(styles.icon, selected && styles.hidden)} />
+    <RadioGroup.Item value={props.mode.id} {...attrs(styles.item)}>
+      <RadioGroup.ItemInput {...attrs(defaultMarker(), styles.input)} />
 
-            {icon.hover ? (
-              <img alt="" src={icon.hover} {...props(styles.icon, selected ? styles.hidden : styles.pressed)} />
-            ) : null}
+      <RadioGroup.ItemLabel {...attrs(defaultMarker(), text.body1, styles.tile)}>
+        <span {...attrs(styles.iconBox)}>
+          <Show when={props.mode.icon}>
+            {(icon) => {
+              return (
+                <>
+                  <img alt="" src={icon().default} {...attrs(styles.icon, props.selected && styles.hidden)} />
 
-            <img alt="" src={icon.active} {...props(styles.icon, !selected && styles.hidden)} />
+                  <Show when={icon().hover}>
+                    {(hover) => {
+                      return (
+                        <img alt="" src={hover()} {...attrs(styles.icon, props.selected ? styles.hidden : styles.pressed)} />
+                      )
+                    }}
+                  </Show>
 
-            {selected && icon.activeVideo ? (
-              <ModeIconVideo activeVideo={icon.activeVideo} introVideo={icon.introVideo} />
-            ) : null}
-          </>
-        ) : null}
-      </span>
+                  <img alt="" src={icon().active} {...attrs(styles.icon, !props.selected && styles.hidden)} />
 
-      {teamSize ? <span>{teamSize}</span> : null}
+                  <Show when={props.selected ? icon().activeVideo : undefined}>
+                    {(activeVideo) => {
+                      return <ModeIconVideo activeVideo={activeVideo()} introVideo={icon().introVideo} />
+                    }}
+                  </Show>
+                </>
+              )
+            }}
+          </Show>
+        </span>
 
-      <span {...props(styles.name)}>{t(mode.nameKey)}</span>
-    </Radio.Root>
+        <Show when={teamSize()}>
+          {(size) => {
+            return <span>{size()}</span>
+          }}
+        </Show>
+
+        <span {...attrs(styles.name)}>{t(props.mode.nameKey)}</span>
+      </RadioGroup.ItemLabel>
+    </RadioGroup.Item>
   )
 }
 
@@ -63,6 +86,16 @@ const styles = create({
     position: 'relative',
     width: 116,
   },
+  input: {
+    height: 1,
+    margin: 0,
+    opacity: 0,
+    position: 'absolute',
+    width: 1,
+  },
+  item: {
+    position: 'relative',
+  },
   name: {
     textTransform: 'uppercase',
   },
@@ -79,7 +112,7 @@ const styles = create({
     minHeight: 182,
     outlineColor: color.focusRing,
     outlineOffset: 2,
-    outlineStyle: { ':focus-visible': 'solid', default: 'none' },
+    outlineStyle: { default: 'none', [when.siblingBefore(':focus-visible')]: 'solid' },
     outlineWidth: 2,
     textAlign: 'center',
     userSelect: 'none',

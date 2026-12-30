@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type Accessor, createEffect, createMemo, createSignal } from 'solid-js'
 
 import { fallback, object, optional, string } from 'valibot'
 
@@ -50,27 +50,46 @@ export interface LobbyActionErrors {
   report: (errorKey: string) => void
 }
 
+// Solid Query 6 suspends or throws when reading `.data` before a query settles; read it only once settled
+export function readQueryData<T>(query: { data: T | undefined; isRefetchError: boolean; isSuccess: boolean }): T | undefined {
+  return query.isSuccess || query.isRefetchError ? query.data : undefined
+}
+
 // Each action's error, until the next one, and only while it's about what's on screen: once the lobby is as it was asked
 // To be, however it got there, or is another one, its answer has nothing left to say, however late it comes
-export function useLobbyActionErrors(lobbyKey: string, state: Required<LobbyGoal>): LobbyActionErrors {
-  const [asked, setAsked] = useState<AskedAction[]>([])
-  const current = asked.filter(({ goal, ...action }) => {
-    return action.lobbyKey === lobbyKey && goal.isReady !== state.isReady && goal.isSearching !== state.isSearching
+export function useLobbyActionErrors(lobbyKey: Accessor<string>, state: Accessor<Required<LobbyGoal>>): LobbyActionErrors {
+  const [asked, setAsked] = createSignal<AskedAction[]>([])
+
+  const current = createMemo(() => {
+    const key = lobbyKey()
+    const currentState = state()
+
+    return asked().filter(({ goal, ...action }) => {
+      return action.lobbyKey === key && goal.isReady !== currentState.isReady && goal.isSearching !== currentState.isSearching
+    })
   })
 
-  if (current.length !== asked.length) {
-    setAsked(current)
-  }
+  createEffect(
+    () => {
+      return { currentActions: current(), total: asked().length }
+    },
+    ({ currentActions, total }) => {
+      if (currentActions.length !== total) {
+        setAsked(currentActions)
+      }
+    },
+  )
 
   function add(action: Pick<AskedAction, 'errorKey' | 'goal'>): symbol {
     const id = Symbol('lobby action')
+    const key = lobbyKey()
 
     setAsked((actions) => {
       return [
         ...actions.filter(({ errorKey }) => {
           return errorKey === null
         }),
-        { ...action, id, lobbyKey },
+        { ...action, id, lobbyKey: key },
       ]
     })
 
@@ -88,10 +107,13 @@ export function useLobbyActionErrors(lobbyKey: string, state: Required<LobbyGoal
         })
       })
     },
-    errorKey:
-      current.findLast(({ errorKey }) => {
-        return errorKey !== null
-      })?.errorKey ?? null,
+    get errorKey() {
+      return (
+        current().findLast(({ errorKey }) => {
+          return errorKey !== null
+        })?.errorKey ?? null
+      )
+    },
     fail: (id, errorKey) => {
       setAsked((actions) => {
         return actions.map((action) => {
@@ -119,37 +141,6 @@ export interface UseLobbyResult {
 
 const GRACE_PERIOD_DURATION_MS = 3000
 const GRACE_PERIOD_TICK_MS = 250
-
-let currentTimestamp = Date.now()
-const timestampSubscribers = new Set<() => void>()
-let timestampInterval: ReturnType<typeof setInterval> | null = null
-
-function subscribeToTimestampUpdates(onStoreChange: () => void): () => void {
-  timestampSubscribers.add(onStoreChange)
-
-  if (timestampInterval === null) {
-    timestampInterval = setInterval(() => {
-      currentTimestamp = Date.now()
-
-      timestampSubscribers.forEach((listener) => {
-        listener()
-      })
-    }, GRACE_PERIOD_TICK_MS)
-  }
-
-  return () => {
-    timestampSubscribers.delete(onStoreChange)
-
-    if (timestampSubscribers.size === 0 && timestampInterval !== null) {
-      clearInterval(timestampInterval)
-      timestampInterval = null
-    }
-  }
-}
-
-function getCurrentTimestamp(): number {
-  return currentTimestamp
-}
 
 export const CurrentSummonerPayloadSchema = object({
   accountId: fallback(optional(finiteNumber), undefined),
@@ -193,28 +184,57 @@ export function parseCurrentSummonerPayload(content: unknown): CurrentSummonerPa
     : null
 }
 
-export function useLobbyGracePeriod(isSearching: boolean): boolean {
-  const now = useSyncExternalStore(subscribeToTimestampUpdates, getCurrentTimestamp, getCurrentTimestamp)
-  const previousIsSearchingRef = useRef(isSearching)
-  const gracePeriodEndsAtRef = useRef<number | null>(null)
-
-  useEffect(() => {
-    if (isSearching) {
-      gracePeriodEndsAtRef.current = null
-    } else if (previousIsSearchingRef.current) {
-      gracePeriodEndsAtRef.current = Date.now() + GRACE_PERIOD_DURATION_MS
-    }
-
-    previousIsSearchingRef.current = isSearching
-  }, [isSearching])
-
-  // Derive the just-stopped edge during render (read-only) so grace activates on the
-  // Transition render itself; the effect owns the bookkeeping.
-  const isStartingGracePeriod = !isSearching && previousIsSearchingRef.current
-
-  if (isSearching) {
-    return false
+export function useLobbyGracePeriod(isSearching: Accessor<boolean> | boolean): Accessor<boolean> {
+  const readIsSearching = () => {
+    return typeof isSearching === 'function' ? isSearching() : isSearching
   }
 
-  return isStartingGracePeriod || (gracePeriodEndsAtRef.current !== null && now < gracePeriodEndsAtRef.current)
+  const [now, setNow] = createSignal(Date.now())
+  let previousIsSearching = false
+  let gracePeriodEndsAt: number | null = null
+
+  const graceEndsAt = createMemo(() => {
+    const searching = readIsSearching()
+
+    if (searching) {
+      gracePeriodEndsAt = null
+    } else if (previousIsSearching) {
+      gracePeriodEndsAt = Date.now() + GRACE_PERIOD_DURATION_MS
+    }
+
+    previousIsSearching = searching
+
+    return gracePeriodEndsAt
+  })
+
+  createEffect(
+    () => {
+      const endsAt = graceEndsAt()
+
+      return !readIsSearching() && endsAt !== null && now() < endsAt
+    },
+    (isActive) => {
+      if (!isActive) {
+        return undefined
+      }
+
+      const interval = globalThis.setInterval(() => {
+        setNow(Date.now())
+      }, GRACE_PERIOD_TICK_MS)
+
+      return () => {
+        globalThis.clearInterval(interval)
+      }
+    },
+  )
+
+  return createMemo(() => {
+    const endsAt = graceEndsAt()
+
+    if (readIsSearching()) {
+      return false
+    }
+
+    return endsAt !== null && now() < endsAt
+  })
 }

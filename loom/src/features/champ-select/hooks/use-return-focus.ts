@@ -1,5 +1,3 @@
-import { useRef } from 'react'
-
 // The tab of the section that shows, which stays there whatever its content does
 function findSectionTab(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-sections] [aria-selected="true"]')
@@ -13,7 +11,7 @@ export function focusSectionTab(): void {
 // Who gets the focus as a sheet or a dialog closes, as its `finalFocus`: the button that opened it, kept as it's tapped since
 // Safari doesn't focus what's tapped, or the section's tab if it's gone or no longer answers
 export function useReturnFocus() {
-  const opener = useRef<HTMLElement>(null)
+  let opener: HTMLElement | null = null
 
   return {
     finalFocus: (): HTMLElement | false | null => {
@@ -24,11 +22,11 @@ export function useReturnFocus() {
         return false
       }
 
-      return opener.current?.isConnected && !opener.current.matches(':disabled') ? opener.current : findSectionTab()
+      return opener?.isConnected && !opener.matches(':disabled') ? opener : findSectionTab()
     },
     // Null for one that won't be of use after
     keepOpener: (button: HTMLElement | null) => {
-      opener.current = button
+      opener = button
     },
   }
 }

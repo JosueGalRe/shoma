@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createEffect, createMemo, createSignal } from 'solid-js'
 
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
@@ -8,10 +9,8 @@ import { text } from '@shoma/ui/text'
 import { TextField } from '@shoma/ui/text-field'
 import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
-import { Search } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+import { useQuery } from '@tanstack/solid-query'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import {
@@ -23,79 +22,112 @@ import {
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { BRAVERY_CHAMPION_ID, BRAVERY_TILE_URL } from '@/features/champ-select/arena'
 import { ROLE_ICONS } from '@/features/lobby/role-icons'
+import { useTranslation } from '@/i18n'
+
+import { readQueryData } from '../query-utils'
 
 import { ChampionSearchSheet } from './champion-search-sheet'
 import { searchChampions, sortChampions } from './picker-utils'
 import { SortSheet } from './sort-sheet'
 
-import type { ChampionGridProps, ChampionOption, ChampionSort } from './picker-types'
-import type { TileInfoProps } from '@shoma/ui/tile-info'
+import type { ChampionGridProps, ChampionSort } from './picker-types'
 
 const POSITIONS = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
 const ANY_POSITION = 'ANY'
 
+// As the styles' `max-height: 500px`
+function isShortScreen(): boolean {
+  return globalThis.innerHeight <= 500
+}
+
 // Figma "Select Champion": a name search over the champions, and the client's orders beside it. A search ranks by match,
 // As the client's ignores the order. Not in the Figma: the client's position filter, by the lanes the LCU recommends
 // Each champion for (/lol-perks/v1/recommended-champion-positions)
-export function ChampionGrid({
-  bravery,
-  disabledIds,
-  isLoaded,
-  onInfo,
-  onPick,
-  options,
-  suggests = false,
-  value,
-}: ChampionGridProps) {
+export function ChampionGrid(props: ChampionGridProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
-  const [search, setSearch] = useState('')
-  const [sort, setSort] = useState<ChampionSort>('name')
-  const [isSearchOpen, setIsSearchOpen] = useState(false)
-  const [isSortOpen, setIsSortOpen] = useState(false)
-  const [position, setPosition] = useState<(typeof POSITIONS)[number] | null>(null)
-  const mastery = useQuery(createLcuQueryOptions(championMasteryDescriptor, transport)).data
-  const favorites = useQuery(createLcuQueryOptions(favoriteChampionsDescriptor, transport)).data
-  const positions = useQuery(createLcuQueryOptions(recommendedChampionPositionsDescriptor, transport)).data
-  const positionOptions = [
-    { icon: ROLE_ICONS.FILL, label: t('lobby.quickPlay.allPositions'), value: ANY_POSITION },
-    ...POSITIONS.map((lane) => {
-      return { icon: ROLE_ICONS[lane], label: t(`lobby.roles.${lane.toLowerCase()}`), value: lane }
-    }),
-  ]
-  const inPosition = position
-    ? options.filter((option) => {
-        return positions?.[option.id]?.includes(position) === true
-      })
-    : options
-  const champions = sortChampions(inPosition, sort, {
-    favorites: favorites ?? new Set(),
-    mastery: mastery ?? new Map(),
-  })
-  const shown = searchChampions(champions, search)
+  const [search, setSearch] = createSignal('')
+  const [sort, setSort] = createSignal<ChampionSort>('name')
+  const [isSearchOpen, setIsSearchOpen] = createSignal(false)
+  const [isSortOpen, setIsSortOpen] = createSignal(false)
+  const [position, setPosition] = createSignal<(typeof POSITIONS)[number] | null>(null)
+  const [searchRow, setSearchRow] = createSignal<HTMLDivElement | null>(null)
 
-  function readInfo({ id, name }: ChampionOption): TileInfoProps {
-    return onInfo
-      ? {
-          infoLabel: t('champSelect.abilities.about', { name }),
-          onInfoClick: ({ currentTarget }) => {
-            onInfo(id, currentTarget)
-          },
-        }
-      : {}
-  }
+  const masteryQuery = useQuery(() => {
+    return createLcuQueryOptions(championMasteryDescriptor, transport())
+  })
+  const favoritesQuery = useQuery(() => {
+    return createLcuQueryOptions(favoriteChampionsDescriptor, transport())
+  })
+  const positionsQuery = useQuery(() => {
+    return createLcuQueryOptions(recommendedChampionPositionsDescriptor, transport())
+  })
+
+  // The keyboard leaves room for little more than the field and what it finds: as it opens over it, and only then, the field
+  // Goes to the top. What scrolls after that is up to the player
+  createEffect(searchRow, (row) => {
+    if (!row) {
+      return undefined
+    }
+
+    let wasShort = isShortScreen()
+
+    function handleResize() {
+      const isShort = isShortScreen()
+
+      if (isShort && !wasShort && row?.querySelector('input') === document.activeElement) {
+        row?.scrollIntoView({ block: 'start' })
+      }
+
+      wasShort = isShort
+    }
+
+    globalThis.addEventListener('resize', handleResize)
+
+    return () => {
+      globalThis.removeEventListener('resize', handleResize)
+    }
+  })
+
+  const positionOptions = createMemo(() => {
+    return [
+      { icon: ROLE_ICONS.FILL, label: t('lobby.quickPlay.allPositions'), value: ANY_POSITION },
+      ...POSITIONS.map((lane) => {
+        return { icon: ROLE_ICONS[lane], label: t(`lobby.roles.${lane.toLowerCase()}`), value: lane }
+      }),
+    ]
+  })
+  const inPosition = createMemo(() => {
+    const currentPosition = position()
+    const positions = readQueryData(positionsQuery)
+
+    return currentPosition
+      ? props.options.filter((option) => {
+          return positions?.[option.id]?.includes(currentPosition) === true
+        })
+      : props.options
+  })
+  const champions = createMemo(() => {
+    return sortChampions(inPosition(), sort(), {
+      favorites: readQueryData(favoritesQuery) ?? new Set(),
+      mastery: readQueryData(masteryQuery) ?? new Map(),
+    })
+  })
+  const shown = createMemo(() => {
+    return searchChampions(champions(), search())
+  })
 
   return (
     <>
-      <div ref={keepOverKeyboard} {...props(styles.searchRow)}>
+      <div ref={setSearchRow} {...attrs(styles.searchRow)}>
         <TextField
           aria-label={t('lobby.quickPlay.search')}
           clearLabel={t('lobby.quickPlay.clearSearch')}
+          enterkeyhint="search"
           // A small phone has no room for the whole of it
           placeholder={t('lobby.quickPlay.searchSheet')}
-          enterKeyHint="search"
           start={
-            suggests ? (
+            props.suggests ? (
               <IconButton
                 aria-haspopup="dialog"
                 aria-label={t('lobby.quickPlay.searchSuggestions')}
@@ -105,20 +137,20 @@ export function ChampionGrid({
                   setIsSearchOpen(true)
                 }}
               >
-                <Search aria-hidden size={20} strokeWidth={1.5} />
+                <Icon name="search" size={20} />
               </IconButton>
             ) : undefined
           }
           style={styles.search}
-          value={search}
+          value={search()}
           onValueChange={setSearch}
         />
 
         <Select
           iconOnly
           aria-label={t('lobby.quickPlay.position')}
-          options={positionOptions}
-          value={position ?? ANY_POSITION}
+          options={positionOptions()}
+          value={position() ?? ANY_POSITION}
           onValueChange={(picked) => {
             setPosition(
               POSITIONS.find((lane) => {
@@ -129,7 +161,7 @@ export function ChampionGrid({
         />
 
         <IconButton
-          aria-label={t(sort === 'name' ? 'lobby.quickPlay.sortBy' : `lobby.quickPlay.sortedBy.${sort}`)}
+          aria-label={t(sort() === 'name' ? 'lobby.quickPlay.sortBy' : `lobby.quickPlay.sortedBy.${sort()}`)}
           style={styles.sort}
           onClick={() => {
             setIsSortOpen(true)
@@ -137,62 +169,88 @@ export function ChampionGrid({
         >
           <Icon name="sort" />
 
-          <span aria-hidden {...props(text.marcellus11, styles.sortBadge, sort === 'name' && styles.sortBadgeHidden)}>
+          <span aria-hidden="true" {...attrs(text.marcellus11, styles.sortBadge, sort() === 'name' && styles.sortBadgeHidden)}>
             1
           </span>
         </IconButton>
       </div>
 
-      <ScrollArea contentStyle={[styles.content, onInfo && styles.contentWithInfo]} style={styles.scroll}>
-        {isLoaded && shown.length === 0 ? <p {...props(text.body3, styles.empty)}>{t('lobby.quickPlay.noChampions')}</p> : null}
+      <ScrollArea contentStyle={[styles.content, props.onInfo && styles.contentWithInfo]} style={styles.scroll}>
+        <Show when={props.isLoaded && shown().length === 0}>
+          <p {...attrs(text.body3, styles.empty)}>{t('lobby.quickPlay.noChampions')}</p>
+        </Show>
 
         <TileGroup
           aria-label={t('lobby.quickPlay.champion')}
           style={styles.grid}
-          value={value > 0 || value === BRAVERY_CHAMPION_ID ? [String(value)] : []}
+          value={props.value > 0 || props.value === BRAVERY_CHAMPION_ID ? [String(props.value)] : []}
           onValueChange={(values) => {
             const picked = Number(values[0])
 
             // Tapping the picked champion again keeps it
             if (picked > 0 || picked === BRAVERY_CHAMPION_ID) {
-              onPick(picked)
+              props.onPick(picked)
             }
           }}
         >
           {/* As the client's grid: Valentía first, once the search leaves more than one champion */}
-          {bravery && shown.length > 1 ? (
-            <Tile image={BRAVERY_TILE_URL} label={bravery} value={String(BRAVERY_CHAMPION_ID)} />
-          ) : null}
+          <Show when={props.bravery && shown().length > 1 ? props.bravery : undefined}>
+            {(braveryLabel) => {
+              return <Tile image={BRAVERY_TILE_URL} label={braveryLabel()} value={String(BRAVERY_CHAMPION_ID)} />
+            }}
+          </Show>
 
-          {shown.map((champion) => {
-            return (
-              <Tile
-                key={champion.id}
-                disabled={disabledIds?.has(champion.id)}
-                image={communityDragonGameDataUrl(`/lol-game-data/assets/v1/champion-icons/${champion.id}.png`)}
-                label={champion.name}
-                value={String(champion.id)}
-                {...readInfo(champion)}
-              />
-            )
-          })}
+          <For each={shown()}>
+            {(champion) => {
+              return (
+                <Show
+                  when={props.onInfo}
+                  fallback={
+                    <Tile
+                      disabled={props.disabledIds?.has(champion.id)}
+                      image={communityDragonGameDataUrl(`/lol-game-data/assets/v1/champion-icons/${champion.id}.png`)}
+                      label={champion.name}
+                      value={String(champion.id)}
+                    />
+                  }
+                >
+                  {(onInfo) => {
+                    return (
+                      <Tile
+                        disabled={props.disabledIds?.has(champion.id)}
+                        image={communityDragonGameDataUrl(`/lol-game-data/assets/v1/champion-icons/${champion.id}.png`)}
+                        infoLabel={t('champSelect.abilities.about', { name: champion.name })}
+                        label={champion.name}
+                        value={String(champion.id)}
+                        onInfoClick={(event) => {
+                          if (event.currentTarget instanceof HTMLElement) {
+                            onInfo()(champion.id, event.currentTarget)
+                          }
+                        }}
+                      />
+                    )
+                  }}
+                </Show>
+              )
+            }}
+          </For>
         </TileGroup>
       </ScrollArea>
 
-      {suggests ? (
+      <Show when={props.suggests}>
         <ChampionSearchSheet
-          champions={champions}
-          isLoaded={isLoaded}
-          open={isSearchOpen}
-          search={search}
+          champions={champions()}
+          isLoaded={props.isLoaded}
+          open={isSearchOpen()}
+          search={search()}
           onOpenChange={setIsSearchOpen}
           onSearch={setSearch}
         />
-      ) : null}
+      </Show>
 
       <SortSheet
-        open={isSortOpen}
-        sort={sort}
+        open={isSortOpen()}
+        sort={sort()}
         sorts={[
           { label: t('lobby.quickPlay.sorts.name'), value: 'name' },
           { label: t('lobby.quickPlay.sorts.mastery'), value: 'mastery' },
@@ -203,33 +261,6 @@ export function ChampionGrid({
       />
     </>
   )
-}
-
-// The keyboard leaves room for little more than the field and what it finds: as it opens over it, and only then, the field
-// Goes to the top. What scrolls after that is up to the player
-function keepOverKeyboard(row: HTMLElement | null) {
-  let wasShort = isShortScreen()
-
-  function handleResize() {
-    const isShort = isShortScreen()
-
-    if (isShort && !wasShort && row?.querySelector('input') === document.activeElement) {
-      row?.scrollIntoView({ block: 'start' })
-    }
-
-    wasShort = isShort
-  }
-
-  globalThis.addEventListener('resize', handleResize)
-
-  return () => {
-    globalThis.removeEventListener('resize', handleResize)
-  }
-}
-
-// As the styles' `max-height: 500px`
-function isShortScreen(): boolean {
-  return globalThis.innerHeight <= 500
 }
 
 const styles = create({

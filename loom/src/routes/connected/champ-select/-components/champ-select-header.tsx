@@ -1,34 +1,36 @@
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { font } from '@shoma/ui/tokens/font.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { ChatButton } from '@/components/layout/chat-button'
+import { useTranslation } from '@/i18n'
 
 import type { ChampSelectHeaderProps } from './champ-select-screen-types'
 
 // Figma "PICK YOUR CHAMPION" and "Counter": the turn's title between dots, then the seconds left over a bar that empties
 // With them, orange in bans and mana in picks. Not in the Figma: the chat button beside the bar, where the top bar's was,
 // So the grid takes that row's room
-export function ChampSelectHeader({ secondsLeft, secondsTotal, title, tone }: ChampSelectHeaderProps) {
+export function ChampSelectHeader(props: ChampSelectHeaderProps) {
   const { t } = useTranslation()
-  const fraction = secondsTotal > 0 ? Math.min(1, secondsLeft / secondsTotal) : 0
+  const fraction = () => {
+    return props.secondsTotal > 0 ? Math.min(1, props.secondsLeft / props.secondsTotal) : 0
+  }
 
   return (
-    <div {...props(styles.root)}>
-      <h1 {...props(text.heading2, styles.title)}>
-        <span {...props(styles.label)}>{title}</span>
+    <div {...attrs(styles.root)}>
+      <h1 {...attrs(text.heading2, styles.title)}>
+        <span {...attrs(styles.label)}>{props.title}</span>
       </h1>
 
-      <div aria-label={t('champSelect.timeLeft')} role="timer" {...props(styles.counter)}>
-        <div {...props(styles.bar)}>
-          <div {...props(styles.fill, fills[tone], styles.fraction(fraction))} />
+      <div aria-label={t('champSelect.timeLeft')} role="timer" {...attrs(styles.counter)}>
+        <div {...attrs(styles.bar)}>
+          <div {...attrs(styles.fill, fills[props.tone], styles.fraction(fraction()))} />
         </div>
 
-        <span {...props(styles.seconds)}>{secondsLeft}</span>
+        <span {...attrs(styles.seconds)}>{props.secondsLeft}</span>
 
-        <div {...props(styles.chat)}>
+        <div {...attrs(styles.chat)}>
           <ChatButton />
         </div>
       </div>

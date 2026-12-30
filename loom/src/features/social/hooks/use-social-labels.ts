@@ -1,4 +1,4 @@
-import { useTranslation } from 'react-i18next'
+import { useTranslation } from '@/i18n'
 
 import { readFriendStatusDetail } from '../lib/friend-utils'
 
@@ -8,10 +8,18 @@ export function useTranslatedStatusLabels() {
   const { t } = useTranslation()
 
   return {
-    away: t('social.status.away'),
-    busy: t('social.status.busy'),
-    offline: t('social.status.offline'),
-    online: t('social.status.online'),
+    get away() {
+      return t('social.status.away')
+    },
+    get busy() {
+      return t('social.status.busy')
+    },
+    get offline() {
+      return t('social.status.offline')
+    },
+    get online() {
+      return t('social.status.online')
+    },
   }
 }
 
@@ -19,10 +27,18 @@ export function useTranslatedActivityLabels() {
   const { t } = useTranslation()
 
   return {
-    'champ-select': t('social.activity.champSelect'),
-    'in-game': t('social.activity.inGame'),
-    'in-lobby': t('social.activity.inLobby'),
-    'in-queue': t('social.activity.inQueue'),
+    get 'champ-select'() {
+      return t('social.activity.champSelect')
+    },
+    get 'in-game'() {
+      return t('social.activity.inGame')
+    },
+    get 'in-lobby'() {
+      return t('social.activity.inLobby')
+    },
+    get 'in-queue'() {
+      return t('social.activity.inQueue')
+    },
   }
 }
 

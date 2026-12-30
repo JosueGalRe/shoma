@@ -2,6 +2,7 @@ import type { Accessor } from 'solid-js'
 
 import { type QueryClient, queryOptions, useQuery } from '@tanstack/solid-query'
 
+import { readQueryData } from '@/core/query-utils'
 import { ChampionId } from '@/core/types/branded'
 
 import {
@@ -75,13 +76,14 @@ export function useChampions(language: MaybeAccessor<DdragonLanguage> = DEFAULT_
 
   return useQuery(() => {
     const lang = readValue(language)
+    const version = readQueryData(versionQuery)
 
     return {
-      enabled: versionQuery.isSuccess,
+      enabled: version !== undefined,
       queryFn: () => {
-        return getChampions(versionQuery.data ?? '', lang)
+        return getChampions(version ?? '', lang)
       },
-      queryKey: ['ddragon', 'champions', versionQuery.data, lang] as const,
+      queryKey: ['ddragon', 'champions', version, lang] as const,
       staleTime: DAY_STALE_TIME_MS,
     }
   })
@@ -92,13 +94,14 @@ export function useRunes(language: MaybeAccessor<DdragonLanguage> = DEFAULT_LANG
 
   return useQuery(() => {
     const lang = readValue(language)
+    const version = readQueryData(versionQuery)
 
     return {
-      enabled: versionQuery.isSuccess,
+      enabled: version !== undefined,
       queryFn: () => {
-        return getRunes(versionQuery.data ?? '', lang)
+        return getRunes(version ?? '', lang)
       },
-      queryKey: ['ddragon', 'runes', versionQuery.data, lang] as const,
+      queryKey: ['ddragon', 'runes', version, lang] as const,
       staleTime: DAY_STALE_TIME_MS,
     }
   })
@@ -113,13 +116,14 @@ export function useChampionDetail(
   return useQuery(() => {
     const key = readValue(championKey)
     const lang = readValue(language)
+    const version = readQueryData(versionQuery)
 
     return {
-      enabled: versionQuery.isSuccess && typeof key === 'string' && key.length > 0,
+      enabled: version !== undefined && typeof key === 'string' && key.length > 0,
       queryFn: () => {
-        return getChampionDetail(versionQuery.data ?? '', key ?? '', lang)
+        return getChampionDetail(version ?? '', key ?? '', lang)
       },
-      queryKey: ['ddragon', 'champion-detail', versionQuery.data, key, lang] as const,
+      queryKey: ['ddragon', 'champion-detail', version, key, lang] as const,
       staleTime: DAY_STALE_TIME_MS,
     }
   })
@@ -134,13 +138,14 @@ export function useChampionSkins(
   return useQuery(() => {
     const id = readValue(championId)
     const lang = readValue(language)
+    const version = readQueryData(versionQuery)
 
     return {
-      enabled: versionQuery.isSuccess && typeof id === 'number',
+      enabled: version !== undefined && typeof id === 'number',
       queryFn: () => {
-        return getChampionSkins(versionQuery.data ?? '', id ?? ChampionId(-1), lang)
+        return getChampionSkins(version ?? '', id ?? ChampionId(-1), lang)
       },
-      queryKey: ['ddragon', 'champion-skins', versionQuery.data, id, lang] as const,
+      queryKey: ['ddragon', 'champion-skins', version, id, lang] as const,
       staleTime: DAY_STALE_TIME_MS,
     }
   })

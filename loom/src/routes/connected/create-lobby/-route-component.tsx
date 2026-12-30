@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { Match, Show, Switch } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { Loader } from '@shoma/ui/loader'
@@ -7,10 +8,8 @@ import { ScrollArea } from '@shoma/ui/scroll-area'
 import { Stepper } from '@shoma/ui/stepper'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, keyframes, props } from '@stylexjs/stylex'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
-import { useTranslation } from 'react-i18next'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/solid-query'
 
 import { screenFoot } from '@/components/layout/toast-feet'
 import { TopBar } from '@/components/layout/top-bar'
@@ -22,6 +21,7 @@ import {
   lobbySessionDescriptor,
   watchLcu,
 } from '@/core/lcu/queries'
+import { useNavigationStore } from '@/core/navigation'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import {
   DEFAULT_CUSTOM_GAME_FORM,
@@ -33,7 +33,8 @@ import {
   getPvpModes,
 } from '@/features/lobby/create-lobby-utils'
 import { useCreateLobbyModes } from '@/features/lobby/hooks/use-create-lobby-modes'
-import { parseCurrentSummonerPayload } from '@/features/lobby/hooks/use-lobby-support'
+import { parseCurrentSummonerPayload, readQueryData } from '@/features/lobby/hooks/use-lobby-support'
+import { useTranslation } from '@/i18n'
 
 import { CategoryStep } from './-components/category-step'
 import { CustomStep } from './-components/custom-step'
@@ -52,184 +53,255 @@ const STEP_TITLES = {
 // A custom game picks its queue as the game type of the Create Custom form
 export function CreateLobbyRouteComponent() {
   const { t } = useTranslation()
-  const navigate = useNavigate({ from: '/connected/create-lobby' })
+  const navigation = useNavigationStore()
+  const footRef = screenFoot()
   const transport = useSharedLCUTransport()
-  const { aramMaps, customModes, isLoading, modes } = useCreateLobbyModes()
-  const summonerQuery = useQuery(createLcuQueryOptions(currentSummonerDescriptor, transport))
-  const lobbyQuery = useQuery(createLcuQueryOptions(lobbySessionDescriptor, transport))
+  const lobbyModes = useCreateLobbyModes()
+  const summonerQuery = useQuery(() => {
+    return createLcuQueryOptions(currentSummonerDescriptor, transport())
+  })
+  const lobbyQuery = useQuery(() => {
+    return createLcuQueryOptions(lobbySessionDescriptor, transport())
+  })
   const queryClient = useQueryClient()
   const postLobby = useCreateLobby()
-  const createLobby = useMutation({
-    mutationFn: async (body: Parameters<typeof postLobby.mutateAsync>[0]) => {
-      const phase = watchLcu(gameflowPhaseDescriptor, transport)
+  const createLobby = useMutation<void, Error, Parameters<typeof postLobby.mutate>[0]>(() => {
+    return {
+      mutationFn: async (body) => {
+        const phase = watchLcu(gameflowPhaseDescriptor, transport())
 
-      try {
-        await phase.refresh()
+        try {
+          await phase.refresh()
 
-        // Another lobby would take the player out of it, even one that has just begun or that only one answer tells of
-        if (phase.said.includes('ChampSelect') || phase.said.includes(null)) {
-          void queryClient.invalidateQueries({ queryKey: gameflowPhaseDescriptor.queryKey })
+          // Another lobby would take the player out of it, even one that has just begun or that only one answer tells of
+          if (phase.said.includes('ChampSelect') || phase.said.includes(null)) {
+            void queryClient.invalidateQueries({ queryKey: gameflowPhaseDescriptor.queryKey })
 
-          throw new Error('The player may be in champ select')
+            throw new Error('The player may be in champ select')
+          }
+
+          await postLobby.mutate(body)
+        } finally {
+          phase.stop()
         }
-
-        await postLobby.mutateAsync(body)
-      } finally {
-        phase.stop()
-      }
-    },
+      },
+    }
   })
-  const [step, setStep] = useState<keyof typeof STEP_TITLES>(1)
-  const [pickedCategory, setPickedCategory] = useState<CreateLobbyCategory>()
-  const [pickedModeId, setPickedModeId] = useState<string>()
-  const [pickedOption, setPickedOption] = useState<CreateLobbyOption>()
-  const [customForm, setCustomForm] = useState<CustomGameForm>(DEFAULT_CUSTOM_GAME_FORM)
 
-  const lobbyQueueId = lobbyQuery.data?.queueId ?? null
+  const [step, setStep] = createSignal<keyof typeof STEP_TITLES>(1)
+  const [pickedCategory, setPickedCategory] = createSignal<CreateLobbyCategory>()
+  const [pickedModeId, setPickedModeId] = createSignal<string>()
+  const [pickedOption, setPickedOption] = createSignal<CreateLobbyOption>()
+  const [customForm, setCustomForm] = createSignal<CustomGameForm>(DEFAULT_CUSTOM_GAME_FORM)
+
+  const lobbyQueueId = createMemo(() => {
+    return readQueryData(lobbyQuery)?.queueId ?? null
+  })
   // Until a step is picked, each one starts on the lobby's current mode, as the client does when changing mode
-  const lobbySelection = findQueueSelection(modes, customModes, lobbyQueueId)
-  const category = pickedCategory ?? lobbySelection?.category ?? 'pvp'
-  const startSelection = lobbySelection?.category === category ? lobbySelection : undefined
-  const isCustom = category === 'custom'
-  const stepModes = isCustom ? customModes : getPvpModes(modes)
+  const lobbySelection = createMemo(() => {
+    return findQueueSelection(lobbyModes.modes, lobbyModes.customModes, lobbyQueueId())
+  })
+  const category = createMemo(() => {
+    return pickedCategory() ?? lobbySelection()?.category ?? 'pvp'
+  })
+  const startSelection = createMemo(() => {
+    const selection = lobbySelection()
+
+    return selection?.category === category() ? selection : undefined
+  })
+  const isCustom = createMemo(() => {
+    return category() === 'custom'
+  })
+  const stepModes = createMemo(() => {
+    return isCustom() ? lobbyModes.customModes : getPvpModes(lobbyModes.modes)
+  })
   // No mode until the client's queues arrive (`.at`, since an index reads as always there)
-  const modeId = pickedModeId ?? startSelection?.modeId ?? stepModes.at(0)?.id
-  const queues = getCategoryQueues(isCustom ? customModes : modes, category, modeId)
-  const startOption = startSelection?.modeId === modeId ? startSelection?.option : undefined
-  const option = pickedOption ?? startOption ?? getDefaultOption(category, queues)
-  const hasModeStep = category === 'pvp' || isCustom
-  const gameName = parseCurrentSummonerPayload(summonerQuery.data)?.gameName
-  const lobbyName = customForm.name ?? (gameName ? t('createLobby.custom.defaultName', { name: gameName }) : '')
+  const modeId = createMemo(() => {
+    return pickedModeId() ?? startSelection()?.modeId ?? stepModes().at(0)?.id
+  })
+  const queues = createMemo(() => {
+    return getCategoryQueues(isCustom() ? lobbyModes.customModes : lobbyModes.modes, category(), modeId())
+  })
+  const startOption = createMemo(() => {
+    const selection = startSelection()
+
+    return selection && selection.modeId === modeId() ? selection.option : undefined
+  })
+  const option = createMemo(() => {
+    return pickedOption() ?? startOption() ?? getDefaultOption(category(), queues())
+  })
+  const hasModeStep = createMemo(() => {
+    return category() === 'pvp' || isCustom()
+  })
+  const gameName = createMemo(() => {
+    return parseCurrentSummonerPayload(readQueryData(summonerQuery))?.gameName
+  })
+  const lobbyName = createMemo(() => {
+    const { name } = customForm()
+
+    if (name !== null) {
+      return name
+    }
+
+    const currentGameName = gameName()
+
+    return currentGameName ? t('createLobby.custom.defaultName', { name: currentGameName }) : ''
+  })
   // The categories are fixed; only the next steps wait for the client's queues, and the first one too while it looks for the
   // Lobby's mode, so its pick doesn't jump once they arrive
-  const isWaiting = isLoading && (step !== 1 || lobbyQueueId !== null)
-  const isEmpty = (step === 2 && stepModes.length === 0) || (step === 3 && option === undefined)
-  const isCustomFormIncomplete = isCustom && step === 3 && lobbyName.trim() === ''
+  const isWaiting = createMemo(() => {
+    return lobbyModes.isLoading && (step() !== 1 || lobbyQueueId() !== null)
+  })
+  const isEmpty = createMemo(() => {
+    return (step() === 2 && stepModes().length === 0) || (step() === 3 && option() === undefined)
+  })
+  const isCustomFormIncomplete = createMemo(() => {
+    return isCustom() && step() === 3 && lobbyName().trim() === ''
+  })
 
-  function goToLobby() {
-    void navigate({ to: '/connected/lobby' })
+  function goToLobbyAfterCreate() {
+    navigation.replaceScreen({ screen: 'lobby' })
   }
 
   function handleBack() {
-    if (step === 1) {
-      goToLobby()
+    const currentStep = step()
+
+    if (currentStep === 1) {
+      navigation.goBack({ screen: 'lobby' })
 
       return
     }
 
-    setStep(step === 3 && hasModeStep ? 2 : 1)
+    setStep(currentStep === 3 && hasModeStep() ? 2 : 1)
   }
 
   function handleNext() {
-    if (step !== 3) {
-      setStep(step === 1 && hasModeStep ? 2 : 3)
+    const currentStep = step()
+
+    if (currentStep !== 3) {
+      setStep(currentStep === 1 && hasModeStep() ? 2 : 3)
 
       return
     }
 
-    if (isCustom) {
-      const queue = queues.find(({ id }) => {
-        return id === option
+    const currentOption = option()
+
+    if (isCustom()) {
+      const queue = queues().find(({ id }) => {
+        return id === currentOption
       })
-      const body = queue ? getCustomLobbyBody(queue, customForm, lobbyName) : null
+      const body = queue ? getCustomLobbyBody(queue, customForm(), lobbyName()) : null
 
       if (body) {
-        createLobby.mutate(body, { onSuccess: goToLobby })
+        void createLobby.mutate(body).then(goToLobbyAfterCreate, () => {
+          return undefined
+        })
       }
 
       return
     }
 
-    if (option !== undefined) {
-      createLobby.mutate(getCreateLobbyBody(option), { onSuccess: goToLobby })
+    if (currentOption !== undefined) {
+      void createLobby.mutate(getCreateLobbyBody(currentOption)).then(goToLobbyAfterCreate, () => {
+        return undefined
+      })
     }
-  }
-
-  function renderStep() {
-    if (isWaiting) {
-      return <Loader aria-label={t('createLobby.loading')} style={styles.status} />
-    }
-
-    if (isEmpty) {
-      return <p {...props(text.body2, styles.empty)}>{t('createLobby.noQueues')}</p>
-    }
-
-    if (step === 1) {
-      return (
-        <CategoryStep
-          category={category}
-          onCategoryChange={(next) => {
-            setPickedCategory(next)
-            setPickedModeId(undefined)
-            setPickedOption(undefined)
-          }}
-        />
-      )
-    }
-
-    if (step === 2) {
-      return (
-        <ModeStep
-          modeId={modeId}
-          modes={stepModes}
-          onModeChange={(next) => {
-            setPickedModeId(next)
-            setPickedOption(undefined)
-          }}
-        />
-      )
-    }
-
-    if (isCustom) {
-      return (
-        <CustomStep
-          aramMaps={aramMaps}
-          form={customForm}
-          lobbyName={lobbyName}
-          queueId={typeof option === 'number' ? option : undefined}
-          queues={queues}
-          onQueueChange={setPickedOption}
-          onFormChange={(patch) => {
-            setCustomForm({ ...customForm, ...patch })
-          }}
-        />
-      )
-    }
-
-    return (
-      <OptionStep option={option} queues={queues} withPracticeTool={category === 'training'} onOptionChange={setPickedOption} />
-    )
   }
 
   return (
-    <div {...props(styles.screen)}>
+    <div {...attrs(styles.screen)}>
       <ScreenBackground />
 
       <TopBar onBack={handleBack} />
 
-      <ScrollArea key={step} contentStyle={styles.content} style={styles.scroll}>
-        <h1 {...props(text.heading1, styles.title)}>
-          {t(isCustom && step === 3 ? 'createLobby.steps.custom' : STEP_TITLES[step])}
-        </h1>
+      <Show when={step()} keyed>
+        {(currentStep) => {
+          return (
+            <ScrollArea contentStyle={styles.content} style={styles.scroll}>
+              <h1 {...attrs(text.heading1, styles.title)}>
+                {t(isCustom() && currentStep === 3 ? 'createLobby.steps.custom' : STEP_TITLES[currentStep])}
+              </h1>
 
-        {renderStep()}
-      </ScrollArea>
+              <Switch
+                fallback={
+                  <OptionStep
+                    option={option()}
+                    queues={queues()}
+                    withPracticeTool={category() === 'training'}
+                    onOptionChange={setPickedOption}
+                  />
+                }
+              >
+                <Match when={isWaiting()}>
+                  <Loader aria-label={t('createLobby.loading')} style={styles.status} />
+                </Match>
 
-      <footer ref={screenFoot} {...props(styles.footer)}>
-        <Stepper aria-label={t('createLobby.title')} aria-valuetext={t('createLobby.stepOf', { step, steps: 3 })} step={step} />
+                <Match when={isEmpty()}>
+                  <p {...attrs(text.body2, styles.empty)}>{t('createLobby.noQueues')}</p>
+                </Match>
 
-        {createLobby.isError ? (
-          <p role="alert" {...props(text.body4, styles.error)}>
+                <Match when={currentStep === 1}>
+                  <CategoryStep
+                    category={category()}
+                    onCategoryChange={(next) => {
+                      setPickedCategory(next)
+                      setPickedModeId(undefined)
+                      setPickedOption(undefined)
+                    }}
+                  />
+                </Match>
+
+                <Match when={currentStep === 2}>
+                  <ModeStep
+                    modeId={modeId()}
+                    modes={stepModes()}
+                    onModeChange={(next) => {
+                      setPickedModeId(next)
+                      setPickedOption(undefined)
+                    }}
+                  />
+                </Match>
+
+                <Match when={isCustom()}>
+                  <CustomStep
+                    aramMaps={lobbyModes.aramMaps}
+                    form={customForm()}
+                    lobbyName={lobbyName()}
+                    queueId={typeof option() === 'number' ? Number(option()) : undefined}
+                    queues={queues()}
+                    onQueueChange={setPickedOption}
+                    onFormChange={(patch) => {
+                      setCustomForm((current) => {
+                        return { ...current, ...patch }
+                      })
+                    }}
+                  />
+                </Match>
+              </Switch>
+            </ScrollArea>
+          )
+        }}
+      </Show>
+
+      <footer ref={footRef} {...attrs(styles.footer)}>
+        <Stepper
+          aria-label={t('createLobby.title')}
+          aria-valuetext={t('createLobby.stepOf', { step: step(), steps: 3 })}
+          step={step()}
+        />
+
+        <Show when={createLobby.isError}>
+          <p role="alert" {...attrs(text.body4, styles.error)}>
             {t('createLobby.createError')}
           </p>
-        ) : null}
+        </Show>
 
         <Button
-          disabled={isWaiting || isEmpty || isCustomFormIncomplete || createLobby.isPending}
+          disabled={isWaiting() || isEmpty() || isCustomFormIncomplete() || createLobby.isPending}
           style={styles.action}
           onClick={handleNext}
         >
-          {step === 3 ? t('createLobby.confirm') : t('createLobby.next')}
+          {step() === 3 ? t('createLobby.confirm') : t('createLobby.next')}
         </Button>
       </footer>
     </div>

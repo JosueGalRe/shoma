@@ -2,34 +2,36 @@ import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Checkbox } from '@shoma/ui/checkbox'
 import { Radio, RadioGroup } from '@shoma/ui/radio-group'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import { useChatSettings } from '../hooks/use-chat-settings'
 
-import type { FriendListSettings } from '../lib/group-friends'
 import type { SheetProps } from '../social-types'
 
 // Figma "Options" (99:3642): the client's own friend list options, saved to the client as they change
-export function SocialOptionsSheet({ onOpenChange, open, opener }: SheetProps) {
+export function SocialOptionsSheet(props: SheetProps) {
   const { t } = useTranslation()
-  const { canSave, settings, update } = useChatSettings()
+  const chatSettings = useChatSettings()
 
   return (
     <BottomSheet
       closeLabel={t('common.back')}
-      finalFocus={opener}
-      open={open}
+      finalFocus={props.opener}
+      open={props.open}
       title={t('social.options.title')}
-      onOpenChange={onOpenChange}
+      onOpenChange={props.onOpenChange}
     >
       <RadioGroup
         aria-label={t('social.options.sort')}
-        disabled={!canSave}
+        disabled={!chatSettings.canSave}
         style={styles.group}
-        value={settings.sortBy}
-        onValueChange={(sortBy: FriendListSettings['sortBy']) => {
-          update({ sortBy })
+        value={chatSettings.settings.sortBy}
+        onValueChange={(value) => {
+          if (value === 'alphabetical' || value === 'availability') {
+            chatSettings.update({ sortBy: value })
+          }
         }}
       >
         <Radio label={t('social.options.sortAlphabetical')} value="alphabetical" />
@@ -37,33 +39,33 @@ export function SocialOptionsSheet({ onOpenChange, open, opener }: SheetProps) {
         <Radio label={t('social.options.sortStatus')} value="availability" />
       </RadioGroup>
 
-      <hr {...props(styles.divider)} />
+      <hr {...attrs(styles.divider)} />
 
       <Checkbox
-        checked={settings.chatGBG}
-        disabled={!canSave}
+        checked={chatSettings.settings.chatGBG}
+        disabled={!chatSettings.canSave}
         label={t('social.options.groupGames')}
         onCheckedChange={(chatGBG) => {
-          update({ chatGBG })
+          chatSettings.update({ chatGBG })
         }}
       />
 
       {/* Grouping by game takes Riot Mobile and offline friends out too, so the client shows both ticked */}
       <Checkbox
-        checked={settings.chatGroupMobile || settings.chatGBG}
-        disabled={!canSave || settings.chatGBG}
+        checked={chatSettings.settings.chatGroupMobile || chatSettings.settings.chatGBG}
+        disabled={!chatSettings.canSave || chatSettings.settings.chatGBG}
         label={t('social.options.groupMobile')}
         onCheckedChange={(chatGroupMobile) => {
-          update({ chatGroupMobile })
+          chatSettings.update({ chatGroupMobile })
         }}
       />
 
       <Checkbox
-        checked={settings.chatGroupOffline || settings.chatGBG}
-        disabled={!canSave || settings.chatGBG}
+        checked={chatSettings.settings.chatGroupOffline || chatSettings.settings.chatGBG}
+        disabled={!chatSettings.canSave || chatSettings.settings.chatGBG}
         label={t('social.options.groupOffline')}
         onCheckedChange={(chatGroupOffline) => {
-          update({ chatGroupOffline })
+          chatSettings.update({ chatGroupOffline })
         }}
       />
     </BottomSheet>

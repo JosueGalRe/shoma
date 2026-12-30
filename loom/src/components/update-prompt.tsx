@@ -1,7 +1,8 @@
 import { Button } from '@shoma/ui/button'
 import { Modal } from '@shoma/ui/modal'
 import { create } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+
+import { useTranslation } from '@/i18n'
 
 interface UpdatePromptProps {
   onDismiss: () => void
@@ -10,25 +11,36 @@ interface UpdatePromptProps {
 }
 
 // A new version of the PWA is waiting: reload into it now or keep the current one until the next launch
-export function UpdatePrompt({ onDismiss, onUpdate, open }: UpdatePromptProps) {
+export function UpdatePrompt(props: UpdatePromptProps) {
   const { t } = useTranslation()
 
   return (
     <Modal
-      open={open}
+      open={props.open}
       description={t('update.body')}
       title={t('update.title')}
       onOpenChange={(isOpen) => {
         if (!isOpen) {
-          onDismiss()
+          props.onDismiss()
         }
       }}
     >
-      <Button style={styles.fullWidth} onClick={onUpdate}>
+      <Button
+        style={styles.fullWidth}
+        onClick={() => {
+          props.onUpdate()
+        }}
+      >
         {t('update.updateNow')}
       </Button>
 
-      <Button style={styles.fullWidth} variant="secondary" onClick={onDismiss}>
+      <Button
+        style={styles.fullWidth}
+        variant="secondary"
+        onClick={() => {
+          props.onDismiss()
+        }}
+      >
         {t('update.later')}
       </Button>
     </Modal>

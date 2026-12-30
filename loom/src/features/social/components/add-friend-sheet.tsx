@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { Avatar } from '@shoma/ui/avatar'
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
@@ -9,15 +10,16 @@ import { text } from '@shoma/ui/text'
 import { TextField } from '@shoma/ui/text-field'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { useToast } from '@shoma/ui/use-toast'
-import { create, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+import { useQuery } from '@tanstack/solid-query'
 
 import { communityDragonGameDataUrl, useLatestDdragonVersion } from '@/core/http/ddragon'
 import { useSendFriendRequest } from '@/core/lcu/lcu-mutations'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { createLcuQueryOptions, friendRequestsDescriptor, recentPlayersDescriptor } from '@/core/lcu/queries'
+import { readQueryData } from '@/core/query-utils'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { useTranslation } from '@/i18n'
 
 import { profileIconUrl, readGameName, readRecentPlayers } from '../lib/friend-utils'
 import { getRiotId } from '../lib/riot-id'
@@ -28,48 +30,62 @@ import { SocialEmpty } from './social-empty'
 import type { AddFriendSheetProps } from '../social-types'
 
 // Figma "Add Friend" (99:4086, 104:2507): a request by Riot ID, the ones still waiting, and who you played with lately
-export function AddFriendSheet({ friends, onOpenChange, open, opener }: AddFriendSheetProps) {
+export function AddFriendSheet(props: AddFriendSheetProps) {
   const { t } = useTranslation()
   const toast = useToast()
   const transport = useSharedLCUTransport()
-  const ddragonVersion = useLatestDdragonVersion().data
+  const ddragonVersionQuery = useLatestDdragonVersion()
   const sendRequest = useSendFriendRequest()
-  const requests = useQuery(createLcuQueryOptions(friendRequestsDescriptor, transport)).data ?? []
-  const recentEntries = useQuery(createLcuQueryOptions(recentPlayersDescriptor, transport)).data ?? []
-  const [gameName, setGameName] = useState('')
-  const [tagLine, setTagLine] = useState('')
+  const requestsQuery = useQuery(() => {
+    return createLcuQueryOptions(friendRequestsDescriptor, transport())
+  })
+  const recentEntriesQuery = useQuery(() => {
+    return createLcuQueryOptions(recentPlayersDescriptor, transport())
+  })
+  const [gameName, setGameName] = createSignal('')
+  const [tagLine, setTagLine] = createSignal('')
 
   useLcuObserverSync(friendRequestsDescriptor, transport)
 
-  const riotId = getRiotId(gameName, tagLine)
-  const sent = requests.filter((request) => {
-    return request.direction === 'out'
+  const requests = createMemo(() => {
+    return readQueryData(requestsQuery) ?? []
   })
-  const recentPlayers = readRecentPlayers(recentEntries, [
-    ...friends.map((friend) => {
-      return friend.id
-    }),
-    ...requests.map((request) => {
-      return request.id
-    }),
-  ])
-
-  function send(target: { gameName: string; tagLine: string } | { puuid: string }, onSent?: () => void) {
-    sendRequest.mutate(target, {
-      onError: () => {
-        toast.add({ title: t('social.addFriend.failed'), type: 'error' })
-      },
-      onSuccess: () => {
-        onSent?.()
-        toast.add({ title: t('social.addFriend.sent'), type: 'success' })
-      },
+  const riotId = createMemo(() => {
+    return getRiotId(gameName(), tagLine())
+  })
+  const sent = createMemo(() => {
+    return requests().filter((request) => {
+      return request.direction === 'out'
     })
+  })
+  const recentPlayers = createMemo(() => {
+    return readRecentPlayers(readQueryData(recentEntriesQuery) ?? [], [
+      ...props.friends.map((friend) => {
+        return friend.id
+      }),
+      ...requests().map((request) => {
+        return request.id
+      }),
+    ])
+  })
+
+  async function send(target: { gameName: string; tagLine: string } | { puuid: string }, onSent?: () => void) {
+    try {
+      await sendRequest.mutate(target)
+    } catch {
+      toast.add({ title: t('social.addFriend.failed'), type: 'error' })
+
+      return
+    }
+
+    onSent?.()
+    toast.add({ title: t('social.addFriend.sent'), type: 'success' })
   }
 
   function sendRiotId() {
-    const [name = '', tag = ''] = riotId?.split('#') ?? []
+    const [name = '', tag = ''] = riotId()?.split('#') ?? []
 
-    send({ gameName: name, tagLine: tag }, () => {
+    void send({ gameName: name, tagLine: tag }, () => {
       setGameName('')
       setTagLine('')
     })
@@ -78,100 +94,117 @@ export function AddFriendSheet({ friends, onOpenChange, open, opener }: AddFrien
   return (
     <BottomSheet
       closeLabel={t('common.back')}
-      finalFocus={opener}
-      open={open}
+      finalFocus={props.opener}
+      open={props.open}
       title={t('social.addFriend.title')}
-      onOpenChange={onOpenChange}
+      onOpenChange={props.onOpenChange}
     >
       <form
-        {...props(styles.content)}
+        {...attrs(styles.content)}
         onSubmit={(event) => {
           event.preventDefault()
 
-          if (riotId && !sendRequest.isPending) {
+          if (riotId() && !sendRequest.isPending) {
             sendRiotId()
           }
         }}
       >
         <TextField
-          autoComplete="off"
+          autocomplete="off"
           clearLabel={t('common.clear')}
           label={t('social.addFriend.gameName')}
           placeholder={t('social.addFriend.gameNamePlaceholder')}
-          value={gameName}
+          value={gameName()}
           onValueChange={setGameName}
         />
 
         <TextField
-          autoComplete="off"
+          autocomplete="off"
           clearLabel={t('common.clear')}
           label={t('social.addFriend.tagLine')}
           placeholder="#"
-          value={tagLine}
+          value={tagLine()}
           onValueChange={setTagLine}
         />
 
-        <hr {...props(styles.divider)} />
+        <hr {...attrs(styles.divider)} />
 
-        <Button disabled={!riotId || sendRequest.isPending} type="submit">
+        <Button disabled={!riotId() || sendRequest.isPending} type="submit">
           {t('social.addFriend.submit')}
         </Button>
       </form>
 
-      {sent.length > 0 ? (
-        <section {...props(styles.section)}>
-          <h3 {...props(text.heading3Medium, styles.heading)}>{t('social.addFriend.sentRequests')}</h3>
+      <Show when={sent().length > 0}>
+        <section {...attrs(styles.section)}>
+          <h3 {...attrs(text.heading3Medium, styles.heading)}>{t('social.addFriend.sentRequests')}</h3>
 
-          <ul {...props(styles.list)}>
-            {sent.map((request) => {
-              return (
-                <li key={request.id} {...props(styles.row)}>
-                  <Avatar
-                    image={profileIconUrl(ddragonVersion, request.iconId)}
-                    name={readGameName(request.name)}
-                    status={t('social.addFriend.pending')}
-                  />
-                </li>
-              )
-            })}
+          <ul {...attrs(styles.list)}>
+            <For
+              each={sent()}
+              keyed={(request) => {
+                return request.id
+              }}
+            >
+              {(request) => {
+                return (
+                  <li {...attrs(styles.row)}>
+                    <Avatar
+                      image={profileIconUrl(readQueryData(ddragonVersionQuery), request().iconId)}
+                      name={readGameName(request().name)}
+                      status={t('social.addFriend.pending')}
+                    />
+                  </li>
+                )
+              }}
+            </For>
           </ul>
         </section>
-      ) : null}
+      </Show>
 
       {/* Figma: the folding list once there's someone in it, the plain heading over the poro until then */}
-      {recentPlayers.length > 0 ? (
-        <div {...props(styles.section)}>
-          <FriendGroup title={t('social.addFriend.recentlyPlayed')}>
-            {recentPlayers.map((player) => {
-              return (
-                <li key={player.puuid} {...props(styles.row)}>
-                  <Avatar
-                    image={communityDragonGameDataUrl(`/lol-game-data/assets/v1/champion-icons/${player.championId}.png`)}
-                    name={player.gameName}
-                    status={`#${player.tagLine}`}
-                  />
+      <Show
+        when={recentPlayers().length > 0}
+        fallback={
+          <section {...attrs(styles.section)}>
+            <h3 {...attrs(text.heading3Medium, styles.heading)}>{t('social.addFriend.recentlyPlayed')}</h3>
 
-                  <IconButton
-                    aria-label={t('social.addFriend.add', { name: player.gameName })}
-                    disabled={sendRequest.isPending}
-                    onClick={() => {
-                      send({ puuid: player.puuid })
-                    }}
-                  >
-                    <Icon name="add-friend" />
-                  </IconButton>
-                </li>
-              )
-            })}
+            <SocialEmpty poro="sad">{t('social.addFriend.recentlyPlayedEmpty')}</SocialEmpty>
+          </section>
+        }
+      >
+        <div {...attrs(styles.section)}>
+          <FriendGroup title={t('social.addFriend.recentlyPlayed')}>
+            <For
+              each={recentPlayers()}
+              keyed={(player) => {
+                return player.puuid
+              }}
+            >
+              {(player) => {
+                return (
+                  <li {...attrs(styles.row)}>
+                    <Avatar
+                      image={communityDragonGameDataUrl(`/lol-game-data/assets/v1/champion-icons/${player().championId}.png`)}
+                      name={player().gameName}
+                      status={`#${player().tagLine}`}
+                    />
+
+                    <IconButton
+                      aria-label={t('social.addFriend.add', { name: player().gameName })}
+                      disabled={sendRequest.isPending}
+                      onClick={() => {
+                        void send({ puuid: player().puuid })
+                      }}
+                    >
+                      <Icon name="add-friend" />
+                    </IconButton>
+                  </li>
+                )
+              }}
+            </For>
           </FriendGroup>
         </div>
-      ) : (
-        <section {...props(styles.section)}>
-          <h3 {...props(text.heading3Medium, styles.heading)}>{t('social.addFriend.recentlyPlayed')}</h3>
-
-          <SocialEmpty poro="sad">{t('social.addFriend.recentlyPlayedEmpty')}</SocialEmpty>
-        </section>
-      )}
+      </Show>
     </BottomSheet>
   )
 }

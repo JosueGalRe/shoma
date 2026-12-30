@@ -1,3 +1,6 @@
+import { For, Show } from '@solidjs/web'
+import { children, createMemo } from 'solid-js'
+
 import { Avatar } from '@shoma/ui/avatar'
 import { EmptySlot } from '@shoma/ui/empty-slot'
 import { Icon } from '@shoma/ui/icon'
@@ -6,9 +9,9 @@ import { ScrollArea } from '@shoma/ui/scroll-area'
 import { Switch } from '@shoma/ui/switch'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, keyframes, props } from '@stylexjs/stylex'
-import { Crown } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import { getSubteamSlots } from './lobby-party-utils'
 
@@ -17,127 +20,158 @@ import type { LobbyMember } from '@/features/lobby/lobby-store'
 
 // Figma Arena lobby (365:13984): the client's multiteam lobby, a card per team and a row per place in it. A free place
 // Invites, and a place in another team takes the local player there (the client's swap button), none of it while searching
-export function LobbySubteams({
-  canInvite,
-  config,
-  isOpenParty,
-  isSettingPartyType,
-  members,
-  onInvite,
-  onMove,
-  onOpenMember,
-  onSetPartyType,
-  queueStatus,
-}: LobbySubteamsProps) {
+export function LobbySubteams(props: LobbySubteamsProps) {
   const { t } = useTranslation()
-  const teams = getSubteamSlots(members, config)
-  const localTeam = members.find(({ isLocalMember }) => {
-    return isLocalMember
-  })?.subteamIndex
-  const isSearching = queueStatus !== undefined
+  const teams = createMemo(() => {
+    return getSubteamSlots(props.members, props.config)
+  })
+  const teamIndices = createMemo(() => {
+    return Array.from({ length: props.config.subteamCount }, (_, index) => {
+      return index
+    })
+  })
+  const placeIndices = createMemo(() => {
+    return Array.from({ length: props.config.playerSlotCount }, (_, index) => {
+      return index
+    })
+  })
+  const localTeam = createMemo(() => {
+    return props.members.find(({ isLocalMember }) => {
+      return isLocalMember
+    })?.subteamIndex
+  })
+  const resolvedQueueStatus = children(() => {
+    return props.queueStatus
+  })
+  const isSearching = () => {
+    return Boolean(resolvedQueueStatus())
+  }
 
-  function renderMember(member: LobbyMember) {
+  function renderMemberInner(member: () => LobbyMember) {
     // As in the lobby, the game name without the #tag
-    const name = member.displayName.split('#', 1)[0] ?? ''
-    const content = (
-      <>
-        <Avatar image={member.iconUrl ?? undefined} name={name} size="small" style={styles.avatar} />
-
-        {member.isLeader ? <Crown aria-hidden {...props(styles.crown)} /> : null}
-
-        <span {...props(text.body1, styles.name)}>{name}</span>
-      </>
-    )
-
-    if (!onOpenMember || member.isLocalMember) {
-      return <div {...props(styles.player)}>{content}</div>
+    const name = () => {
+      return member().displayName.split('#', 1)[0] ?? ''
     }
 
     return (
-      <button
-        aria-haspopup="dialog"
-        aria-label={member.isLeader ? `${member.displayName}, ${t('lobby.owner')}` : member.displayName}
-        type="button"
-        onClick={() => {
-          onOpenMember(member)
-        }}
-        {...props(styles.player, styles.memberButton)}
+      <>
+        <Avatar image={member().iconUrl ?? undefined} name={name()} size="small" style={styles.avatar} />
+
+        <Show when={member().isLeader}>
+          <Icon name="crown" size={14} style={styles.crown} />
+        </Show>
+
+        <span {...attrs(text.body1, styles.name)}>{name()}</span>
+      </>
+    )
+  }
+
+  function renderMember(member: () => LobbyMember) {
+    return (
+      <Show
+        when={props.onOpenMember && !member().isLocalMember}
+        fallback={<div {...attrs(styles.player)}>{renderMemberInner(member)}</div>}
       >
-        {content}
-      </button>
+        <button
+          aria-haspopup="dialog"
+          aria-label={member().isLeader ? `${member().displayName}, ${t('lobby.owner')}` : member().displayName}
+          type="button"
+          onClick={() => {
+            props.onOpenMember?.(member())
+          }}
+          {...attrs(styles.player, styles.memberButton)}
+        >
+          {renderMemberInner(member)}
+        </button>
+      </Show>
     )
   }
 
   return (
-    <ScrollArea contentStyle={[styles.body, isSearching && styles.searchingBody]} style={styles.scroll}>
-      <div {...props(styles.party)}>
-        {onSetPartyType ? (
+    <ScrollArea contentStyle={[styles.body, isSearching() && styles.searchingBody]} style={styles.scroll}>
+      <div {...attrs(styles.party)}>
+        <Show when={props.onSetPartyType}>
           <Switch
             aria-label={t('lobby.openParty')}
-            checked={isOpenParty}
-            disabled={isSettingPartyType}
+            checked={props.isOpenParty}
+            disabled={props.isSettingPartyType}
             icon={<Icon name="group" size={14} />}
             onCheckedChange={(checked) => {
-              onSetPartyType(checked ? 'open' : 'closed')
+              props.onSetPartyType?.(checked ? 'open' : 'closed')
             }}
           />
-        ) : null}
+        </Show>
 
-        <span {...props(text.marcellus11, styles.detail)}>
-          {isOpenParty ? t('lobby.openParty') : t('lobby.closedParty')}
+        <span {...attrs(text.marcellus11, styles.detail)}>
+          {props.isOpenParty ? t('lobby.openParty') : t('lobby.closedParty')}
 
-          <span aria-hidden {...props(styles.dot)} />
+          <span aria-hidden="true" {...attrs(styles.dot)} />
 
-          {`${members.length}/${config.playerSlotCount * config.subteamCount}`}
+          {`${props.members.length}/${props.config.playerSlotCount * props.config.subteamCount}`}
         </span>
       </div>
 
-      {teams.map((places, team) => {
-        const subteamIndex = team + 1
+      <For each={teamIndices()}>
+        {(team) => {
+          const subteamIndex = team + 1
 
-        return (
-          <section key={subteamIndex} aria-label={t('custom.team', { number: subteamIndex })} {...props(styles.team)}>
-            <ul {...props(styles.places)}>
-              {places.map((member, place) => {
-                const intraSubteamPosition = place + 1
-                const canMove = onMove !== undefined && !isSearching && subteamIndex !== localTeam
+          return (
+            <section aria-label={t('custom.team', { number: subteamIndex })} {...attrs(styles.team)}>
+              <ul {...attrs(styles.places)}>
+                <For each={placeIndices()}>
+                  {(place) => {
+                    const intraSubteamPosition = place + 1
+                    const slotMember = () => {
+                      return teams()[team]?.[place] ?? null
+                    }
+                    const canMove = () => {
+                      return props.onMove !== undefined && !isSearching() && subteamIndex !== localTeam()
+                    }
 
-                return (
-                  <li key={intraSubteamPosition} {...props(styles.place, place > 0 && styles.divided)}>
-                    {member ? renderMember(member) : null}
+                    return (
+                      <li {...attrs(styles.place, place > 0 && styles.divided)}>
+                        <Show when={slotMember()}>
+                          {(member) => {
+                            return renderMember(member)
+                          }}
+                        </Show>
 
-                    {/* Figma "Contador": a searching party takes nobody else, so its free places close */}
-                    {!member && !isSearching ? (
-                      <EmptySlot
-                        aria-label={t('lobby.invitePlayer')}
-                        disabled={!canInvite}
-                        icon={<Icon name="add" />}
-                        style={styles.slot}
-                        variant="friend"
-                        onClick={onInvite}
-                      />
-                    ) : null}
+                        {/* Figma "Contador": a searching party takes nobody else, so its free places close */}
+                        <Show when={!slotMember() && !isSearching()}>
+                          <EmptySlot
+                            aria-label={t('lobby.invitePlayer')}
+                            disabled={!props.canInvite}
+                            icon={<Icon name="add" />}
+                            style={styles.slot}
+                            variant="friend"
+                            onClick={props.onInvite}
+                          />
+                        </Show>
 
-                    {canMove ? (
-                      <IconButton
-                        aria-label={t('lobby.moveToSlot', { team: subteamIndex })}
-                        style={styles.move}
-                        onClick={() => {
-                          onMove(subteamIndex, intraSubteamPosition)
-                        }}
-                      >
-                        <Icon name="switch" />
-                      </IconButton>
-                    ) : null}
-                  </li>
-                )
-              })}
-            </ul>
+                        <Show when={canMove()}>
+                          <IconButton
+                            aria-label={t('lobby.moveToSlot', { team: subteamIndex })}
+                            style={styles.move}
+                            onClick={() => {
+                              props.onMove?.(subteamIndex, intraSubteamPosition)
+                            }}
+                          >
+                            <Icon name="switch" />
+                          </IconButton>
+                        </Show>
+                      </li>
+                    )
+                  }}
+                </For>
+              </ul>
 
-            {queueStatus && subteamIndex === localTeam ? <div {...props(styles.queueStatus)}>{queueStatus}</div> : null}
-          </section>
-        )
-      })}
+              <Show when={resolvedQueueStatus() && subteamIndex === localTeam()}>
+                <div {...attrs(styles.queueStatus)}>{resolvedQueueStatus()}</div>
+              </Show>
+            </section>
+          )
+        }}
+      </For>
     </ScrollArea>
   )
 }
@@ -162,10 +196,6 @@ const styles = create({
   },
   crown: {
     color: color.leader,
-    fill: 'currentColor',
-    flexShrink: 0,
-    height: 14,
-    width: 14,
   },
   detail: {
     alignItems: 'center',

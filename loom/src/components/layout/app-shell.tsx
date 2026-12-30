@@ -1,5 +1,5 @@
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { LandscapeWarning } from './landscape-warning'
 
@@ -7,12 +7,12 @@ import type { AppShellProps } from './app-shell-types'
 
 // The Figma only draws 412px phones, so tablets and desktops get the same column, centered, with Social beside it
 // Once connected
-export function AppShell({ children, wide = false }: AppShellProps) {
+export function AppShell(props: AppShellProps) {
   return (
-    <div {...props(styles.root, wide && styles.wide)}>
+    <div {...attrs(styles.root, props.wide && styles.wide)}>
       <LandscapeWarning />
 
-      {children}
+      {props.children}
     </div>
   )
 }

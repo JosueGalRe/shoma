@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { createEffect, createMemo, createSignal } from 'solid-js'
 
 import { MobileOpcode } from '@shoma/protocol-contract'
-import { useNavigate, useSearch } from '@tanstack/react-router'
 
+import { useNavigationStore } from '@/core/navigation'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { useSharedRelayClient } from '@/core/relay/use-relay-client'
-import { relayStoreSelectors, useRelayStore } from '@/core/state/relay-store'
+import { useRelayStore } from '@/core/state/relay-store'
 import { forgetConnectionCode } from '@/core/state/session-store'
 import { requestNotificationPermission } from '@/features/notifications/notification-manager'
 
@@ -17,142 +17,146 @@ import {
   useRecentSessionsStore,
 } from '../recent-sessions-store'
 
-import type { ConnectSearch } from '../connect-types'
+function handleRemoveRecent(recentCode: string): void {
+  removeRecentSession(recentCode)
+  forgetConnectionCode(recentCode)
+}
 
 export function useConnectionFlow() {
-  const navigate = useNavigate({ from: '/' })
-  const search: ConnectSearch = useSearch({ from: '/' })
-  const hasRequestedNotificationPermission = useRef(false)
-
-  const status = useRelayStore(relayStoreSelectors.status)
-  const connect = useRelayStore(relayStoreSelectors.connect)
-  const disconnect = useRelayStore(relayStoreSelectors.disconnect)
-  const setConnected = useRelayStore(relayStoreSelectors.setConnected)
-  const setError = useRelayStore(relayStoreSelectors.setError)
-  const error = useRelayStore(relayStoreSelectors.error)
-  const recentSessions = useRecentSessionsStore((state) => {
-    return state.recentSessions
-  })
-  const [formCode, setFormCode] = useState(() => {
-    const initialCode = search.code
-
-    return initialCode && isCompleteConnectCode(initialCode) ? initialCode : ''
-  })
-  const pendingRecentSessionCode = useRef<string | null>(null)
-  const searchCode = search.code
-  const [syncedSearchCode, setSyncedSearchCode] = useState(searchCode)
-
-  // A code that arrives in the URL (a link from Conduit) fills the form
-  if (searchCode !== syncedSearchCode) {
-    setSyncedSearchCode(searchCode)
-
-    if (searchCode && isCompleteConnectCode(searchCode)) {
-      setFormCode(searchCode)
-    }
-  }
-
+  const navigation = useNavigationStore()
+  const relay = useRelayStore()
+  const recentSessionsStore = useRecentSessionsStore()
   const { client, state: clientState } = useSharedRelayClient()
 
-  // Idle never had a client to lose: a pairing link leaves the last session saved until its CONNECT
-  const handleDisconnected = useEffectEvent(() => {
-    if (status !== 'idle') {
-      disconnect()
-    }
-  })
+  let hasRequestedNotificationPermission = false
+  let pendingRecentSessionCode: string | null = null
+
+  const initialPairingCode = useNavigationStore.getState().pairingCode
+  const [formCode, setFormCode] = createSignal(
+    initialPairingCode && isCompleteConnectCode(initialPairingCode) ? initialPairingCode : '',
+  )
+
+  // A code that arrives in the URL (a link from Conduit) fills the form
+  createEffect(
+    () => {
+      return navigation.pairingCode
+    },
+    (pairingCode) => {
+      if (pairingCode && isCompleteConnectCode(pairingCode)) {
+        setFormCode(pairingCode)
+      }
+    },
+    { defer: true },
+  )
 
   // External system sync: bridges external Relay client lifecycle events into navigation, notification permission, and connection errors.
-  useEffect(() => {
-    if (clientState === RelayClientState.CONNECTED) {
-      setConnected()
-
-      const connectedCode = pendingRecentSessionCode.current
-
-      pendingRecentSessionCode.current = null
-
-      if (connectedCode) {
-        addRecentSession(connectedCode)
-
-        if (client) {
-          const unsubscribe = client.onData((payload) => {
-            const deviceName = readDeviceNameFrame(payload)
-
-            if (!deviceName) {
-              return
-            }
-
-            setRecentSessionDeviceName(connectedCode, deviceName)
-            unsubscribe()
-          })
-
-          void client.send(JSON.stringify([MobileOpcode.VERSION])).catch(() => {
-            unsubscribe()
-          })
-        }
+  createEffect(
+    () => {
+      return {
+        activeClient: client(),
+        currentClientState: clientState(),
       }
-
-      if (!hasRequestedNotificationPermission.current) {
-        hasRequestedNotificationPermission.current = true
-        void requestNotificationPermission()
-      }
-
-      void navigate({ to: '/connected/lobby' })
-    } else if (clientState === RelayClientState.DISCONNECTED) {
-      pendingRecentSessionCode.current = null
-      handleDisconnected()
-    } else {
-      const connectionError = getConnectionErrorKey(clientState)
-
-      if (connectionError) {
-        const failedCode = pendingRecentSessionCode.current
-
-        pendingRecentSessionCode.current = null
-        disconnect()
-        setError(connectionError)
-
-        if (
-          failedCode &&
-          (clientState === RelayClientState.FAILED_INVALID_CODE || clientState === RelayClientState.FAILED_SESSION_EXPIRED)
-        ) {
-          removeRecentSession(failedCode)
-        }
-      }
-    }
-  }, [clientState, client, navigate, setConnected, setError, disconnect])
-
-  const handleConnect = useCallback(
-    (newCode: string) => {
-      if (!isCompleteConnectCode(newCode)) {
-        setError('connection.errors.invalidCode')
-
-        return
-      }
-
-      setError(null)
-      pendingRecentSessionCode.current = newCode
-      connect(newCode)
     },
-    [connect, setError],
+    ({ activeClient, currentClientState }) => {
+      if (currentClientState === RelayClientState.CONNECTED) {
+        relay.setConnected()
+
+        const connectedCode = pendingRecentSessionCode
+
+        pendingRecentSessionCode = null
+
+        if (connectedCode) {
+          addRecentSession(connectedCode)
+
+          if (activeClient) {
+            const unsubscribe = activeClient.onData((payload) => {
+              const deviceName = readDeviceNameFrame(payload)
+
+              if (!deviceName) {
+                return
+              }
+
+              setRecentSessionDeviceName(connectedCode, deviceName)
+              unsubscribe()
+            })
+
+            void activeClient.send(JSON.stringify([MobileOpcode.VERSION])).catch(() => {
+              unsubscribe()
+            })
+          }
+        }
+
+        if (!hasRequestedNotificationPermission) {
+          hasRequestedNotificationPermission = true
+          void requestNotificationPermission()
+        }
+
+        navigation.clearPairingCode()
+        navigation.replaceScreen({ screen: 'lobby' })
+      } else if (currentClientState === RelayClientState.DISCONNECTED) {
+        pendingRecentSessionCode = null
+
+        // Idle never had a client to lose: a pairing link leaves the last session saved until its CONNECT
+        if (useRelayStore.getState().status !== 'idle') {
+          relay.disconnect()
+        }
+      } else {
+        const connectionError = getConnectionErrorKey(currentClientState)
+
+        if (connectionError) {
+          const failedCode = pendingRecentSessionCode
+
+          pendingRecentSessionCode = null
+          relay.disconnect()
+          relay.setError(connectionError)
+
+          if (
+            failedCode &&
+            (currentClientState === RelayClientState.FAILED_INVALID_CODE ||
+              currentClientState === RelayClientState.FAILED_SESSION_EXPIRED)
+          ) {
+            removeRecentSession(failedCode)
+          }
+        }
+      }
+    },
   )
+
+  const handleConnect = (newCode: string) => {
+    if (!isCompleteConnectCode(newCode)) {
+      relay.setError('connection.errors.invalidCode')
+
+      return
+    }
+
+    relay.setError(null)
+    pendingRecentSessionCode = newCode
+    relay.connect(newCode)
+  }
 
   // From a recent session or a QR: the form keeps the code, to try it again
-  const handleFillAndConnect = useCallback(
-    (nextCode: string) => {
-      setFormCode(nextCode)
-      handleConnect(nextCode)
-    },
-    [handleConnect],
-  )
+  const handleFillAndConnect = (nextCode: string) => {
+    setFormCode(nextCode)
+    handleConnect(nextCode)
+  }
 
-  const handleRemoveRecent = useCallback((recentCode: string) => {
-    removeRecentSession(recentCode)
-    forgetConnectionCode(recentCode)
-  }, [])
+  const handleCancel = () => {
+    pendingRecentSessionCode = null
+    relay.disconnect()
+    relay.setError(null)
+  }
 
-  const handleCancel = useCallback(() => {
-    pendingRecentSessionCode.current = null
-    disconnect()
-    setError(null)
-  }, [disconnect, setError])
+  const error = createMemo(() => {
+    return relay.error
+  })
+
+  const recentSessions = createMemo(() => {
+    return recentSessionsStore.recentSessions
+  })
+
+  const status = createMemo(() => {
+    return relay.status
+  })
 
   return {
     clientState,

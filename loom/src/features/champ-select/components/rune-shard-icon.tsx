@@ -1,7 +1,8 @@
-import { Fragment, useId } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createUniqueId } from 'solid-js'
 
 import { FadeImage } from '@shoma/ui/fade-image'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { RUNE_SHARDS } from './rune-shards'
 
@@ -12,48 +13,62 @@ export interface RuneShardIconProps {
 
 // A stat shard from its vector, so it stays sharp at the tile's size.
 // One without a vector keeps game data's icon at 32px, the only size it comes in
-export function RuneShardIcon({ iconUrl, perkId }: RuneShardIconProps) {
-  const id = useId()
-  const shard = RUNE_SHARDS[perkId]
-
-  if (!shard) {
-    return <FadeImage src={iconUrl} style={styles.fallback} />
+export function RuneShardIcon(props: RuneShardIconProps) {
+  const id = createUniqueId()
+  const shard = () => {
+    return RUNE_SHARDS[props.perkId]
   }
 
   return (
-    <svg viewBox="0 0 32 32" {...props(styles.icon)}>
-      {shard.parts.map(({ d, evenOdd, fade, stroke }, index) => {
-        const gradientId = `${id}${index}`
-        const paint = fade ? `url(#${gradientId})` : shard.color
-
+    <Show when={shard()} fallback={<FadeImage src={props.iconUrl} style={styles.fallback} />}>
+      {(currentShard) => {
         return (
-          <Fragment key={d}>
-            {fade ? (
-              <linearGradient
-                gradientUnits="userSpaceOnUse"
-                id={gradientId}
-                x1={fade[0]}
-                x2={fade[2]}
-                y1={fade[1]}
-                y2={fade[3]}
-              >
-                <stop stopColor={shard.color} stopOpacity={fade[4]} />
+          <svg viewBox="0 0 32 32" {...attrs(styles.icon)}>
+            <For each={currentShard().parts}>
+              {(part, index) => {
+                const gradientId = () => {
+                  return `${id}${index()}`
+                }
+                const paint = () => {
+                  return part.fade ? `url(#${gradientId()})` : currentShard().color
+                }
 
-                <stop offset={1} stopColor={shard.color} stopOpacity={fade[5]} />
-              </linearGradient>
-            ) : null}
+                return (
+                  <>
+                    <Show when={part.fade}>
+                      {(fade) => {
+                        return (
+                          <linearGradient
+                            gradientUnits="userSpaceOnUse"
+                            id={gradientId()}
+                            x1={fade()[0]}
+                            x2={fade()[2]}
+                            y1={fade()[1]}
+                            y2={fade()[3]}
+                          >
+                            <stop stop-color={currentShard().color} stop-opacity={fade()[4]} />
 
-            <path
-              d={d}
-              fill={stroke ? 'none' : paint}
-              fillRule={evenOdd ? 'evenodd' : undefined}
-              stroke={stroke ? paint : undefined}
-              strokeWidth={stroke}
-            />
-          </Fragment>
+                            <stop offset={1} stop-color={currentShard().color} stop-opacity={fade()[5]} />
+                          </linearGradient>
+                        )
+                      }}
+                    </Show>
+
+                    <path
+                      d={part.d}
+                      fill={part.stroke ? 'none' : paint()}
+                      fill-rule={part.evenOdd ? 'evenodd' : undefined}
+                      stroke={part.stroke ? paint() : undefined}
+                      stroke-width={part.stroke}
+                    />
+                  </>
+                )
+              }}
+            </For>
+          </svg>
         )
-      })}
-    </svg>
+      }}
+    </Show>
   )
 }
 

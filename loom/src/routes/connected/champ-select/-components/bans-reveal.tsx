@@ -1,48 +1,52 @@
+import { For } from '@solidjs/web'
+
 import { ScrollArea } from '@shoma/ui/scroll-area'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { readBanSlots } from '@/features/champ-select'
+import { useTranslation } from '@/i18n'
 import { getChampionName } from '@/lib/asset-resolver'
 
 import { BannedChampion } from './banned-champion'
 
 import type { BansRevealProps } from './champ-select-screen-types'
+import type { UseChampSelectResult } from '@/features/champ-select'
+
+function BansRevealTeam(props: { champSelect: UseChampSelectResult; isAlly: boolean }) {
+  const { t } = useTranslation()
+
+  return (
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading2, styles.heading, props.isAlly ? styles.ally : styles.enemy)}>
+        {t(props.isAlly ? 'champSelect.yourTeamBans' : 'champSelect.enemyTeamBans')}
+      </h2>
+
+      <div {...attrs(styles.bans)}>
+        <For each={readBanSlots(props.champSelect.actions, props.isAlly)}>
+          {(slot) => {
+            return (
+              <BannedChampion
+                championId={slot.championId}
+                name={slot.championId ? (getChampionName(slot.championId, props.champSelect.champions) ?? '') : ''}
+              />
+            )
+          }}
+        </For>
+      </div>
+    </section>
+  )
+}
 
 // Figma "Bans locked in": both teams' bans over the grid for the few seconds the client reveals them, a row each, so
 // They fit any phone without a scroll
-export function BansReveal({ champSelect }: BansRevealProps) {
-  const { t } = useTranslation()
-
-  function renderTeam(isAlly: boolean) {
-    return (
-      <section {...props(styles.section)}>
-        <h2 {...props(text.heading2, styles.heading, isAlly ? styles.ally : styles.enemy)}>
-          {t(isAlly ? 'champSelect.yourTeamBans' : 'champSelect.enemyTeamBans')}
-        </h2>
-
-        <div {...props(styles.bans)}>
-          {readBanSlots(champSelect.actions, isAlly).map((slot) => {
-            return (
-              <BannedChampion
-                key={slot.id}
-                championId={slot.championId}
-                name={slot.championId ? (getChampionName(slot.championId, champSelect.champions) ?? '') : ''}
-              />
-            )
-          })}
-        </div>
-      </section>
-    )
-  }
-
+export function BansReveal(props: BansRevealProps) {
   return (
     <ScrollArea contentStyle={styles.content} style={styles.scroll}>
-      {renderTeam(true)}
+      <BansRevealTeam isAlly champSelect={props.champSelect} />
 
-      {renderTeam(false)}
+      <BansRevealTeam champSelect={props.champSelect} isAlly={false} />
     </ScrollArea>
   )
 }

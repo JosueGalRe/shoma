@@ -1,6 +1,9 @@
+import { For } from '@solidjs/web'
+import { createMemo } from 'solid-js'
+
 import { FadeImage } from '@shoma/ui/fade-image'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { resolveSpellIcon } from '@/lib/asset-resolver'
@@ -12,61 +15,86 @@ import type { RecommendedRunePageProps } from './picker-types'
 
 // Figma "Recommender" page: the two paths and the spells along a line, each path's runes down from it. Shards aren't
 // Drawn, as in the Figma
-export function RecommendedRunePage({ page, perks, spells, styles: perkStyles }: RecommendedRunePageProps) {
-  const columns = [page.perkIds.slice(0, 4), page.perkIds.slice(4, 6)]
+export function RecommendedRunePage(props: RecommendedRunePageProps) {
+  const styleIds = createMemo(() => {
+    return [props.page.primaryStyleId, props.page.subStyleId]
+  })
+  const columns = createMemo(() => {
+    return [
+      { perkIds: props.page.perkIds.slice(0, 4), styleId: props.page.primaryStyleId },
+      { perkIds: props.page.perkIds.slice(4, 6), styleId: props.page.subStyleId },
+    ]
+  })
 
   return (
-    <div {...props(styles.page)}>
-      <div {...props(styles.top)}>
-        {[page.primaryStyleId, page.subStyleId].map((styleId) => {
-          const style = perkStyles.find(({ id }) => {
-            return id === styleId
-          })
+    <div {...attrs(styles.page)}>
+      <div {...attrs(styles.top)}>
+        <For each={styleIds()}>
+          {(styleId) => {
+            const style = () => {
+              return props.styles.find(({ id }) => {
+                return id === styleId
+              })
+            }
 
-          return (
-            <span key={styleId} aria-label={style?.name} role="img" {...props(styles.path)}>
-              <RunePathIcon iconUrl={style ? communityDragonGameDataUrl(style.iconPath) : ''} styleId={styleId} />
-            </span>
-          )
-        })}
+            const iconUrl = () => {
+              const current = style()
 
-        {page.spellIds.map((spellId) => {
-          return (
-            <FadeImage
-              key={spellId}
-              alt={
-                spells.find(({ id }) => {
+              return current ? communityDragonGameDataUrl(current.iconPath) : ''
+            }
+
+            return (
+              <span aria-label={style()?.name} role="img" {...attrs(styles.path)}>
+                <RunePathIcon iconUrl={iconUrl()} styleId={styleId} />
+              </span>
+            )
+          }}
+        </For>
+
+        <For each={props.page.spellIds}>
+          {(spellId) => {
+            const alt = () => {
+              return (
+                props.spells.find(({ id }) => {
                   return id === spellId
                 })?.name ?? ''
-              }
-              src={resolveSpellIcon(spellId, spells)}
-              style={styles.spell}
-            />
-          )
-        })}
+              )
+            }
+
+            return <FadeImage alt={alt()} src={resolveSpellIcon(spellId, props.spells)} style={styles.spell} />
+          }}
+        </For>
       </div>
 
-      <div {...props(styles.columns)}>
-        {columns.map((perkIds, index) => {
-          const pathHex = RUNE_PATHS[index === 0 ? page.primaryStyleId : page.subStyleId]?.color
+      <div {...attrs(styles.columns)}>
+        <For each={columns()}>
+          {(column) => {
+            const pathStyle = () => {
+              const pathHex = RUNE_PATHS[column.styleId]?.color
 
-          return (
-            <div key={perkIds.join(',')} {...props(styles.column, pathHex === undefined ? null : styles.pathColor(pathHex))}>
-              {perkIds.map((perkId) => {
-                const perk = perks.get(perkId)
+              return pathHex === undefined ? null : styles.pathColor(pathHex)
+            }
 
-                return (
-                  <FadeImage
-                    key={perkId}
-                    alt={perk?.name ?? ''}
-                    src={perk ? communityDragonGameDataUrl(perk.iconPath) : ''}
-                    style={styles.perk}
-                  />
-                )
-              })}
-            </div>
-          )
-        })}
+            return (
+              <div {...attrs(styles.column, pathStyle())}>
+                <For each={column.perkIds}>
+                  {(perkId) => {
+                    const perk = () => {
+                      return props.perks.get(perkId)
+                    }
+                    const src = () => {
+                      const current = perk()
+
+                      return current ? communityDragonGameDataUrl(current.iconPath) : ''
+                    }
+
+                    return <FadeImage alt={perk()?.name ?? ''} src={src()} style={styles.perk} />
+                  }}
+                </For>
+              </div>
+            )
+          }}
+        </For>
       </div>
     </div>
   )

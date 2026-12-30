@@ -1,21 +1,21 @@
-import { useState } from 'react'
+import { createSignal } from 'solid-js'
 
 import { text } from '@shoma/ui/text'
 import { TextField } from '@shoma/ui/text-field'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 // Mirrors the Figma UI KIT "Text Fields" frame (default, typed, disabled; error on the right), then the screens' uses
 export function TextFieldShowcase() {
-  const [typed, setTyped] = useState('input text')
-  const [search, setSearch] = useState('')
-  const [gameName, setGameName] = useState('')
-  const [tagLine, setTagLine] = useState('')
+  const [typed, setTyped] = createSignal('input text')
+  const [search, setSearch] = createSignal('')
+  const [gameName, setGameName] = createSignal('')
+  const [tagLine, setTagLine] = createSignal('')
 
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>TextField</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>TextField</h2>
 
-      <div {...props(styles.grid)}>
+      <div {...attrs(styles.grid)}>
         <TextField
           clearLabel="Clear"
           description="We'll never share it."
@@ -41,7 +41,7 @@ export function TextFieldShowcase() {
           description="We'll never share it."
           label="Label"
           style={styles.fixedWidth}
-          value={typed}
+          value={typed()}
           onValueChange={setTyped}
         />
 
@@ -50,7 +50,7 @@ export function TextFieldShowcase() {
           error="We'll never share it."
           label="Label"
           style={styles.fixedWidth}
-          value={typed}
+          value={typed()}
           onValueChange={setTyped}
         />
 
@@ -64,12 +64,12 @@ export function TextFieldShowcase() {
         />
       </div>
 
-      <div {...props(styles.screen)}>
-        <TextField aria-label="Search" clearLabel="Clear" placeholder="Search" value={search} onValueChange={setSearch} />
+      <div {...attrs(styles.screen)}>
+        <TextField aria-label="Search" clearLabel="Clear" placeholder="Search" value={search()} onValueChange={setSearch} />
 
-        <TextField label="Game name" placeholder="Type game name" value={gameName} onValueChange={setGameName} />
+        <TextField label="Game name" placeholder="Type game name" value={gameName()} onValueChange={setGameName} />
 
-        <TextField label="Tag line" placeholder="#" value={tagLine} onValueChange={setTagLine} />
+        <TextField label="Tag line" placeholder="#" value={tagLine()} onValueChange={setTagLine} />
       </div>
     </section>
   )

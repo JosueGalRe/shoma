@@ -2,8 +2,9 @@ import { FadeImage } from '@shoma/ui/fade-image'
 import { text } from '@shoma/ui/text'
 import { TileInfo } from '@shoma/ui/tile-info'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import type { QuickPlaySpellOptionProps } from './quick-play-screen-types'
 
@@ -11,33 +12,34 @@ const ICON_SIZE = 64
 
 // A summoner spell drawn as Select Position draws a lane: its art, its name and a line under them. Picked, it rings mana on
 // D and shimmer on F, as the primary and secondary positions light up, and the line names its key
-export function QuickPlaySpellOption({
-  caption,
-  infoLabel,
-  locked,
-  onInfoClick,
-  onPick,
-  slot,
-  spell,
-  spellIcon,
-}: QuickPlaySpellOptionProps) {
+export function QuickPlaySpellOption(props: QuickPlaySpellOptionProps) {
   const { t } = useTranslation()
-  const line = slot === null ? caption : t(slot === 'first' ? 'lobby.quickPlay.spellD' : 'lobby.quickPlay.spellF')
+  const line = () => {
+    return props.slot === null ? props.caption : t(props.slot === 'first' ? 'lobby.quickPlay.spellD' : 'lobby.quickPlay.spellF')
+  }
 
   return (
-    <div {...props(styles.root)}>
-      <button aria-pressed={slot !== null} disabled={locked} type="button" onClick={onPick} {...props(styles.option)}>
-        <span {...props(styles.frame, slot && rings[slot], locked && styles.locked)}>
-          <FadeImage src={spellIcon} style={styles.image} />
+    <div {...attrs(styles.root)}>
+      <button
+        aria-pressed={props.slot !== null ? 'true' : 'false'}
+        disabled={props.locked}
+        type="button"
+        onClick={() => {
+          props.onPick()
+        }}
+        {...attrs(styles.option)}
+      >
+        <span {...attrs(styles.frame, props.slot && rings[props.slot], props.locked && styles.locked)}>
+          <FadeImage src={props.spellIcon} style={styles.image} />
         </span>
 
-        <span {...props(text.body3, styles.name, locked && styles.locked)}>{spell.name}</span>
+        <span {...attrs(text.body3, styles.name, props.locked && styles.locked)}>{props.spell.name}</span>
 
         {/* Keeps its height while empty, so picking doesn't move the grid */}
-        <span {...props(text.body4, styles.line, line === null && styles.hidden)}>{line ?? ' '}</span>
+        <span {...attrs(text.body4, styles.line, line() === null && styles.hidden)}>{line() ?? ' '}</span>
       </button>
 
-      <TileInfo label={infoLabel} style={styles.info} onClick={onInfoClick} />
+      <TileInfo label={props.infoLabel} style={styles.info} onClick={props.onInfoClick} />
     </div>
   )
 }

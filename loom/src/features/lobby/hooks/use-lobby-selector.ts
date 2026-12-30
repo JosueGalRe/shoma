@@ -1,7 +1,6 @@
-import { useEffect, useEffectEvent } from 'react'
+import { type Accessor, createEffect, createMemo } from 'solid-js'
 
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useRouter } from '@tanstack/react-router'
+import { useQuery, useQueryClient } from '@tanstack/solid-query'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import {
@@ -13,10 +12,12 @@ import {
   queueDescriptor,
   watchLcu,
 } from '@/core/lcu/queries'
+import { useNavigationStore } from '@/core/navigation'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
-import { replaceUnderSocial } from '@/features/social/hooks/use-social-history'
 
 import { canPick, type LobbyPick } from '../utils/lobby-selectors'
+
+import { readQueryData } from './use-lobby-support'
 
 // Asks the client again and, if all it has said since the player's tap allows the change, writes at once
 type WriteAllowed = (write: () => Promise<unknown>) => Promise<void>
@@ -34,43 +35,64 @@ interface PickSave {
 
 // Whether the lobby offers what this screen picks, and its save, only while it does. Once it doesn't, as when the PC changes
 // Its queue or starts the search, back to the lobby
-export function useLobbySelector(pick: LobbyPick) {
+export function useLobbySelector(pick: Accessor<LobbyPick> | LobbyPick) {
   const transport = useSharedLCUTransport()
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
-  const { history } = useRouter()
-  const queuesOptions = createLcuQueryOptions(gameQueuesDescriptor, transport)
-  const lobby = useQuery(createLcuQueryOptions(lobbySessionDescriptor, transport)).data
+  const navigation = useNavigationStore()
+  const readPick = () => {
+    return typeof pick === 'function' ? pick() : pick
+  }
+
+  const queuesOptions = createMemo(() => {
+    return createLcuQueryOptions(gameQueuesDescriptor, transport())
+  })
+  const lobbyQuery = useQuery(() => {
+    return createLcuQueryOptions(lobbySessionDescriptor, transport())
+  })
   const queuesQuery = useQuery(queuesOptions)
-  const isSearching = useQuery(createLcuQueryOptions(queueDescriptor, transport)).data?.isSearching ?? false
-  const phase = useQuery(createLcuQueryOptions(gameflowPhaseDescriptor, transport)).data
-  const isOffered = !lobby || canPick(pick, lobby, { isSearching, queues: queuesQuery.data ?? [] })
+  const queueQuery = useQuery(() => {
+    return createLcuQueryOptions(queueDescriptor, transport())
+  })
+  const phaseQuery = useQuery(() => {
+    return createLcuQueryOptions(gameflowPhaseDescriptor, transport())
+  })
+
+  const isOffered = createMemo(() => {
+    const lobby = readQueryData(lobbyQuery)
+
+    return (
+      !lobby ||
+      canPick(readPick(), lobby, {
+        isSearching: readQueryData(queueQuery)?.isSearching ?? false,
+        queues: readQueryData(queuesQuery) ?? [],
+      })
+    )
+  })
   // Champ select has its own way out of here
-  const isGone = !isOffered && !queuesQuery.isLoading && phase !== 'ChampSelect'
+  const isGone = createMemo(() => {
+    return !isOffered() && !queuesQuery.isLoading && readQueryData(phaseQuery) !== 'ChampSelect'
+  })
 
   useLcuObserverSync(queueDescriptor, transport)
 
-  const leave = useEffectEvent(() => {
-    replaceUnderSocial(history, () => {
-      void navigate({ replace: true, to: '/connected/lobby' })
-    })
-  })
-
-  useEffect(() => {
-    if (isGone) {
-      leave()
+  createEffect(isGone, (gone) => {
+    if (gone) {
+      navigation.replaceScreen({ screen: 'lobby' })
     }
-  }, [isGone])
+  })
 
   // To call from the tap itself: from then on, whatever the client says counts
   async function save({ asked, readKey, send, signal }: PickSave): Promise<void> {
-    const live = watchLcu(lobbySessionDescriptor, transport)
-    const search = watchLcu(queueDescriptor, transport)
+    const currentTransport = transport()
+    const currentQueuesOptions = queuesOptions()
+    const currentPick = readPick()
+    const live = watchLcu(lobbySessionDescriptor, currentTransport)
+    const search = watchLcu(queueDescriptor, currentTransport)
 
     async function writeAllowed(write: () => Promise<unknown>): Promise<void> {
       const [hasQueues] = await Promise.all([
         // Still on its way if the screen has just opened or the connection is just back
-        queryClient.query(queuesOptions).then(
+        queryClient.query(currentQueuesOptions).then(
           () => {
             return true
           },
@@ -89,15 +111,16 @@ export function useLobbySelector(pick: LobbyPick) {
         isSearching: search.said.some((state) => {
           return state?.isSearching
         }),
-        queues: queryClient.getQueryData(queuesOptions.queryKey) ?? [],
+        queues: queryClient.getQueryData(currentQueuesOptions.queryKey) ?? [],
       }
 
       if (
         !live.said.every((current) => {
           // With no answer, not even that there's none, only the lobby's own word will do
-          const isKnown = hasQueues || current?.[pick.selector === 'isQuickPlay' ? 'showsSlots' : 'showsPositions'] !== null
+          const isKnown =
+            hasQueues || current?.[currentPick.selector === 'isQuickPlay' ? 'showsSlots' : 'showsPositions'] !== null
 
-          return current !== null && isKnown && readKey(current) === readKey(asked) && canPick(pick, current, now)
+          return current !== null && isKnown && readKey(current) === readKey(asked) && canPick(currentPick, current, now)
         })
       ) {
         throw new Error('The lobby is no longer the one it was picked for')
@@ -120,5 +143,10 @@ export function useLobbySelector(pick: LobbyPick) {
     }
   }
 
-  return { isOffered, save }
+  return {
+    get isOffered() {
+      return isOffered()
+    },
+    save,
+  }
 }

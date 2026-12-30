@@ -1,17 +1,31 @@
+import { Show } from '@solidjs/web'
+
 import { FadeImage } from '@shoma/ui/fade-image'
 import { Icon } from '@shoma/ui/icon'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import type { LobbySlotProps } from './lobby-screen-types'
 
 // Figma "Champion Slot": dotted with its icon while empty, the shimmer edge around its pick (an icon or art) once set
-export function LobbySlot({ icon, image, picked, size = 'large', style }: LobbySlotProps) {
-  return (
-    <span aria-hidden {...props(styles.slot, sizes[size], picked && styles.picked, style)}>
-      {image ? <FadeImage src={image} style={styles.image} /> : null}
+export function LobbySlot(props: LobbySlotProps) {
+  const size = () => {
+    return props.size ?? 'large'
+  }
 
-      {!image && icon ? <Icon name={icon} size={size === 'large' ? 32 : 20} /> : null}
+  return (
+    <span aria-hidden="true" {...attrs(styles.slot, sizes[size()], props.picked && styles.picked, props.style)}>
+      <Show when={props.image}>
+        {(image) => {
+          return <FadeImage src={image()} style={styles.image} />
+        }}
+      </Show>
+
+      <Show when={!props.image ? props.icon : undefined}>
+        {(icon) => {
+          return <Icon name={icon()} size={size() === 'large' ? 32 : 20} />
+        }}
+      </Show>
     </span>
   )
 }

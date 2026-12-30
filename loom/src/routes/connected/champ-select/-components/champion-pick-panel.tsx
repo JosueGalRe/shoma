@@ -1,9 +1,8 @@
-import { useState } from 'react'
+import { createMemo, createSignal } from 'solid-js'
 
 import { useToast } from '@shoma/ui/use-toast'
-import { create, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+import { useQuery } from '@tanstack/solid-query'
 
 import { createLcuQueryOptions, queueChampionsDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
@@ -13,6 +12,8 @@ import { AbilitiesSheet } from '@/features/champ-select/components/abilities-she
 import { ChampionGrid } from '@/features/champ-select/components/champion-grid'
 import { useOpenIn } from '@/features/champ-select/hooks/use-champ-select-context'
 import { useReturnFocus } from '@/features/champ-select/hooks/use-return-focus'
+import { readQueryData } from '@/features/champ-select/query-utils'
+import { useTranslation } from '@/i18n'
 
 import { BanIntentModal } from './ban-intent-modal'
 import { BanRow } from './ban-row'
@@ -24,50 +25,88 @@ import type { ChampionPickPanelProps } from './champ-select-screen-types'
 // Figma "Champion Selection": the grid in each turn. A tap hovers the champion, as the client does: in the player's
 // Ban or pick it's the turn's choice, before it the declared intent the team sees. CONFIRM bans and LOCK IN picks,
 // Only in the player's turn, and a ban of a champion someone on the team declared asks first, as the client does
-export function ChampionPickPanel({ actionSlot, champSelect, contextId, stage }: ChampionPickPanelProps) {
+export function ChampionPickPanel(props: ChampionPickPanelProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
   const toast = useToast()
-  const [isSending, setIsSending] = useState(false)
-  const [isBanIntentOpen, setIsBanIntentOpen] = useState(false)
+  const [isSending, setIsSending] = createSignal(false)
+  const [isBanIntentOpen, setIsBanIntentOpen] = createSignal(false)
   // The champion the sheet was opened for, whatever is hovered or whoever's turn it is after
-  const [consultedId, setConsultedId] = useState(0)
-  const [isAbilitiesOpen, setIsAbilitiesOpen] = useOpenIn(contextId)
+  const [consultedId, setConsultedId] = createSignal(0)
+  const [isAbilitiesOpen, setIsAbilitiesOpen] = useOpenIn(() => {
+    return props.contextId
+  })
   const { finalFocus, keepOpener } = useReturnFocus()
-  const { session } = champSelect
-  const local = champSelect.team.find((member) => {
-    return member.cellId === champSelect.localPlayerCellId
-  })
-  const summonerId = local?.summonerId ?? 0
-  const queueId = session?.queueId ?? 0
-  const queueChampions = useQuery({
-    ...createLcuQueryOptions(queueChampionsDescriptor(summonerId, queueId), transport),
-    enabled: Boolean(transport && summonerId && queueId),
-  })
-  const isBan = stage === 'ban'
-  const isTurn = isBan || stage === 'pick'
-  const value = champSelect.selectedChampion ?? 0
-  const allowed = new Set<number>(isBan ? champSelect.bannableChampionIds : champSelect.pickableChampionIds)
-  // Arena lists only what can be picked, as the client's grid does: Arena de Valentía deals five
-  const options = isBan
-    ? champSelect.champions
-    : (queueChampions.data ?? []).filter((option) => {
-        return !champSelect.isArena || allowed.size === 0 || allowed.has(option.id)
-      })
-  const taken = new Set<number>(champSelect.bannedChampions)
 
-  for (const member of [...champSelect.team, ...champSelect.enemyTeam]) {
-    if (member.championId > 0) {
-      taken.add(member.championId)
+  const local = createMemo(() => {
+    return props.champSelect.team.find((member) => {
+      return member.cellId === props.champSelect.localPlayerCellId
+    })
+  })
+  const summonerId = createMemo(() => {
+    return local()?.summonerId ?? 0
+  })
+  const queueId = createMemo(() => {
+    return props.champSelect.session?.queueId ?? 0
+  })
+  const queueChampions = useQuery(() => {
+    const currentTransport = transport()
+    const currentSummonerId = summonerId()
+    const currentQueueId = queueId()
+
+    return {
+      ...createLcuQueryOptions(queueChampionsDescriptor(currentSummonerId, currentQueueId), currentTransport),
+      enabled: Boolean(currentTransport && currentSummonerId && currentQueueId),
     }
+  })
+  const isBan = () => {
+    return props.stage === 'ban'
   }
+  const isTurn = () => {
+    return isBan() || props.stage === 'pick'
+  }
+  const value = () => {
+    return props.champSelect.selectedChampion ?? 0
+  }
+  const allowed = createMemo(() => {
+    return new Set<number>(isBan() ? props.champSelect.bannableChampionIds : props.champSelect.pickableChampionIds)
+  })
+  // Arena lists only what can be picked, as the client's grid does: Arena de Valentía deals five
+  const options = createMemo(() => {
+    if (isBan()) {
+      return props.champSelect.champions
+    }
 
-  const banIntent = isBan ? readBanIntent(session, value) : null
-  const disabledIds = new Set(
-    options.flatMap((option) => {
-      return taken.has(option.id) || (allowed.size > 0 && !allowed.has(option.id)) ? [option.id] : []
-    }),
-  )
+    const currentAllowed = allowed()
+
+    return (readQueryData(queueChampions) ?? []).filter((option) => {
+      return !props.champSelect.isArena || currentAllowed.size === 0 || currentAllowed.has(option.id)
+    })
+  })
+  const taken = createMemo(() => {
+    const set = new Set<number>(props.champSelect.bannedChampions)
+
+    for (const member of [...props.champSelect.team, ...props.champSelect.enemyTeam]) {
+      if (member.championId > 0) {
+        set.add(member.championId)
+      }
+    }
+
+    return set
+  })
+  const banIntent = createMemo(() => {
+    return isBan() ? readBanIntent(props.champSelect.session, value()) : null
+  })
+  const disabledIds = createMemo(() => {
+    const currentTaken = taken()
+    const currentAllowed = allowed()
+
+    return new Set(
+      options().flatMap((option) => {
+        return currentTaken.has(option.id) || (currentAllowed.size > 0 && !currentAllowed.has(option.id)) ? [option.id] : []
+      }),
+    )
+  })
 
   function consult(championId: number, opener: HTMLElement) {
     keepOpener(opener)
@@ -75,10 +114,10 @@ export function ChampionPickPanel({ actionSlot, champSelect, contextId, stage }:
     setIsAbilitiesOpen(true)
   }
 
-  async function send(action: () => Promise<boolean>, onDone?: () => void) {
+  async function send(pending: Promise<boolean>, onDone?: () => void) {
     setIsSending(true)
 
-    const ok = await action()
+    const ok = await pending
 
     setIsSending(false)
 
@@ -92,14 +131,12 @@ export function ChampionPickPanel({ actionSlot, champSelect, contextId, stage }:
   }
 
   function ban() {
-    void send(() => {
-      return champSelect.banChampion(ChampionId(value))
-    })
+    void send(props.champSelect.banChampion(ChampionId(value())))
   }
 
   function handleAction() {
-    if (isBan) {
-      if (banIntent) {
+    if (isBan()) {
+      if (banIntent()) {
         setIsBanIntentOpen(true)
 
         return
@@ -110,27 +147,27 @@ export function ChampionPickPanel({ actionSlot, champSelect, contextId, stage }:
       return
     }
 
-    void send(champSelect.lockInChampion, () => {
+    void send(props.champSelect.lockInChampion(), () => {
       toast.add({ title: t('champSelect.championLocked'), type: 'success' })
     })
   }
 
   return (
-    <div {...props(styles.root)}>
-      <BanRow champSelect={champSelect} />
+    <div {...attrs(styles.root)}>
+      <BanRow champSelect={props.champSelect} />
 
       <ChampionGrid
-        bravery={champSelect.isArena && !isBan ? t('champSelect.bravery') : undefined}
-        disabledIds={disabledIds}
-        isLoaded={isBan ? champSelect.champions.length > 0 : queueChampions.isSuccess}
-        options={options}
-        value={value}
-        onInfo={champSelect.isArena ? consult : undefined}
+        bravery={props.champSelect.isArena && !isBan() ? t('champSelect.bravery') : undefined}
+        disabledIds={disabledIds()}
+        isLoaded={isBan() ? props.champSelect.champions.length > 0 : queueChampions.isSuccess}
+        options={options()}
+        value={value()}
+        onInfo={props.champSelect.isArena ? consult : undefined}
         onPick={(championId) => {
-          void champSelect.selectChampionForTurn(ChampionId(championId))
+          void props.champSelect.selectChampionForTurn(ChampionId(championId))
 
           // The client's tooltip on its disabled ban button
-          if (isBan && readBanIntent(session, championId)?.isForbidden) {
+          if (isBan() && readBanIntent(props.champSelect.session, championId)?.isForbidden) {
             toast.add({ id: 'ban-intent-blocked', title: t('champSelect.banIntent.blocked'), type: 'info' })
           }
         }}
@@ -139,38 +176,38 @@ export function ChampionPickPanel({ actionSlot, champSelect, contextId, stage }:
       <ChampSelectAction
         // A hover the turn can't take (banned or picked meanwhile) waits for another tap
         disabled={
-          isSending ||
-          (value <= 0 && value !== BRAVERY_CHAMPION_ID) ||
-          !isTurn ||
-          disabledIds.has(value) ||
-          banIntent?.isForbidden === true
+          isSending() ||
+          (value() <= 0 && value() !== BRAVERY_CHAMPION_ID) ||
+          !isTurn() ||
+          disabledIds().has(value()) ||
+          banIntent()?.isForbidden === true
         }
-        label={t(isBan ? 'createLobby.confirm' : 'champSelect.lockIn')}
+        label={t(isBan() ? 'createLobby.confirm' : 'champSelect.lockIn')}
         secondary={
-          champSelect.isArena
+          props.champSelect.isArena
             ? {
-                disabled: value <= 0,
+                disabled: value() <= 0,
                 label: t('champSelect.abilities.title'),
                 onClick: (button) => {
-                  consult(value, button)
+                  consult(value(), button)
                 },
               }
             : undefined
         }
-        slot={actionSlot}
+        slot={props.actionSlot}
         onClick={handleAction}
       />
 
       <AbilitiesSheet
-        championId={consultedId}
+        championId={consultedId()}
         finalFocus={finalFocus}
-        open={isAbilitiesOpen}
+        open={isAbilitiesOpen()}
         onOpenChange={setIsAbilitiesOpen}
       />
 
       <BanIntentModal
-        allyName={banIntent?.isAlly ? banIntent.declarer.gameName || t('champSelect.hiddenSummoner') : null}
-        open={isBanIntentOpen}
+        allyName={banIntent()?.isAlly ? banIntent()?.declarer.gameName || t('champSelect.hiddenSummoner') : null}
+        open={isBanIntentOpen()}
         onBan={ban}
         onOpenChange={setIsBanIntentOpen}
       />

@@ -1,18 +1,25 @@
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import type { InfoSheetProps } from './picker-types'
 
 // A tile's info badge: the spell's or rune's name and what it does, as the client describes it
-export function InfoSheet({ body, finalFocus, onOpenChange, open, title }: InfoSheetProps) {
+export function InfoSheet(props: InfoSheetProps) {
   const { t } = useTranslation()
 
   return (
-    <BottomSheet closeLabel={t('common.back')} finalFocus={finalFocus} open={open} title={title} onOpenChange={onOpenChange}>
-      <p {...props(text.body2, styles.body)}>{body}</p>
+    <BottomSheet
+      closeLabel={t('common.back')}
+      finalFocus={props.finalFocus}
+      open={props.open}
+      title={props.title}
+      onOpenChange={props.onOpenChange}
+    >
+      <p {...attrs(text.body2, styles.body)}>{props.body}</p>
     </BottomSheet>
   )
 }

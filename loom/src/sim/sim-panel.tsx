@@ -1,6 +1,6 @@
-import { useState, useSyncExternalStore } from 'react'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { useRelayStore } from '@/core/state/relay-store'
 
@@ -25,383 +25,412 @@ const ARAM_JUMPS = [
 ] as const
 
 // Dev only: drives the simulated client from the page. Window.__shomaSim is the same relay, for the console
-export function SimPanel({ relay }: SimPanelProps) {
-  const snapshot = useSyncExternalStore(relay.subscribe, relay.getSnapshot)
-  const [isOpen, setIsOpen] = useState(false)
-  const { world } = relay
-  const queue = snapshot.queueSeconds === null ? '' : ` · ${snapshot.queueSeconds}s`
-  const label = `SIM · ${snapshot.phase}${queue}`
+export function SimPanel(props: SimPanelProps) {
+  const [snapshot, setSnapshot] = createSignal(
+    untrack(() => {
+      return props.relay.getSnapshot()
+    }),
+  )
+  const [isOpen, setIsOpen] = createSignal(false)
 
-  if (!isOpen) {
-    return (
-      <button
-        type="button"
-        onClick={() => {
-          setIsOpen(true)
-        }}
-        {...props(styles.pill, snapshot.pendingApprovals.length > 0 && styles.pillAlert)}
-      >
-        {label}
-      </button>
-    )
-  }
+  createEffect(
+    () => {
+      return props.relay
+    },
+    (relay) => {
+      setSnapshot(relay.getSnapshot())
+
+      return relay.subscribe(() => {
+        setSnapshot(relay.getSnapshot())
+      })
+    },
+  )
+
+  const label = createMemo(() => {
+    const current = snapshot()
+    const queue = current.queueSeconds === null ? '' : ` · ${current.queueSeconds}s`
+
+    return `SIM · ${current.phase}${queue}`
+  })
 
   return (
-    <section aria-label="Simulador" {...props(styles.panel)}>
-      <div {...props(styles.header)}>
-        <strong>{label}</strong>
-
+    <Show
+      when={isOpen()}
+      fallback={
         <button
+          data-kb-top-layer=""
           type="button"
           onClick={() => {
-            setIsOpen(false)
+            setIsOpen(true)
           }}
-          {...props(styles.button)}
+          {...attrs(styles.pill, snapshot().pendingApprovals.length > 0 && styles.pillAlert)}
         >
-          Cerrar
+          {label()}
         </button>
-      </div>
+      }
+    >
+      <section aria-label="Simulador" data-kb-top-layer="" {...attrs(styles.panel)}>
+        <div {...attrs(styles.header)}>
+          <strong>{label()}</strong>
 
-      {snapshot.pendingApprovals.map((approval) => {
-        return (
-          <div key={approval.device} {...props(styles.row, styles.approval)}>
-            <span {...props(styles.label)}>{approval.device}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setIsOpen(false)
+            }}
+            {...attrs(styles.button)}
+          >
+            Cerrar
+          </button>
+        </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                relay.resolveApproval(approval, true)
-              }}
-              {...props(styles.button)}
-            >
-              Aprobar
-            </button>
+        <For each={snapshot().pendingApprovals}>
+          {(approval) => {
+            return (
+              <div {...attrs(styles.row, styles.approval)}>
+                <span {...attrs(styles.label)}>{approval.device}</span>
 
-            <button
-              type="button"
-              onClick={() => {
-                relay.resolveApproval(approval, false)
-              }}
-              {...props(styles.button)}
-            >
-              Rechazar
-            </button>
-          </div>
-        )
-      })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    props.relay.resolveApproval(approval, true)
+                  }}
+                  {...attrs(styles.button)}
+                >
+                  Aprobar
+                </button>
 
-      <h3 {...props(styles.title)}>Emparejamiento (000000 no existe)</h3>
-
-      <div {...props(styles.row)}>
-        <button
-          type="button"
-          aria-pressed={snapshot.approvalMode === 'auto'}
-          onClick={() => {
-            relay.setApprovalMode(snapshot.approvalMode === 'auto' ? 'manual' : 'auto')
+                <button
+                  type="button"
+                  onClick={() => {
+                    props.relay.resolveApproval(approval, false)
+                  }}
+                  {...attrs(styles.button)}
+                >
+                  Rechazar
+                </button>
+              </div>
+            )
           }}
-          {...props(styles.button)}
-        >
-          Aprobar: {snapshot.approvalMode === 'auto' ? 'solo' : 'a mano'}
-        </button>
+        </For>
 
-        <button
-          type="button"
-          onClick={() => {
-            useRelayStore.getState().disconnect()
-          }}
-          {...props(styles.button)}
-        >
-          Desconectar
-        </button>
-      </div>
+        <h3 {...attrs(styles.title)}>Emparejamiento (000000 no existe)</h3>
 
-      <h3 {...props(styles.title)}>Conduit{snapshot.isConduitAway ? ' · fuera del relay' : ''}</h3>
+        <div {...attrs(styles.row)}>
+          <button
+            type="button"
+            aria-pressed={snapshot().approvalMode === 'auto' ? 'true' : 'false'}
+            onClick={() => {
+              props.relay.setApprovalMode(snapshot().approvalMode === 'auto' ? 'manual' : 'auto')
+            }}
+            {...attrs(styles.button)}
+          >
+            Aprobar: {snapshot().approvalMode === 'auto' ? 'solo' : 'a mano'}
+          </button>
 
-      <div {...props(styles.row)}>
-        <button
-          type="button"
-          onClick={() => {
-            relay.dropConduit(false)
-          }}
-          {...props(styles.button)}
-        >
-          Cae la PC
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              useRelayStore.getState().disconnect()
+            }}
+            {...attrs(styles.button)}
+          >
+            Desconectar
+          </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            relay.dropConduit(true)
-          }}
-          {...props(styles.button)}
-        >
-          Cierra el cliente
-        </button>
+        <h3 {...attrs(styles.title)}>Conduit{snapshot().isConduitAway ? ' · fuera del relay' : ''}</h3>
 
-        <button
-          type="button"
-          disabled={!snapshot.isConduitAway}
-          onClick={() => {
-            relay.restoreConduit()
-          }}
-          {...props(styles.button)}
-        >
-          Vuelve
-        </button>
-      </div>
+        <div {...attrs(styles.row)}>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.dropConduit(false)
+            }}
+            {...attrs(styles.button)}
+          >
+            Cae la PC
+          </button>
 
-      <h3 {...props(styles.title)}>Latencia (ida)</h3>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.dropConduit(true)
+            }}
+            {...attrs(styles.button)}
+          >
+            Cierra el cliente
+          </button>
 
-      <div {...props(styles.row)}>
-        {LATENCIES.map((latencyMs) => {
-          return (
-            <button
-              key={latencyMs}
-              type="button"
-              aria-pressed={snapshot.latencyMs === latencyMs}
-              onClick={() => {
-                relay.setLatency(latencyMs)
-              }}
-              {...props(styles.button, snapshot.latencyMs === latencyMs && styles.selected)}
-            >
-              {latencyMs} ms
-            </button>
-          )
-        })}
-      </div>
+          <button
+            type="button"
+            disabled={!snapshot().isConduitAway}
+            onClick={() => {
+              props.relay.restoreConduit()
+            }}
+            {...attrs(styles.button)}
+          >
+            Vuelve
+          </button>
+        </div>
 
-      <h3 {...props(styles.title)}>Lobby · {snapshot.memberCount} miembros</h3>
+        <h3 {...attrs(styles.title)}>Latencia (ida)</h3>
 
-      <div {...props(styles.row)}>
-        <button
-          type="button"
-          onClick={() => {
-            world.addMember()
-          }}
-          {...props(styles.button)}
-        >
-          + Miembro
-        </button>
+        <div {...attrs(styles.row)}>
+          <For each={LATENCIES}>
+            {(latencyMs) => {
+              return (
+                <button
+                  type="button"
+                  aria-pressed={snapshot().latencyMs === latencyMs ? 'true' : 'false'}
+                  onClick={() => {
+                    props.relay.setLatency(latencyMs)
+                  }}
+                  {...attrs(styles.button, snapshot().latencyMs === latencyMs && styles.selected)}
+                >
+                  {latencyMs} ms
+                </button>
+              )
+            }}
+          </For>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            world.removeMember()
-          }}
-          {...props(styles.button)}
-        >
-          − Miembro
-        </button>
+        <h3 {...attrs(styles.title)}>Lobby · {snapshot().memberCount} miembros</h3>
 
-        <button
-          type="button"
-          onClick={() => {
-            world.kickLocalPlayer()
-          }}
-          {...props(styles.button)}
-        >
-          Me expulsan
-        </button>
+        <div {...attrs(styles.row)}>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.addMember()
+            }}
+            {...attrs(styles.button)}
+          >
+            + Miembro
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            world.setOthersReady(true)
-          }}
-          {...props(styles.button)}
-        >
-          Otros listos
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.removeMember()
+            }}
+            {...attrs(styles.button)}
+          >
+            − Miembro
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            world.setOthersReady(false)
-          }}
-          {...props(styles.button)}
-        >
-          Otros no listos
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.kickLocalPlayer()
+            }}
+            {...attrs(styles.button)}
+          >
+            Me expulsan
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            world.receiveInvitation()
-          }}
-          {...props(styles.button)}
-        >
-          Me invitan
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.setOthersReady(true)
+            }}
+            {...attrs(styles.button)}
+          >
+            Otros listos
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            world.receiveMessage()
-          }}
-          {...props(styles.button)}
-        >
-          Me escriben
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.setOthersReady(false)
+            }}
+            {...attrs(styles.button)}
+          >
+            Otros no listos
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            world.joinClash()
-          }}
-          {...props(styles.button)}
-        >
-          Equipo de Clash
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.receiveInvitation()
+            }}
+            {...attrs(styles.button)}
+          >
+            Me invitan
+          </button>
 
-      <h3 {...props(styles.title)}>Cola</h3>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.receiveMessage()
+            }}
+            {...attrs(styles.button)}
+          >
+            Me escriben
+          </button>
 
-      <div {...props(styles.row)}>
-        <button
-          type="button"
-          onClick={() => {
-            world.popMatch()
-          }}
-          {...props(styles.button)}
-        >
-          Saltar partida
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.joinClash()
+            }}
+            {...attrs(styles.button)}
+          >
+            Equipo de Clash
+          </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            world.strangerDeclines()
-          }}
-          {...props(styles.button)}
-        >
-          Otro rechaza
-        </button>
+        <h3 {...attrs(styles.title)}>Cola</h3>
 
-        <button
-          type="button"
-          aria-pressed={snapshot.autoPopMs !== null}
-          onClick={() => {
-            world.setAutoPop(snapshot.autoPopMs === null ? 6000 : null)
-          }}
-          {...props(styles.button)}
-        >
-          Salta sola: {snapshot.autoPopMs === null ? 'no' : `${snapshot.autoPopMs / 1000}s`}
-        </button>
-      </div>
+        <div {...attrs(styles.row)}>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.popMatch()
+            }}
+            {...attrs(styles.button)}
+          >
+            Saltar partida
+          </button>
 
-      <h3 {...props(styles.title)}>Champ select (Reclutamiento)</h3>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.strangerDeclines()
+            }}
+            {...attrs(styles.button)}
+          >
+            Otro rechaza
+          </button>
 
-      <div {...props(styles.row)}>
-        {CHAMP_SELECT_JUMPS.map(([target, jumpLabel]) => {
-          return (
-            <button
-              key={target}
-              type="button"
-              onClick={() => {
-                world.jumpToChampSelect(target)
-              }}
-              {...props(styles.button)}
-            >
-              {jumpLabel}
-            </button>
-          )
-        })}
-      </div>
+          <button
+            type="button"
+            aria-pressed={snapshot().autoPopMs !== null ? 'true' : 'false'}
+            onClick={() => {
+              props.relay.world.setAutoPop(snapshot().autoPopMs === null ? 6000 : null)
+            }}
+            {...attrs(styles.button)}
+          >
+            Salta sola: {snapshot().autoPopMs === null ? 'no' : `${(snapshot().autoPopMs ?? 0) / 1000}s`}
+          </button>
+        </div>
 
-      <h3 {...props(styles.title)}>Champ select (ARAM)</h3>
+        <h3 {...attrs(styles.title)}>Champ select (Reclutamiento)</h3>
 
-      <div {...props(styles.row)}>
-        {ARAM_JUMPS.map(([target, jumpLabel]) => {
-          return (
-            <button
-              key={target}
-              type="button"
-              onClick={() => {
-                world.jumpToChampSelect(target, ARAM_QUEUE_ID)
-              }}
-              {...props(styles.button)}
-            >
-              {jumpLabel}
-            </button>
-          )
-        })}
-      </div>
+        <div {...attrs(styles.row)}>
+          <For each={CHAMP_SELECT_JUMPS}>
+            {(entry) => {
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    props.relay.world.jumpToChampSelect(entry[0])
+                  }}
+                  {...attrs(styles.button)}
+                >
+                  {entry[1]}
+                </button>
+              )
+            }}
+          </For>
+        </div>
 
-      <h3 {...props(styles.title)}>Champ select (Arena)</h3>
+        <h3 {...attrs(styles.title)}>Champ select (ARAM)</h3>
 
-      <div {...props(styles.row)}>
-        {world.arenaQueues.map(({ id, name }) => {
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                world.jumpToChampSelect('pick', id)
-              }}
-              {...props(styles.button)}
-            >
-              {name || id}
-            </button>
-          )
-        })}
-      </div>
+        <div {...attrs(styles.row)}>
+          <For each={ARAM_JUMPS}>
+            {(entry) => {
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    props.relay.world.jumpToChampSelect(entry[0], ARAM_QUEUE_ID)
+                  }}
+                  {...attrs(styles.button)}
+                >
+                  {entry[1]}
+                </button>
+              )
+            }}
+          </For>
+        </div>
 
-      <h3 {...props(styles.title)}>Partida</h3>
+        <h3 {...attrs(styles.title)}>Champ select (Arena)</h3>
 
-      <div {...props(styles.row)}>
-        <button
-          type="button"
-          onClick={() => {
-            world.dodgeChampSelect()
-          }}
-          {...props(styles.button)}
-        >
-          Otro esquiva
-        </button>
+        <div {...attrs(styles.row)}>
+          <For each={props.relay.world.arenaQueues}>
+            {(queue) => {
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    props.relay.world.jumpToChampSelect('pick', queue.id)
+                  }}
+                  {...attrs(styles.button)}
+                >
+                  {queue.name || queue.id}
+                </button>
+              )
+            }}
+          </For>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            world.requestSwapFromAlly()
-          }}
-          {...props(styles.button)}
-        >
-          Te piden cambio
-        </button>
+        <h3 {...attrs(styles.title)}>Partida</h3>
 
-        <button
-          type="button"
-          onClick={() => {
-            world.endGame()
-          }}
-          {...props(styles.button)}
-        >
-          Terminar partida
-        </button>
+        <div {...attrs(styles.row)}>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.dodgeChampSelect()
+            }}
+            {...attrs(styles.button)}
+          >
+            Otro esquiva
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            world.playAgain()
-          }}
-          {...props(styles.button)}
-        >
-          Jugar de nuevo
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.requestSwapFromAlly()
+            }}
+            {...attrs(styles.button)}
+          >
+            Te piden cambio
+          </button>
 
-      <div {...props(styles.row)}>
-        <button
-          type="button"
-          onClick={() => {
-            world.reset()
-          }}
-          {...props(styles.button, styles.danger)}
-        >
-          Reiniciar el mundo
-        </button>
-      </div>
-    </section>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.endGame()
+            }}
+            {...attrs(styles.button)}
+          >
+            Terminar partida
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.playAgain()
+            }}
+            {...attrs(styles.button)}
+          >
+            Jugar de nuevo
+          </button>
+        </div>
+
+        <div {...attrs(styles.row)}>
+          <button
+            type="button"
+            onClick={() => {
+              props.relay.world.reset()
+            }}
+            {...attrs(styles.button, styles.danger)}
+          >
+            Reiniciar el mundo
+          </button>
+        </div>
+      </section>
+    </Show>
   )
 }
 
@@ -458,6 +487,7 @@ const styles = create({
     maxWidth: 340,
     overflowY: 'auto',
     padding: 10,
+    pointerEvents: 'auto',
     position: 'fixed',
     zIndex: 2_147_483_647,
   },
@@ -475,6 +505,7 @@ const styles = create({
     insetInlineEnd: 4,
     paddingBlock: 4,
     paddingInline: 8,
+    pointerEvents: 'auto',
     position: 'fixed',
     zIndex: 2_147_483_647,
   },

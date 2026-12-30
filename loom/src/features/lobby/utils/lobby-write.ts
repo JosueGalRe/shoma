@@ -1,7 +1,7 @@
 import { type LobbySession, lobbySessionDescriptor, watchLcu } from '@/core/lcu/queries'
 
 import type { LcuTransport } from '@/core/relay/lcu-transport'
-import type { QueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/solid-query'
 
 // The lobby, and whose client it is
 export type LobbyIdentity = Pick<LobbySession, 'localSummonerId' | 'partyId'>

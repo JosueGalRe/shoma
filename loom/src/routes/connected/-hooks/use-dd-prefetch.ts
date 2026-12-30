@@ -1,6 +1,6 @@
-import { useEffect } from 'react'
+import { createEffect, createMemo } from 'solid-js'
 
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/solid-query'
 
 import { prefetchDdragonData, useLatestDdragonVersion } from '@/core/http/ddragon'
 import { createLcuQueryOptions, regionLocaleDescriptor } from '@/core/lcu/queries'
@@ -11,13 +11,30 @@ export function useDdragonPrefetch() {
   const transport = useSharedLCUTransport()
   const versionQuery = useLatestDdragonVersion()
 
-  const regionLocaleQuery = useQuery(createLcuQueryOptions(regionLocaleDescriptor, transport))
+  const regionLocaleQuery = useQuery(() => {
+    return createLcuQueryOptions(regionLocaleDescriptor, transport())
+  })
 
-  useEffect(() => {
-    if (!versionQuery.isSuccess || !regionLocaleQuery.isSuccess || !versionQuery.data || !regionLocaleQuery.data) {
+  const prefetchTarget = createMemo(
+    () => {
+      if (!versionQuery.isSuccess || !regionLocaleQuery.isSuccess || !versionQuery.data || !regionLocaleQuery.data) {
+        return null
+      }
+
+      return { locale: regionLocaleQuery.data.locale, version: versionQuery.data }
+    },
+    {
+      equals(previous, next) {
+        return previous?.version === next?.version && previous?.locale === next?.locale
+      },
+    },
+  )
+
+  createEffect(prefetchTarget, (target) => {
+    if (!target) {
       return
     }
 
-    prefetchDdragonData(queryClient, versionQuery.data, regionLocaleQuery.data.locale)
-  }, [queryClient, versionQuery.isSuccess, versionQuery.data, regionLocaleQuery.isSuccess, regionLocaleQuery.data])
+    prefetchDdragonData(queryClient, target.version, target.locale)
+  })
 }

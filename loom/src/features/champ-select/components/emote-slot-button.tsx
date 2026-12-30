@@ -1,35 +1,52 @@
+import { Show } from '@solidjs/web'
+
 import { EmptySlot } from '@shoma/ui/empty-slot'
 import { FadeImage } from '@shoma/ui/fade-image'
 import { Icon } from '@shoma/ui/icon'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import type { EmoteSlotButtonProps } from './picker-types'
 
 // Figma "Select Reactions" (389:16784): a slot by its name, with its emote over it. One without art keeps the mark
-export function EmoteSlotButton({ disabled, image, label, name, onClick }: EmoteSlotButtonProps) {
+export function EmoteSlotButton(props: EmoteSlotButtonProps) {
   const { t } = useTranslation()
-  const mark = <Icon name="emote" />
-  const isEmpty = image === undefined
-  const ariaLabel = t('champSelect.emotes.slot', { emote: isEmpty ? t('champSelect.emotes.none') : name, slot: label })
+  const isEmpty = () => {
+    return props.image === undefined
+  }
+  const ariaLabel = () => {
+    return t('champSelect.emotes.slot', {
+      emote: isEmpty() ? t('champSelect.emotes.none') : props.name,
+      slot: props.label,
+    })
+  }
 
   return (
-    <div {...props(styles.root)}>
+    <div {...attrs(styles.root)}>
       {/* One button for both, so it keeps the focus as it's filled or emptied */}
       <EmptySlot
-        aria-label={ariaLabel}
-        disabled={disabled}
-        icon={image ? <FadeImage fallback={mark} src={image} style={styles.image} /> : mark}
-        style={[!isEmpty && styles.filled, !isEmpty && disabled && styles.disabled]}
-        onClick={({ currentTarget }) => {
-          onClick(currentTarget)
+        aria-label={ariaLabel()}
+        disabled={props.disabled}
+        icon={
+          <Show when={props.image} fallback={<Icon name="emote" />}>
+            {(src) => {
+              return <FadeImage fallback={<Icon name="emote" />} src={src()} style={styles.image} />
+            }}
+          </Show>
+        }
+        style={[!isEmpty() && styles.filled, !isEmpty() && props.disabled && styles.disabled]}
+        onClick={(event: MouseEvent) => {
+          if (event.currentTarget instanceof HTMLElement) {
+            props.onClick(event.currentTarget)
+          }
         }}
       />
 
-      <span aria-hidden {...props(text.marcellus13, styles.label)}>
-        {label}
+      <span aria-hidden="true" {...attrs(text.marcellus13, styles.label)}>
+        {props.label}
       </span>
     </div>
   )

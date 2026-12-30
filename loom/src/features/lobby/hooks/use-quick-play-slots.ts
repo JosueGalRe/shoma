@@ -1,7 +1,7 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { type Accessor, createEffect, createMemo, untrack } from 'solid-js'
 
 import { LcuPaths } from '@shoma/protocol-contract'
-import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/solid-query'
 import { string } from 'valibot'
 
 import { quickPlaySlotWritesKey, useSavePerkPage, useSetQuickplayPlayerSlots } from '@/core/lcu/lcu-mutations'
@@ -28,6 +28,7 @@ import {
 } from '../utils/quick-play-slots'
 
 import { useLobbySelector } from './use-lobby-selector'
+import { readQueryData } from './use-lobby-support'
 
 import type { QuickPlaySlot } from '@/core/lcu/parsers/lobby'
 import type { PerkPage, RecommendedPage } from '@/core/lcu/parsers/perks'
@@ -63,86 +64,150 @@ interface SlotsSave {
   page?: PerkPage
 }
 
+interface SlotsBase {
+  championId: number | undefined
+  draft: number
+  knownId: number | undefined
+  party: string
+  slotsKey: string
+}
+
 export type QuickPlaySlots = ReturnType<typeof useQuickPlaySlots>
 
 // The local player's two Swift Play options and their changes; every change PUTs both, as the client does
-export function useQuickPlaySlots(pick: { option: number; part: QuickPlayPart }) {
+export function useQuickPlaySlots(
+  pick: Accessor<{ option: number; part: QuickPlayPart }> | { option: number; part: QuickPlayPart },
+) {
   const transport = useSharedLCUTransport()
   const queryClient = useQueryClient()
-  const lobbyQuery = useQuery(createLcuQueryOptions(lobbySessionDescriptor, transport))
-  const spellsQuery = useQuery(createLcuQueryOptions(summonerSpellsDescriptor, transport))
+  const readPick = () => {
+    return typeof pick === 'function' ? pick() : pick
+  }
+
+  const lobbyQuery = useQuery(() => {
+    return createLcuQueryOptions(lobbySessionDescriptor, transport())
+  })
+  const spellsQuery = useQuery(() => {
+    return createLcuQueryOptions(summonerSpellsDescriptor, transport())
+  })
   const putSlots = useSetQuickplayPlayerSlots()
-  const lobby = lobbyQuery.data ?? null
-  const slotsKey = readSlotsKey(lobby)
-  const selector = useLobbySelector({ ...pick, selector: 'isQuickPlay' })
+  const lobby = createMemo(() => {
+    return readQueryData(lobbyQuery) ?? null
+  })
+  const slotsKey = createMemo(() => {
+    return readSlotsKey(lobby())
+  })
+  const selector = useLobbySelector(() => {
+    return { ...readPick(), selector: 'isQuickPlay' as const }
+  })
   const savePage = useSavePerkPage()
   // It starts at the tap, before the mutation, so nothing the client says in between is missed
-  const setSlots = useMutation({
-    mutationFn: (sending: Promise<void>) => {
-      return sending
-    },
-    mutationKey: SAVES_KEY,
-    networkMode: 'always',
+  const setSlots = useMutation<void, Error, Promise<void>>(() => {
+    return {
+      mutationFn: (sending: Promise<void>) => {
+        return sending
+      },
+      mutationKey: SAVES_KEY,
+      networkMode: 'always',
+    }
   })
-  const leaving = useRef<AbortController>(undefined)
-  const slots = readLocalSlots(lobby)
-  // One left on its way counts too, as another save would cross it
-  const isPending = useIsMutating({ mutationKey: SAVES_KEY }) > 0
-  const lastSent = useMutationState({
-    filters: { mutationKey: quickPlaySlotWritesKey },
-    select: ({ mutationId, state }) => {
-      return { id: mutationId, slots: state.variables }
-    },
-  }).at(-1)
-  const over = {
-    championId: slots[pick.option]?.championId,
-    party: JSON.stringify([lobby?.partyId, lobby?.localSummonerId, lobby?.queueId]),
-    slotsKey,
-  }
-  const [base, setBase] = useState({ ...over, draft: 0, knownId: isPending ? undefined : lastSent?.id })
 
-  if (slotsKey !== base.slotsKey) {
+  let leaving: AbortController | undefined
+
+  const slots = createMemo(() => {
+    return readLocalSlots(lobby())
+  })
+  // One left on its way counts too, as another save would cross it
+  const mutatingCount = useIsMutating(() => {
+    return { mutationKey: SAVES_KEY }
+  })
+  const isPending = createMemo(() => {
+    return mutatingCount() > 0
+  })
+  const slotWriteStates = useMutationState(() => {
+    return {
+      filters: { mutationKey: quickPlaySlotWritesKey },
+      select: ({ mutationId, state }) => {
+        return { id: mutationId, slots: state.variables }
+      },
+    }
+  })
+  const lastSent = createMemo(() => {
+    return slotWriteStates().at(-1)
+  })
+
+  const base = createMemo<SlotsBase>((previous) => {
+    const currentLobby = lobby()
+    const currentSlots = slots()
+    const currentKey = slotsKey()
+    const over = {
+      championId: currentSlots[readPick().option]?.championId,
+      party: JSON.stringify([currentLobby?.partyId, currentLobby?.localSummonerId, currentLobby?.queueId]),
+      slotsKey: currentKey,
+    }
+
+    if (!previous) {
+      return {
+        ...over,
+        draft: 0,
+        knownId: isPending() ? undefined : lastSent()?.id,
+      }
+    }
+
+    if (currentKey === previous.slotsKey) {
+      return previous
+    }
+
+    const sent = lastSent()
     // The very options a save of the player's sent: what's picked meanwhile goes on them, save for another champion, unless
     // It's this screen that sent it
     const isOwnChange =
-      lastSent !== undefined &&
-      lastSent.id !== base.knownId &&
-      JSON.stringify(lastSent.slots) === JSON.stringify(slots) &&
-      over.party === base.party &&
-      (over.championId === base.championId || !putSlots.isIdle)
+      sent !== undefined &&
+      sent.id !== previous.knownId &&
+      JSON.stringify(sent.slots) === JSON.stringify(currentSlots) &&
+      over.party === previous.party &&
+      (over.championId === previous.championId || !putSlots.isIdle)
 
-    setBase({
+    return {
       ...over,
-      draft: isOwnChange ? base.draft : base.draft + 1,
-      knownId: isOwnChange ? lastSent.id : base.knownId,
-    })
-  }
+      draft: isOwnChange ? previous.draft : previous.draft + 1,
+      knownId: isOwnChange ? sent.id : previous.knownId,
+    }
+  })
 
-  const spells = filterQuickPlaySpells(spellsQuery.data ?? [])
+  const spells = createMemo(() => {
+    return filterQuickPlaySpells(readQueryData(spellsQuery) ?? [])
+  })
 
   useLcuObserverSync(lobbySessionDescriptor, transport)
 
   // What has left stays sent; nothing else follows it, nor does its end touch what the player does next
   function leave() {
-    leaving.current?.abort()
+    leaving?.abort()
     setSlots.reset()
   }
 
-  const leaveScreen = useEffectEvent(leave)
+  createEffect(
+    () => {
+      const currentPick = readPick()
 
-  useEffect(() => {
-    return () => {
-      leaveScreen()
-    }
-    // eslint-disable-next-line react/exhaustive-effect-dependencies -- Another picker is another screen, in the same route
-  }, [pick.option, pick.part])
+      return `${currentPick.option}:${currentPick.part}`
+    },
+    () => {
+      return () => {
+        leave()
+      }
+    },
+  )
 
   async function send(
     readNext: () => Promise<QuickPlaySlot[]> | QuickPlaySlot[],
     { edited, page }: SlotsSave,
     signal: AbortSignal,
   ): Promise<void> {
-    const pages = page && watchLcu(perksPagesDescriptor, transport)
+    const currentTransport = transport()
+    const currentLobby = lobby()
+    const pages = page && watchLcu(perksPagesDescriptor, currentTransport)
     let sent: PerkPage | undefined
 
     function assertSamePage() {
@@ -153,7 +218,7 @@ export function useQuickPlaySlots(pick: { option: number; part: QuickPlayPart })
 
     try {
       await selector.save({
-        asked: lobby,
+        asked: currentLobby,
         readKey: readSlotsKey,
         send: async (writeAllowed) => {
           const next = await readNext()
@@ -195,7 +260,7 @@ export function useQuickPlaySlots(pick: { option: number; part: QuickPlayPart })
               }
 
               sent = { ...page, ...now, ...edited.runes }
-              await savePage.mutateAsync(sent)
+              await savePage.mutate(sent)
               signal.throwIfAborted()
               edited.onPageSaved(sent)
             })
@@ -207,7 +272,7 @@ export function useQuickPlaySlots(pick: { option: number; part: QuickPlayPart })
           await writeAllowed(() => {
             assertSamePage()
 
-            return putSlots.mutateAsync(next)
+            return putSlots.mutate(next)
           })
         },
         signal,
@@ -238,32 +303,44 @@ export function useQuickPlaySlots(pick: { option: number; part: QuickPlayPart })
 
     const attempt = new AbortController()
 
-    leaving.current = attempt
+    leaving = attempt
 
-    setSlots.mutate(send(readNext, change, attempt.signal), {
-      onError: onFailed,
-      onSuccess: onSaved,
-    })
+    void setSlots.mutate(send(readNext, change, attempt.signal)).then(
+      () => {
+        if (!attempt.signal.aborted) {
+          onSaved()
+        }
+      },
+      (error: unknown) => {
+        if (!attempt.signal.aborted) {
+          onFailed?.(error instanceof Error ? error : new Error(String(error)))
+        }
+      },
+    )
   }
 
   // The client's last rune page for a champion and position, which it starts a new pick on
   async function readLastPerks(championId: number, position: string): Promise<string | null> {
-    const result = await transport?.request(LcuPaths.perks.quickPlaySelection(championId, position)).catch(() => {
-      return null
-    })
+    const result = await transport()
+      ?.request(LcuPaths.perks.quickPlaySelection(championId, position))
+      .catch(() => {
+        return null
+      })
 
     return result && result.status >= 200 && result.status < 300 ? parseOrNull(string(), result.content) : null
   }
 
   function setChampion(option: number, { championId, skinId }: { championId: number; skinId: number }, onSaved: () => void) {
+    const currentSlots = untrack(slots)
+
     save(
       async () => {
-        const isNewChampion = slots[option]?.championId !== championId
-        const { slots: next, swapped } = setSlotChampion(slots, option, championId)
+        const isNewChampion = currentSlots[option]?.championId !== championId
+        const { slots: next, swapped } = setSlotChampion(currentSlots, option, championId)
         const slot = next[option]
 
         if (isNewChampion && !swapped && slot) {
-          slot.perks = (await readLastPerks(championId, slot.positionPreference)) ?? slots[option]?.perks ?? ''
+          slot.perks = (await readLastPerks(championId, slot.positionPreference)) ?? currentSlots[option]?.perks ?? ''
         }
 
         return updateSlot(next, option, { skinId })
@@ -280,14 +357,26 @@ export function useQuickPlaySlots(pick: { option: number; part: QuickPlayPart })
       }
     },
     // Another one once the options change from elsewhere: what was picked on the old ones is for no others
-    draft: base.draft,
-    error: setSlots.error,
-    isOffered: selector.isOffered,
-    isPending,
+    get draft() {
+      return base().draft
+    },
+    get error() {
+      return setSlots.error
+    },
+    get isOffered() {
+      return selector.isOffered
+    },
+    get isPending() {
+      return isPending()
+    },
     // To call as the sheet that saves is closed by the player
     leave,
-    queueId: lobby?.queueId ?? null,
-    scarcePositions: lobby?.scarcePositions ?? [],
+    get queueId() {
+      return lobby()?.queueId ?? null
+    },
+    get scarcePositions() {
+      return lobby()?.scarcePositions ?? []
+    },
     setChampion,
     // Its new runes go on the page, and then on the option
     setEditedPage: (
@@ -300,11 +389,12 @@ export function useQuickPlaySlots(pick: { option: number; part: QuickPlayPart })
         runes,
       }: { onLost: () => void; onPageSaved: (page: PerkPage) => void; onSaved: () => void; runes: PageRunes },
     ) => {
+      const currentSlots = untrack(slots)
       let isPageSaved = false
 
       save(
         () => {
-          return updateSlot(slots, option, { perks: toSlotPerks(runes) })
+          return updateSlot(currentSlots, option, { perks: toSlotPerks(runes) })
         },
         {
           edited: {
@@ -326,20 +416,25 @@ export function useQuickPlaySlots(pick: { option: number; part: QuickPlayPart })
       )
     },
     setPerks: (option: number, page: PerkPage, onSaved: () => void) => {
+      const currentSlots = untrack(slots)
+
       save(
         () => {
-          return updateSlot(slots, option, { perks: toSlotPerks(page) })
+          return updateSlot(currentSlots, option, { perks: toSlotPerks(page) })
         },
         { onSaved, page },
       )
     },
     setPosition: (option: number, position: string, onSaved: () => void) => {
+      const currentSlots = untrack(slots)
+      const currentSpells = untrack(spells)
+
       save(
         () => {
           return setSlotPosition(
-            slots,
+            currentSlots,
             { option, position },
-            spells.map(({ id }) => {
+            currentSpells.map(({ id }) => {
               return id
             }),
           )
@@ -349,27 +444,36 @@ export function useQuickPlaySlots(pick: { option: number; part: QuickPlayPart })
     },
     // The client's rune recommender sets the spells it suggests along with the page
     setRecommendedPage: (option: number, page: RecommendedPage, onSaved: () => void) => {
+      const currentSlots = untrack(slots)
       const [spell1, spell2] = page.spellIds
       const suggestedSpells = spell1 && spell2 ? { spell1, spell2 } : {}
       const perks = toSlotPerks({ ...page, selectedPerkIds: page.perkIds })
 
       save(
         () => {
-          return updateSlot(slots, option, { perks, ...suggestedSpells })
+          return updateSlot(currentSlots, option, { perks, ...suggestedSpells })
         },
         { onSaved },
       )
     },
     setSpells: (option: number, [spell1, spell2]: readonly [number, number], onSaved: () => void) => {
+      const currentSlots = untrack(slots)
+
       save(
         () => {
-          return updateSlot(slots, option, { spell1, spell2 })
+          return updateSlot(currentSlots, option, { spell1, spell2 })
         },
         { onSaved },
       )
     },
-    slots,
-    spells,
-    summonerId: lobby?.localSummonerId ?? null,
+    get slots() {
+      return slots()
+    },
+    get spells() {
+      return spells()
+    },
+    get summonerId() {
+      return lobby()?.localSummonerId ?? null
+    },
   }
 }

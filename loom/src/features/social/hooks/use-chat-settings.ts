@@ -1,8 +1,9 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/solid-query'
 
 import { useSaveChatSettings } from '@/core/lcu/lcu-mutations'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { chatSettingsDescriptor, createLcuQueryOptions } from '@/core/lcu/queries'
+import { readQueryData } from '@/core/query-utils'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import { DEFAULT_FRIEND_LIST_SETTINGS } from '../lib/group-friends'
@@ -13,29 +14,35 @@ import type { FriendListSettings } from '../lib/group-friends'
 export function useChatSettings() {
   const transport = useSharedLCUTransport()
   const queryClient = useQueryClient()
-  const { data } = useQuery(createLcuQueryOptions(chatSettingsDescriptor, transport))
+  const settingsQuery = useQuery(() => {
+    return createLcuQueryOptions(chatSettingsDescriptor, transport())
+  })
   const save = useSaveChatSettings()
 
   useLcuObserverSync(chatSettingsDescriptor, transport)
 
   return {
     // Only once read: the client writes the whole body, and a partial one would drop its other settings
-    canSave: Boolean(data),
-    settings: data ?? DEFAULT_FRIEND_LIST_SETTINGS,
+    get canSave() {
+      return Boolean(readQueryData(settingsQuery))
+    },
+    get settings() {
+      return readQueryData(settingsQuery) ?? DEFAULT_FRIEND_LIST_SETTINGS
+    },
     update: (patch: Partial<FriendListSettings>) => {
-      if (!data) {
+      const current = readQueryData(settingsQuery)
+
+      if (!current) {
         return
       }
 
-      const next = { ...data, ...patch }
+      const next = { ...current, ...patch }
 
       // Ticks at once instead of after the round trip
       queryClient.setQueryData(chatSettingsDescriptor.queryKey, next)
 
-      save.mutate(next, {
-        onError: () => {
-          void queryClient.invalidateQueries({ queryKey: chatSettingsDescriptor.queryKey })
-        },
+      save.mutate(next).catch(() => {
+        void queryClient.invalidateQueries({ queryKey: chatSettingsDescriptor.queryKey })
       })
     },
   }

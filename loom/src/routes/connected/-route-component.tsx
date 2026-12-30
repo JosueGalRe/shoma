@@ -1,13 +1,14 @@
-import { useState } from 'react'
+import { Show } from '@solidjs/web'
+import type { JSX } from '@solidjs/web'
+import { createSignal, onCleanup } from 'solid-js'
 
 import { OverlayContainer, OverlayCounter } from '@shoma/ui/overlay-container'
 import { ToastProvider } from '@shoma/ui/toast'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { Outlet } from '@tanstack/react-router'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
-import { uiStoreSelectors, useUiStore } from '@/core/state/ui-store'
+import { useSocialHistory } from '@/core/navigation'
+import { useUiStore } from '@/core/state/ui-store'
 import { TurnNotifications } from '@/features/champ-select/components/turn-notifications'
 import { ConnectionLostModal } from '@/features/connect/components/connection-lost-modal'
 import { useQueuePopFeedback } from '@/features/feedback/queue-pop-feedback'
@@ -18,63 +19,83 @@ import { KickedModal } from '@/features/lobby/components/kicked-modal'
 import { ReadyCheckOverlay } from '@/features/ready-check/components/ready-check-overlay'
 import { SocialScreen } from '@/features/social/components/social-screen'
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
-import { useSocialHistory } from '@/features/social/hooks/use-social-history'
+import { useTranslation } from '@/i18n'
 
 import { useDdragonPrefetch } from './-hooks/use-dd-prefetch'
 import { useSocialWait } from './-hooks/use-social-wait'
 
+export interface ConnectedRouteComponentProps {
+  children?: JSX.Element
+}
+
+function PanelSlot(props: { onElement: (element: HTMLDivElement | null) => void }) {
+  onCleanup(() => {
+    props.onElement(null)
+  })
+
+  return <div ref={props.onElement} {...attrs(styles.panel)} />
+}
+
 // Each screen draws its own TopBar and background; this layout keeps only what runs across all of them, and in a wide
 // Window, Social's panel beside the screens, with what opens over the screens kept over their column
-export function ConnectedRouteComponent() {
+export function ConnectedRouteComponent(props: ConnectedRouteComponentProps) {
   const { t } = useTranslation()
   const docked = useSocialDocked()
-  const [panel, setPanel] = useState<HTMLDivElement | null>(null)
-  const [overlays, setOverlays] = useState<HTMLDivElement | null>(null)
-  const isSocialOpen = useUiStore(uiStoreSelectors.isSocialOpen)
+  const [panel, setPanel] = createSignal<HTMLDivElement | null>(null)
+  const [overlays, setOverlays] = createSignal<HTMLDivElement | null>(null)
+  const ui = useUiStore()
   const { countOverlay, isWaiting } = useSocialWait(docked)
   // Social over the screens leaves the snackbar at the bottom, as the Figma's Add Friend draws it, or over a chat's composer
-  const isSocialOver = isSocialOpen && !docked && !isWaiting
-  const screenToasts = docked ? styles.dockedToasts : styles.toasts
+  const isSocialOver = () => {
+    return ui.isSocialOpen && !docked() && !isWaiting()
+  }
+  const screenToasts = () => {
+    return docked() ? styles.dockedToasts : styles.toasts
+  }
 
   useDdragonPrefetch()
 
-  const { phase, isTransitioning, transitionTarget } = useGameflowNavigation()
+  const { isTransitioning, phase, transitionTarget } = useGameflowNavigation()
 
-  useSocialHistory(isWaiting)
+  useSocialHistory(isWaiting, docked)
 
   useQueuePopFeedback(phase)
 
   return (
-    <OverlayContainer value={docked ? overlays : null}>
+    <OverlayContainer
+      value={() => {
+        return docked() ? overlays() : null
+      }}
+    >
       <ToastProvider
         closeLabel={t('common.close')}
         hideOnExit={(id) => {
           return id.startsWith('invite:')
         }}
-        style={isSocialOver ? styles.toastsOverSocial : screenToasts}
+        style={isSocialOver() ? styles.toastsOverSocial : screenToasts()}
       >
-        <div {...props(styles.columns)}>
+        <div {...attrs(styles.columns)}>
           <OverlayCounter value={countOverlay}>
-            <div {...props(styles.screen, docked && styles.dockedScreen)}>
-              <div {...props(styles.outlet)}>
-                <Outlet />
-              </div>
+            <div {...attrs(styles.screen, docked() && styles.dockedScreen)}>
+              <div {...attrs(styles.outlet)}>{props.children}</div>
 
               {/* What opens over the screens: the modals, sheets and toasts portal here when docked */}
-              <div ref={setOverlays} data-overlays {...props(styles.overlays, docked && styles.dockedOverlays)}>
+              <div ref={setOverlays} data-overlays="" {...attrs(styles.overlays, docked() && styles.dockedOverlays)}>
                 <ReceivedInvites />
 
                 <KickedModal />
 
-                <GameflowTransitionOverlay isOpen={isTransitioning} targetRoute={transitionTarget} />
+                <GameflowTransitionOverlay isOpen={isTransitioning()} targetRoute={transitionTarget()} />
               </div>
             </div>
           </OverlayCounter>
 
-          {docked ? <div ref={setPanel} {...props(styles.panel)} /> : null}
+          <Show when={docked()}>
+            <PanelSlot onElement={setPanel} />
+          </Show>
         </div>
 
-        <SocialScreen panel={docked ? panel : null} waiting={isWaiting} />
+        <SocialScreen panel={docked() ? panel() : null} waiting={isWaiting()} />
 
         <ReadyCheckOverlay />
 

@@ -1,31 +1,30 @@
-import { useState } from 'react'
+import { createSignal } from 'solid-js'
 
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Button } from '@shoma/ui/button'
 import { text } from '@shoma/ui/text'
 import { TextField } from '@shoma/ui/text-field'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
+
+type SheetKind = 'add-friend' | 'kit' | 'options'
 
 // The Figma UI KIT "Bottom Sheet" plus the two sheets of the Social screens: "Options" (short) and "Add Friend" (tall)
 export function BottomSheetShowcase() {
-  const [open, setOpen] = useState<'add-friend' | 'kit' | 'options' | null>(null)
-  const [gameName, setGameName] = useState('')
-  const [tagLine, setTagLine] = useState('')
+  const [open, setOpen] = createSignal<SheetKind | null>(null)
+  const [gameName, setGameName] = createSignal('')
+  const [tagLine, setTagLine] = createSignal('')
 
-  const sheetProps = (sheet: 'add-friend' | 'kit' | 'options') => {
-    return {
-      onOpenChange: (next: boolean) => {
-        setOpen(next ? sheet : null)
-      },
-      open: open === sheet,
+  function handleOpenChange(sheet: SheetKind) {
+    return (next: boolean) => {
+      setOpen(next ? sheet : null)
     }
   }
 
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>BottomSheet</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>BottomSheet</h2>
 
-      <div {...props(styles.row)}>
+      <div {...attrs(styles.row)}>
         <Button
           variant="secondary"
           onClick={() => {
@@ -54,24 +53,35 @@ export function BottomSheetShowcase() {
         </Button>
       </div>
 
-      <BottomSheet description="Here you can have text" title="Title" {...sheetProps('kit')}>
+      <BottomSheet
+        description="Here you can have text"
+        open={open() === 'kit'}
+        title="Title"
+        onOpenChange={handleOpenChange('kit')}
+      >
         {null}
       </BottomSheet>
 
-      <BottomSheet closeLabel="Back" title="Options" {...sheetProps('options')}>
-        <p {...props(text.body1, styles.option)}>Sort Alphabetically</p>
+      <BottomSheet closeLabel="Back" open={open() === 'options'} title="Options" onOpenChange={handleOpenChange('options')}>
+        <p {...attrs(text.body1, styles.option)}>Sort Alphabetically</p>
 
-        <p {...props(text.body1, styles.option)}>Sort by Status</p>
+        <p {...attrs(text.body1, styles.option)}>Sort by Status</p>
 
-        <p {...props(text.body1, styles.option)}>Group Offline</p>
+        <p {...attrs(text.body1, styles.option)}>Group Offline</p>
       </BottomSheet>
 
-      <BottomSheet closeLabel="Back" style={styles.tall} title="Add Friend" {...sheetProps('add-friend')}>
-        <TextField label="Game name" placeholder="Type game name" value={gameName} onValueChange={setGameName} />
+      <BottomSheet
+        closeLabel="Back"
+        open={open() === 'add-friend'}
+        style={styles.tall}
+        title="Add Friend"
+        onOpenChange={handleOpenChange('add-friend')}
+      >
+        <TextField label="Game name" placeholder="Type game name" value={gameName()} onValueChange={setGameName} />
 
-        <TextField label="Tag line" placeholder="#" value={tagLine} onValueChange={setTagLine} />
+        <TextField label="Tag line" placeholder="#" value={tagLine()} onValueChange={setTagLine} />
 
-        <Button disabled={gameName === '' || tagLine === ''} style={styles.fullWidth}>
+        <Button disabled={gameName() === '' || tagLine() === ''} style={styles.fullWidth}>
           Add friend
         </Button>
       </BottomSheet>

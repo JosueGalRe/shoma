@@ -1,15 +1,15 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { children, createMemo, createSignal } from 'solid-js'
 
 import { Avatar } from '@shoma/ui/avatar'
 import { EmptySlot } from '@shoma/ui/empty-slot'
 import { Icon } from '@shoma/ui/icon'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, keyframes, props } from '@stylexjs/stylex'
-import { Crown } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
 
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
+import { useTranslation } from '@/i18n'
 
 import { getPartySlots } from './lobby-party-utils'
 import { LobbyQuickPlaySlots } from './lobby-quick-play-slots'
@@ -17,7 +17,6 @@ import { LobbyRoleTile } from './lobby-role-tile'
 
 import type { LobbyPartyProps } from './lobby-screen-types'
 import type { SummonerId } from '@/core/types/branded'
-import type { LobbyMember } from '@/features/lobby/lobby-store'
 
 const AVATAR_SIZE = 80
 // Between slot centers; the Figma spaces the ones beside the card 122 and the outer ones 106
@@ -28,170 +27,233 @@ const BANNER_WIDTH = 373
 
 // Figma "Carrousel" and "Card": the party in a row that slides the tapped member over their banner (the client's, in
 // Place of the Figma's arch), which shows their name, crown, tokens and positions. Free places are invite slots
-export function LobbyParty({
-  canInvite,
-  children,
-  members,
-  onEditQuickPlay,
-  onEditRoles,
-  onInvite,
-  onOpenMember,
-  queueStatus,
-  quickPlay,
-  regalia,
-  showRoles,
-  size,
-}: LobbyPartyProps) {
+export function LobbyParty(props: LobbyPartyProps) {
   const { t } = useTranslation()
   const isDocked = useSocialDocked()
-  const [pickedId, setPickedId] = useState<SummonerId | null>(null)
-  const slots = getPartySlots(members, size)
-  const pickedSlot = slots.findIndex((slot) => {
-    return slot !== null && slot.summonerId === pickedId
+  const [pickedId, setPickedId] = createSignal<SummonerId | null>(null)
+  const slots = createMemo(() => {
+    return getPartySlots(props.members, props.size)
   })
-  // The local player sits in the middle; a picked member who left hands the banner back to them
-  const focusedSlot = pickedSlot === -1 ? Math.floor((size - 1) / 2) : pickedSlot
-  const focused = slots[focusedSlot]
-  const focusedRegalia = focused ? regalia.get(focused.summonerId) : undefined
-  const canEditRoles = Boolean(focused?.isLocalMember && onEditRoles)
+  const slotIndices = createMemo(() => {
+    return Array.from({ length: props.size }, (_, index) => {
+      return index
+    })
+  })
+  const focusedSlot = createMemo(() => {
+    const id = pickedId()
+    const pickedSlot = slots().findIndex((slot) => {
+      return slot !== null && slot.summonerId === id
+    })
 
-  // Swift Play's two options, or the client's three tokens
-  function renderPicks(member: LobbyMember) {
-    if (quickPlay) {
-      return (
-        <LobbyQuickPlaySlots slots={member.quickPlaySlots ?? []} onEdit={member.isLocalMember ? onEditQuickPlay : undefined} />
-      )
-    }
+    // The local player sits in the middle; a picked member who left hands the banner back to them
+    return pickedSlot === -1 ? Math.floor((props.size - 1) / 2) : pickedSlot
+  })
+  const focused = createMemo(() => {
+    return slots()[focusedSlot()] ?? null
+  })
+  const focusedRegalia = createMemo(() => {
+    const member = focused()
 
-    return (
-      <div aria-hidden {...props(styles.tokens)}>
-        {TOKEN_SLOTS.map((slot, index) => {
-          const tokenUrl = focusedRegalia?.tokenUrls[index]
-
-          return tokenUrl ? (
-            <img key={slot} alt="" src={tokenUrl} {...props(styles.token)} />
-          ) : (
-            <span key={slot} {...props(styles.token, styles.emptyToken)} />
-          )
-        })}
-      </div>
-    )
+    return member ? props.regalia.get(member.summonerId) : undefined
+  })
+  const canEditRoles = () => {
+    return Boolean(focused()?.isLocalMember && props.onEditRoles)
   }
+  const resolvedQueueStatus = children(() => {
+    return props.queueStatus
+  })
+  const resolvedChildren = children(() => {
+    return props.children
+  })
 
   return (
-    <section aria-label={t('lobby.members')} {...props(styles.party)}>
-      <div {...props(styles.gap)} />
+    <section aria-label={t('lobby.members')} {...attrs(styles.party)}>
+      <div {...attrs(styles.gap)} />
 
-      {focused && focusedRegalia?.bannerUrl ? (
-        <div aria-hidden {...props(styles.bannerFrame)}>
-          <img key={focused.summonerId} alt="" src={focusedRegalia.bannerUrl} {...props(styles.banner)} />
-        </div>
-      ) : null}
+      <Show when={focused()?.summonerId} keyed>
+        <Show when={focusedRegalia()?.bannerUrl}>
+          {(bannerUrl) => {
+            return (
+              <div aria-hidden="true" {...attrs(styles.bannerFrame)}>
+                <img alt="" src={bannerUrl()} {...attrs(styles.banner)} />
+              </div>
+            )
+          }}
+        </Show>
+      </Show>
 
-      <div {...props(styles.carousel, isDocked && styles.carouselFaded)}>
-        <ul {...props(styles.row, styles.offset(-(focusedSlot * SLOT_STEP + AVATAR_SIZE / 2)))}>
-          {slots.map((member, index) => {
-            if (!member) {
+      <div {...attrs(styles.carousel, isDocked() && styles.carouselFaded)}>
+        <ul {...attrs(styles.row, styles.offset(-(focusedSlot() * SLOT_STEP + AVATAR_SIZE / 2)))}>
+          <For each={slotIndices()}>
+            {(index) => {
+              const slotMember = () => {
+                return slots()[index] ?? null
+              }
+              const isFocused = () => {
+                return index === focusedSlot()
+              }
+
               return (
-                <li key={`invite-${index}`} {...props(styles.slot)}>
-                  {/* Figma "Contador": a searching party takes nobody else, so its free places close to a plain ring */}
-                  {queueStatus ? (
-                    <span aria-hidden {...props(styles.closedSlot)} />
-                  ) : (
-                    <EmptySlot
-                      aria-label={t('lobby.invitePlayer')}
-                      disabled={!canInvite}
-                      icon={<Icon name="add" />}
-                      variant="friend"
-                      onClick={onInvite}
-                    />
-                  )}
+                <li {...attrs(styles.slot)}>
+                  <Show
+                    when={slotMember()}
+                    fallback={
+                      /* Figma "Contador": a searching party takes nobody else, so its free places close to a plain ring */
+                      <Show
+                        when={resolvedQueueStatus()}
+                        fallback={
+                          <EmptySlot
+                            aria-label={t('lobby.invitePlayer')}
+                            disabled={!props.canInvite}
+                            icon={<Icon name="add" />}
+                            variant="friend"
+                            onClick={props.onInvite}
+                          />
+                        }
+                      >
+                        <span aria-hidden="true" {...attrs(styles.closedSlot)} />
+                      </Show>
+                    }
+                  >
+                    {(member) => {
+                      const opensMenu = () => {
+                        return isFocused() && !member().isLocalMember && props.onOpenMember !== undefined
+                      }
+
+                      return (
+                        <>
+                          <button
+                            aria-haspopup={opensMenu() ? 'dialog' : undefined}
+                            aria-label={
+                              member().isLeader ? `${member().displayName}, ${t('lobby.owner')}` : member().displayName
+                            }
+                            aria-pressed={isFocused() ? 'true' : 'false'}
+                            type="button"
+                            onClick={() => {
+                              const currentMember = member()
+
+                              if (opensMenu() && props.onOpenMember) {
+                                props.onOpenMember(currentMember)
+
+                                return
+                              }
+
+                              setPickedId(currentMember.summonerId)
+                            }}
+                            {...attrs(styles.member)}
+                          >
+                            <Avatar image={member().iconUrl ?? undefined} name={member().displayName} size="large" />
+                          </button>
+
+                          <Show when={member().isLeader}>
+                            <Icon
+                              name="crown"
+                              size={14}
+                              style={[styles.crown, styles.slotCrown, isFocused() && styles.hidden]}
+                            />
+                          </Show>
+
+                          {/* As in the client, a Swift Play party marks who is ready over their avatar */}
+                          <Show when={props.quickPlay && member().isQuickPlayReady && props.members.length > 1}>
+                            <span role="img" aria-label={t('lobby.quickPlay.isReady')} {...attrs(styles.ready)}>
+                              <Icon name="checkmark" size={20} />
+                            </span>
+                          </Show>
+                        </>
+                      )
+                    }}
+                  </Show>
                 </li>
               )
-            }
-
-            const isFocused = index === focusedSlot
-            const opensMenu = isFocused && !member.isLocalMember && onOpenMember !== undefined
-
-            return (
-              <li key={member.summonerId} {...props(styles.slot)}>
-                <button
-                  aria-haspopup={opensMenu ? 'dialog' : undefined}
-                  aria-label={member.isLeader ? `${member.displayName}, ${t('lobby.owner')}` : member.displayName}
-                  aria-pressed={isFocused}
-                  type="button"
-                  onClick={() => {
-                    if (opensMenu && onOpenMember) {
-                      onOpenMember(member)
-
-                      return
-                    }
-
-                    setPickedId(member.summonerId)
-                  }}
-                  {...props(styles.member)}
-                >
-                  <Avatar image={member.iconUrl ?? undefined} name={member.displayName} size="large" />
-                </button>
-
-                {member.isLeader ? (
-                  <Crown aria-hidden {...props(styles.crown, styles.slotCrown, isFocused && styles.hidden)} />
-                ) : null}
-
-                {/* As in the client, a Swift Play party marks who is ready over their avatar */}
-                {quickPlay && member.isQuickPlayReady && members.length > 1 ? (
-                  <span role="img" aria-label={t('lobby.quickPlay.isReady')} {...props(styles.ready)}>
-                    <Icon name="checkmark" size={20} />
-                  </span>
-                ) : null}
-              </li>
-            )
-          })}
+            }}
+          </For>
         </ul>
       </div>
 
-      {focused ? (
-        <div key={focused.summonerId} {...props(styles.details)}>
-          {/* As in the client, the banner shows the game name without the #tag */}
-          <p {...props(text.body1, styles.name)}>{focused.displayName.split('#', 1)[0]}</p>
+      <Show when={focused()?.summonerId} keyed>
+        <Show when={focused()}>
+          {(member) => {
+            return (
+              <div {...attrs(styles.details)}>
+                {/* As in the client, the banner shows the game name without the #tag */}
+                <p {...attrs(text.body1, styles.name)}>{member().displayName.split('#', 1)[0]}</p>
 
-          {focused.isLeader ? <Crown aria-hidden {...props(styles.crown)} /> : null}
+                <Show when={member().isLeader}>
+                  <Icon name="crown" size={14} style={styles.crown} />
+                </Show>
 
-          {queueStatus ? <div {...props(styles.queueStatus)}>{queueStatus}</div> : renderPicks(focused)}
-
-          {showRoles && !queueStatus ? (
-            <div {...props(styles.roles)}>
-              <LobbyRoleTile
-                priority="primary"
-                role={focused.firstPositionPreference}
-                onClick={
-                  canEditRoles
-                    ? () => {
-                        onEditRoles?.('first')
+                <Show
+                  when={resolvedQueueStatus()}
+                  fallback={
+                    <Show
+                      when={props.quickPlay}
+                      fallback={
+                        <div aria-hidden="true" {...attrs(styles.tokens)}>
+                          <For each={TOKEN_SLOTS}>
+                            {(_, index) => {
+                              return (
+                                <Show
+                                  fallback={<span {...attrs(styles.token, styles.emptyToken)} />}
+                                  when={focusedRegalia()?.tokenUrls[index()]}
+                                >
+                                  {(tokenUrl) => {
+                                    return <img alt="" src={tokenUrl()} {...attrs(styles.token)} />
+                                  }}
+                                </Show>
+                              )
+                            }}
+                          </For>
+                        </div>
                       }
-                    : undefined
-                }
-              />
-
-              {focused.firstPositionPreference === 'FILL' ? null : (
-                <LobbyRoleTile
-                  priority="secondary"
-                  role={focused.secondPositionPreference}
-                  onClick={
-                    canEditRoles
-                      ? () => {
-                          onEditRoles?.('second')
-                        }
-                      : undefined
+                    >
+                      <LobbyQuickPlaySlots
+                        slots={member().quickPlaySlots ?? []}
+                        onEdit={member().isLocalMember ? props.onEditQuickPlay : undefined}
+                      />
+                    </Show>
                   }
-                />
-              )}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+                >
+                  <div {...attrs(styles.queueStatus)}>{resolvedQueueStatus()}</div>
+                </Show>
 
-      {children ? <div {...props(styles.bottom)}>{children}</div> : null}
+                <Show when={props.showRoles && !resolvedQueueStatus()}>
+                  <div {...attrs(styles.roles)}>
+                    <LobbyRoleTile
+                      priority="primary"
+                      role={member().firstPositionPreference}
+                      onClick={
+                        canEditRoles()
+                          ? () => {
+                              props.onEditRoles?.('first')
+                            }
+                          : undefined
+                      }
+                    />
+
+                    <Show when={member().firstPositionPreference !== 'FILL'}>
+                      <LobbyRoleTile
+                        priority="secondary"
+                        role={member().secondPositionPreference}
+                        onClick={
+                          canEditRoles()
+                            ? () => {
+                                props.onEditRoles?.('second')
+                              }
+                            : undefined
+                        }
+                      />
+                    </Show>
+                  </div>
+                </Show>
+              </div>
+            )
+          }}
+        </Show>
+      </Show>
+
+      <Show when={resolvedChildren()}>
+        <div {...attrs(styles.bottom)}>{resolvedChildren()}</div>
+      </Show>
     </section>
   )
 }
@@ -257,12 +319,8 @@ const styles = create({
   },
   crown: {
     color: color.leader,
-    fill: 'currentColor',
-    flexShrink: 0,
-    height: 14,
     transitionDuration: '150ms',
     transitionProperty: 'opacity',
-    width: 14,
   },
   details: {
     alignItems: 'center',

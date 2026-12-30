@@ -1,10 +1,13 @@
+import { createMemo, Match, Show, Switch } from 'solid-js'
+
 import { Button } from '@shoma/ui/button'
 import { Loader } from '@shoma/ui/loader'
 import { ScreenBackground } from '@shoma/ui/screen-background'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, keyframes, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import { getConnectionStatusMessage, isConnectionPending } from '../connect-utils'
 import { useConnectView } from '../hooks/use-connect-view'
@@ -18,7 +21,7 @@ import type { ConnectScreenProps } from '../connect-types'
 
 // The code form, with the scanner and the recent sessions as screens over it. Any of them connects the same way, and the
 // Loader holds the screen until the relay answers
-export function ConnectScreen({ installButtonLabel, onInstallClick }: ConnectScreenProps) {
+export function ConnectScreen(props: ConnectScreenProps) {
   const { t } = useTranslation()
   const {
     clientState,
@@ -34,77 +37,109 @@ export function ConnectScreen({ installButtonLabel, onInstallClick }: ConnectScr
   } = useConnectionFlow()
   const { close, closedView, isScanTapped, open, view } = useConnectView()
 
-  const hasRecentSessions = recentSessions.length > 0
-  const isConnecting = isConnectionPending({ clientState, status })
-  const openView = view === 'sessions' && !hasRecentSessions ? undefined : view
+  const hasRecentSessions = createMemo(() => {
+    return recentSessions().length > 0
+  })
+
+  const isConnecting = createMemo(() => {
+    return isConnectionPending({ clientState: clientState(), status: status() })
+  })
+
+  const openView = createMemo(() => {
+    return view() === 'sessions' && !hasRecentSessions() ? undefined : view()
+  })
+
+  const activeScreen = createMemo<'connecting' | 'form' | 'scan' | 'sessions'>(() => {
+    if (isConnecting()) {
+      return 'connecting'
+    }
+
+    return openView() ?? 'form'
+  })
 
   const connectAndClose = (nextCode: string) => {
     fillAndConnect(nextCode)
     close()
   }
 
-  const renderScreen = () => {
-    if (isConnecting) {
-      return (
-        <main {...props(styles.connecting)}>
-          <Loader aria-label={getConnectionStatusMessage({ clientState, error, status }, t)} style={styles.loader} />
-
-          <Button size="medium" variant="tertiary" onClick={handleCancel}>
-            {t('common.cancel')}
-          </Button>
-        </main>
-      )
-    }
-
-    if (openView === 'scan') {
-      return <ScanScreen autoStart={isScanTapped} onClose={close} onCode={connectAndClose} />
-    }
-
-    if (openView === 'sessions') {
-      return (
-        <RecentSessionsScreen
-          sessions={recentSessions}
-          onClose={close}
-          onReconnect={connectAndClose}
-          onRemove={onRemoveRecent}
-        />
-      )
-    }
-
-    return (
-      <PairingForm
-        closedView={closedView}
-        code={code}
-        error={error}
-        hasRecentSessions={hasRecentSessions}
-        onCodeChange={setCode}
-        onConnect={handleConnect}
-        onOpen={open}
-      />
-    )
-  }
-
   return (
-    <div {...props(styles.screen)}>
+    <div {...attrs(styles.screen)}>
       <ScreenBackground />
 
-      <div key={isConnecting ? 'connecting' : openView} {...props(styles.content)}>
-        {renderScreen()}
-      </div>
+      <Show when={activeScreen()} keyed>
+        {(screen) => {
+          return (
+            <div {...attrs(styles.content)}>
+              <Switch>
+                <Match when={screen === 'connecting'}>
+                  <main {...attrs(styles.connecting)}>
+                    <Loader
+                      aria-label={getConnectionStatusMessage(
+                        { clientState: clientState(), error: error(), status: status() },
+                        t,
+                      )}
+                      style={styles.loader}
+                    />
 
-      {isConnecting || !openView ? (
-        <footer {...props(styles.footer)}>
-          {installButtonLabel && onInstallClick ? (
-            <Button size="medium" variant="tertiary" onClick={onInstallClick}>
-              {installButtonLabel}
-            </Button>
-          ) : null}
+                    <Button size="medium" variant="tertiary" onClick={handleCancel}>
+                      {t('common.cancel')}
+                    </Button>
+                  </main>
+                </Match>
 
-          <a href={__GIT_COMMIT_URL__} rel="noopener noreferrer" target="_blank" {...props(text.body4, styles.build)}>
+                <Match when={screen === 'scan'}>
+                  <ScanScreen autoStart={isScanTapped()} onClose={close} onCode={connectAndClose} />
+                </Match>
+
+                <Match when={screen === 'sessions'}>
+                  <RecentSessionsScreen
+                    sessions={recentSessions()}
+                    onClose={close}
+                    onReconnect={connectAndClose}
+                    onRemove={onRemoveRecent}
+                  />
+                </Match>
+
+                <Match when={screen === 'form'}>
+                  <PairingForm
+                    closedView={closedView()}
+                    code={code()}
+                    error={error()}
+                    hasRecentSessions={hasRecentSessions()}
+                    onCodeChange={setCode}
+                    onConnect={handleConnect}
+                    onOpen={open}
+                  />
+                </Match>
+              </Switch>
+            </div>
+          )
+        }}
+      </Show>
+
+      <Show when={isConnecting() || !openView()}>
+        <footer {...attrs(styles.footer)}>
+          <Show when={props.installButtonLabel && props.onInstallClick ? props.installButtonLabel : undefined}>
+            {(label) => {
+              return (
+                <Button
+                  size="medium"
+                  variant="tertiary"
+                  onClick={() => {
+                    props.onInstallClick?.()
+                  }}
+                >
+                  {label()}
+                </Button>
+              )
+            }}
+          </Show>
+
+          <a href={__GIT_COMMIT_URL__} rel="noopener noreferrer" target="_blank" {...attrs(text.body4, styles.build)}>
             Build {__GIT_COMMIT_SHORT__}
           </a>
         </footer>
-      ) : null}
+      </Show>
     </div>
   )
 }

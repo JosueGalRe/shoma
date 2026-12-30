@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { JSX } from '@solidjs/web'
 
 import type { LobbyFooterMessage } from './lobby-footer-messages'
 import type { CustomLobby, CustomLobbySeat } from '@/core/lcu/parsers/custom-lobby'
@@ -32,13 +32,13 @@ export interface LobbySubteamsProps {
   // Only the owner, and not while searching
   onSetPartyType?: (partyType: 'closed' | 'open') => void
   // While searching: the queue timer under the local player's team, the free places closed
-  queueStatus?: ReactNode
+  queueStatus?: JSX.Element
 }
 
 export interface LobbyPartyProps {
   canInvite: boolean
   // At the arch's bottom, under the focused member's roles: the party switch
-  children?: ReactNode
+  children?: JSX.Element
   members: LobbyMember[]
   // Opens Select Position on the slot of the local player's tile
   onEditRoles?: (slot: RoleSlot) => void
@@ -48,7 +48,7 @@ export interface LobbyPartyProps {
   // Swift Play: opens the picker of a part of one of the local player's two options; for spells, on the key tapped
   onEditQuickPlay?: (option: 0 | 1, part: QuickPlayPart, slot?: RoleSlot) => void
   // While searching (Figma "Contador"): the queue timer in place of the focused member's picks, the free places closed
-  queueStatus?: ReactNode
+  queueStatus?: JSX.Element
   // Swift Play shows each member's two options, and their party ready, instead of the roles and tokens
   quickPlay: boolean
   regalia: ReadonlyMap<SummonerId, LobbyMemberRegalia>

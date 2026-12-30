@@ -1,35 +1,51 @@
 import { Icon } from '@shoma/ui/icon'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { ROLE_ICONS } from '@/features/lobby/role-icons'
+import { useTranslation } from '@/i18n'
 
 import type { PositionOptionProps } from './position-option-types'
 
 // Figma "Position": the lane's icon and name; a picked one turns mana (primary) or shimmer (secondary) and wears the
 // Priority diamond. The priority line keeps its height while hidden, so picking doesn't move the grid
-export function PositionOption({ caption, onToggle, priority, role }: PositionOptionProps) {
+export function PositionOption(props: PositionOptionProps) {
   const { t } = useTranslation()
-  const captionText =
-    caption === undefined ? t(priority === 'secondary' ? 'lobby.secondaryRole' : 'lobby.primaryRole') : caption
-  const isCaptionHidden = caption === undefined ? priority === null : caption === null
+
+  const captionText = () => {
+    return props.caption === undefined
+      ? t(props.priority === 'secondary' ? 'lobby.secondaryRole' : 'lobby.primaryRole')
+      : props.caption
+  }
+  const isCaptionHidden = () => {
+    return props.caption === undefined ? props.priority === null : props.caption === null
+  }
 
   return (
-    <button aria-pressed={priority !== null} type="button" onClick={onToggle} {...props(styles.option)}>
-      <span {...props(styles.icon, priority && priorityColors[priority])}>
-        <Icon name={ROLE_ICONS[role]} size={40} />
+    <button
+      aria-pressed={props.priority !== null ? 'true' : 'false'}
+      type="button"
+      onClick={() => {
+        props.onToggle()
+      }}
+      {...attrs(styles.option)}
+    >
+      <span {...attrs(styles.icon, props.priority && priorityColors[props.priority])}>
+        <Icon name={ROLE_ICONS[props.role]} size={40} />
 
-        <span aria-hidden {...props(styles.badge, priority === null && styles.hidden)}>
-          <span {...props(styles.badgeMark)} />
+        <span aria-hidden="true" {...attrs(styles.badge, props.priority === null && styles.hidden)}>
+          <span {...attrs(styles.badgeMark)} />
         </span>
       </span>
 
-      <span {...props(text.body1, styles.label)}>{t(`lobby.roles.${role.toLowerCase()}`)}</span>
+      <span {...attrs(text.body1, styles.label)}>{t(`lobby.roles.${props.role.toLowerCase()}`)}</span>
 
-      <span aria-hidden={isCaptionHidden} {...props(text.body3, styles.label, isCaptionHidden && styles.hidden)}>
-        {captionText}
+      <span
+        aria-hidden={isCaptionHidden() ? 'true' : undefined}
+        {...attrs(text.body3, styles.label, isCaptionHidden() && styles.hidden)}
+      >
+        {captionText()}
       </span>
     </button>
   )

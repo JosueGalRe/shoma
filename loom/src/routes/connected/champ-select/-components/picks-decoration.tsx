@@ -1,22 +1,22 @@
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 // Figma "Decoration" behind the picks: two nested mana-400 frames, open at the sides, drawn from its six 2px strokes
 export function PicksDecoration() {
   return (
     <svg
-      aria-hidden
+      aria-hidden="true"
       fill="none"
       preserveAspectRatio="none"
       stroke="currentColor"
-      strokeWidth="2"
+      stroke-width="2"
       viewBox="0 0 345 396"
       width="345"
-      {...props(styles.root)}
+      {...attrs(styles.root)}
     >
       <path
         d="M1 164V1H344V164M1 231V395H90M344 232V395H256M29 281V29H316V281M29 300V367H90M316 300V367H256"
-        vectorEffect="non-scaling-stroke"
+        vector-effect="non-scaling-stroke"
       />
     </svg>
   )

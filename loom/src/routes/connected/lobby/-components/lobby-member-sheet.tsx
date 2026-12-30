@@ -1,31 +1,32 @@
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Button } from '@shoma/ui/button'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import type { LobbyMemberSheetProps } from './lobby-screen-types'
 
 // The client's context menu on a party member (rcp-fe-lol-parties), for the owner: promote, kick (which asks first)
 // And invite privileges. The Figma draws none, so it's a sheet of the kit's buttons
-export function LobbyMemberSheet({
-  member,
-  onKick,
-  onOpenChange,
-  onPromote,
-  onSetInvitePrivilege,
-  open,
-}: LobbyMemberSheetProps) {
+export function LobbyMemberSheet(props: LobbyMemberSheetProps) {
   const { t } = useTranslation()
-  const canInvite = member?.allowedInviteOthers ?? false
+  const canInvite = () => {
+    return props.member?.allowedInviteOthers ?? false
+  }
 
   return (
-    <BottomSheet closeLabel={t('common.back')} open={open} title={member?.displayName ?? ''} onOpenChange={onOpenChange}>
-      <div {...props(styles.actions)}>
-        <Button style={styles.fullWidth} variant="secondary" onClick={onPromote}>
+    <BottomSheet
+      closeLabel={t('common.back')}
+      open={props.open}
+      title={props.member?.displayName ?? ''}
+      onOpenChange={props.onOpenChange}
+    >
+      <div {...attrs(styles.actions)}>
+        <Button style={styles.fullWidth} variant="secondary" onClick={props.onPromote}>
           {t('lobby.memberMenu.promote')}
         </Button>
 
-        <Button style={styles.fullWidth} variant="secondary" onClick={onKick}>
+        <Button style={styles.fullWidth} variant="secondary" onClick={props.onKick}>
           {t('lobby.memberMenu.kickFromParty')}
         </Button>
 
@@ -33,10 +34,10 @@ export function LobbyMemberSheet({
           style={styles.fullWidth}
           variant="secondary"
           onClick={() => {
-            onSetInvitePrivilege(!canInvite)
+            props.onSetInvitePrivilege(!canInvite())
           }}
         >
-          {t(canInvite ? 'lobby.memberMenu.revokeInvites' : 'lobby.memberMenu.grantInvites')}
+          {t(canInvite() ? 'lobby.memberMenu.revokeInvites' : 'lobby.memberMenu.grantInvites')}
         </Button>
       </div>
     </BottomSheet>

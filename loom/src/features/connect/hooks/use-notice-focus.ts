@@ -1,22 +1,22 @@
-import { useLayoutEffect, useRef } from 'react'
+import { type Accessor, createEffect } from 'solid-js'
 
 // Who gets the focus when a notice over everything leaves, as its `finalFocus`: what had it before. The window's width may
 // Have opened that anew under the notice: then the dialog on top, whoever's it is, which gives it back itself as it closes
-export function useNoticeFocus(isShown: boolean): () => boolean {
-  const before = useRef<Element>(null)
-  const wasInSocial = useRef(false)
+export function useNoticeFocus(isShown: Accessor<boolean>): () => boolean {
+  let before: Element | null = null
+  let wasInSocial = false
 
-  useLayoutEffect(() => {
-    if (isShown) {
-      before.current = document.activeElement
-      wasInSocial.current = Boolean(document.activeElement?.closest('[data-social]'))
+  createEffect(isShown, (shown) => {
+    if (shown) {
+      before = document.activeElement
+      wasInSocial = Boolean(document.activeElement?.closest('[data-social]'))
     }
-  }, [isShown])
+  })
 
   return () => {
     const focused = document.activeElement
 
-    if (isShown || !focused) {
+    if (isShown() || !focused) {
       return true
     }
 
@@ -33,13 +33,13 @@ export function useNoticeFocus(isShown: boolean): () => boolean {
     const blocking = dialogs.filter((dialog) => {
       return dialog.dataset.social !== 'docked'
     })
-    const last = before.current
+    const last = before
     const top =
       blocking.findLast((dialog) => {
         return !dialog.dataset.social
       }) ??
       blocking.at(-1) ??
-      (wasInSocial.current && !last?.isConnected ? dialogs.at(-1) : undefined)
+      (wasInSocial && !last?.isConnected ? dialogs.at(-1) : undefined)
 
     // A button that no longer answers can't take it, and the dialog that had it takes it itself
     if (!top || (top !== last && top.contains(last) && !last?.matches(':disabled'))) {

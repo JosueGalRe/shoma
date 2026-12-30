@@ -1,26 +1,28 @@
-import { useState } from 'react'
+import { createSignal } from 'solid-js'
 
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import type { ModeIconVideoProps } from './create-lobby-steps-types'
 
 // The client's pick animation: the intro once, then the active loop. Mounted only while picked, so a new pick restarts it
-export function ModeIconVideo({ activeVideo, introVideo }: ModeIconVideoProps) {
-  const [isLooping, setIsLooping] = useState(introVideo === undefined)
+export function ModeIconVideo(props: ModeIconVideoProps) {
+  const [isLooping, setIsLooping] = createSignal(() => {
+    return props.introVideo === undefined
+  })
 
   return (
     <video
-      aria-hidden
-      autoPlay
-      loop={isLooping}
+      aria-hidden="true"
+      autoplay
+      loop={isLooping()}
       muted
-      playsInline
-      src={isLooping ? activeVideo : introVideo}
-      tabIndex={-1}
+      playsinline
+      src={isLooping() ? props.activeVideo : props.introVideo}
+      tabindex={-1}
       onEnded={() => {
         setIsLooping(true)
       }}
-      {...props(styles.video)}
+      {...attrs(styles.video)}
     />
   )
 }

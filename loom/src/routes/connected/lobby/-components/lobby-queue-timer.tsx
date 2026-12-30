@@ -1,30 +1,40 @@
+import { Show } from '@solidjs/web'
+
 import { FadeImage } from '@shoma/ui/fade-image'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
+import { useTranslation } from '@/i18n'
 import { formatMinutesSeconds } from '@/lib/format-time'
 
 import type { LobbyQueueTimerProps } from './lobby-screen-types'
 
 // Figma "Contador" (436:28407): the mode's icon, then the search's elapsed time and the client's estimate
-export function LobbyQueueTimer({ estimatedTime, iconUrl, time }: LobbyQueueTimerProps) {
+export function LobbyQueueTimer(props: LobbyQueueTimerProps) {
   const { t } = useTranslation()
 
   return (
-    <div role="timer" {...props(styles.root)}>
-      {iconUrl ? <FadeImage src={iconUrl} style={styles.icon} /> : null}
+    <div role="timer" {...attrs(styles.root)}>
+      <Show when={props.iconUrl}>
+        {(iconUrl) => {
+          return <FadeImage src={iconUrl()} style={styles.icon} />
+        }}
+      </Show>
 
-      <span {...props(text.marcellus16, styles.label)}>{t('queue.findingMatch')}</span>
+      <span {...attrs(text.marcellus16, styles.label)}>{t('queue.findingMatch')}</span>
 
-      <span {...props(text.marcellus33, styles.time)}>{formatMinutesSeconds(time)}</span>
+      <span {...attrs(text.marcellus33, styles.time)}>{formatMinutesSeconds(props.time)}</span>
 
-      {estimatedTime ? (
-        <span {...props(text.marcellus16, styles.label, styles.estimate)}>
-          {t('queue.estimated', { time: formatMinutesSeconds(estimatedTime) })}
-        </span>
-      ) : null}
+      <Show when={props.estimatedTime}>
+        {(estimatedTime) => {
+          return (
+            <span {...attrs(text.marcellus16, styles.label, styles.estimate)}>
+              {t('queue.estimated', { time: formatMinutesSeconds(estimatedTime()) })}
+            </span>
+          )
+        }}
+      </Show>
     </div>
   )
 }

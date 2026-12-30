@@ -1,15 +1,16 @@
-import { useState } from 'react'
+import { For } from '@solidjs/web'
+import { createSignal } from 'solid-js'
 
 import { ScrollArea } from '@shoma/ui/scroll-area'
 import { text } from '@shoma/ui/text'
 import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { useToast } from '@shoma/ui/use-toast'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { InfoSheet } from '@/features/champ-select/components/info-sheet'
+import { useTranslation } from '@/i18n'
 
 import { ChampSelectAction } from './champ-select-action'
 
@@ -17,26 +18,31 @@ import type { ChampSelectPanelProps } from './champ-select-screen-types'
 import type { WardSkin } from '@/core/lcu/parsers/champ-select'
 
 // Figma "Select Ward": the player's ward skins; CONFIRM takes the picked one into the game
-export function WardsPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
+export function WardsPanel(props: ChampSelectPanelProps) {
   const { t } = useTranslation()
   const toast = useToast()
-  const [draft, setDraft] = useState<number>()
-  const [isSending, setIsSending] = useState(false)
+  const [draft, setDraft] = createSignal<number | undefined>(undefined)
+  const [isSending, setIsSending] = createSignal(false)
   // Kept after closing, so the sheet keeps its text while it slides away
-  const [info, setInfo] = useState<WardSkin>()
-  const [isInfoOpen, setIsInfoOpen] = useState(false)
-  const saved = champSelect.selection.wardSkinId
-  const value = draft ?? saved
+  const [info, setInfo] = createSignal<WardSkin | undefined>(undefined)
+  const [isInfoOpen, setIsInfoOpen] = createSignal(false)
+
+  const saved = () => {
+    return props.champSelect.selection.wardSkinId
+  }
+  const value = () => {
+    return draft() ?? saved()
+  }
 
   return (
-    <div {...props(styles.root)}>
-      <h2 {...props(text.heading2, styles.subtitle)}>{t('champSelect.selectWard')}</h2>
+    <div {...attrs(styles.root)}>
+      <h2 {...attrs(text.heading2, styles.subtitle)}>{t('champSelect.selectWard')}</h2>
 
       <ScrollArea contentStyle={styles.content} style={styles.scroll}>
         <TileGroup
           aria-label={t('champSelect.wardSkin')}
           style={styles.grid}
-          value={value === null ? [] : [String(value)]}
+          value={value() === null ? [] : [String(value())]}
           onValueChange={(values) => {
             // The default ward is id 0; tapping the picked tile again leaves no value, and keeps the pick
             if (values[0] !== undefined) {
@@ -44,41 +50,44 @@ export function WardsPanel({ actionSlot, champSelect }: ChampSelectPanelProps) {
             }
           }}
         >
-          {champSelect.wardSkins.map((ward) => {
-            const name = ward.name ?? ''
+          <For each={props.champSelect.wardSkins}>
+            {(ward) => {
+              const name = ward.name ?? ''
 
-            return (
-              <Tile
-                key={ward.id}
-                image={ward.wardImagePath ? communityDragonGameDataUrl(ward.wardImagePath) : ''}
-                infoLabel={t('champSelect.aboutWard', { name })}
-                label={name}
-                style={styles.tile}
-                value={String(ward.id)}
-                onInfoClick={() => {
-                  setInfo(ward)
-                  setIsInfoOpen(true)
-                }}
-              />
-            )
-          })}
+              return (
+                <Tile
+                  image={ward.wardImagePath ? communityDragonGameDataUrl(ward.wardImagePath) : ''}
+                  infoLabel={t('champSelect.aboutWard', { name })}
+                  label={name}
+                  style={styles.tile}
+                  value={String(ward.id)}
+                  onInfoClick={() => {
+                    setInfo(ward)
+                    setIsInfoOpen(true)
+                  }}
+                />
+              )
+            }}
+          </For>
         </TileGroup>
       </ScrollArea>
 
-      <InfoSheet body={info?.description ?? ''} open={isInfoOpen} title={info?.name ?? ''} onOpenChange={setIsInfoOpen} />
+      <InfoSheet body={info()?.description ?? ''} open={isInfoOpen()} title={info()?.name ?? ''} onOpenChange={setIsInfoOpen} />
 
       <ChampSelectAction
-        disabled={isSending || value === null || value === saved}
+        disabled={isSending() || value() === null || value() === saved()}
         label={t('createLobby.confirm')}
-        slot={actionSlot}
+        slot={props.actionSlot}
         onClick={() => {
-          if (value === null) {
+          const currentValue = value()
+
+          if (currentValue === null) {
             return
           }
 
           setIsSending(true)
 
-          void champSelect.changeSelection({ wardSkinId: value }).then((ok) => {
+          void props.champSelect.changeSelection({ wardSkinId: currentValue }).then((ok) => {
             setIsSending(false)
 
             if (ok) {

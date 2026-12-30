@@ -1,6 +1,5 @@
-import React, { act } from 'react'
+import { createRoot } from 'solid-js'
 
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { SummonerId } from '@/core/types/branded'
@@ -18,8 +17,11 @@ import {
 } from './friend-utils'
 import { MOBILE_GROUP } from './group-friends'
 
-vi.mock('react-i18next', () => {
+vi.mock('@/i18n', () => {
   return {
+    t: (key: string) => {
+      return key
+    },
     useTranslation: () => {
       return {
         t: (key: string) => {
@@ -34,31 +36,14 @@ function played(puuid: string, gameName: string, date: string) {
   return { championId: 1, gameCreationDate: date, gameName, puuid, tagLine: 'LAN' }
 }
 
-let container: HTMLDivElement | null = null
-let root: ReturnType<typeof createRoot> | null = null
+let dispose: (() => void) | null = null
 
 function renderHookResult<T>(hook: () => T): T {
-  let result: T | undefined
+  return createRoot((stop) => {
+    dispose = stop
 
-  function TestComponent() {
-    result = hook()
-
-    return null
-  }
-
-  container = document.createElement('div')
-  document.body.appendChild(container)
-  root = createRoot(container)
-
-  act(() => {
-    root?.render(React.createElement(TestComponent))
+    return hook()
   })
-
-  if (result === undefined) {
-    throw new Error('Hook did not render')
-  }
-
-  return result
 }
 
 beforeEach(() => {
@@ -66,13 +51,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-
-  root = null
-  container?.remove()
-  container = null
+  dispose?.()
+  dispose = null
 })
 
 describe('social-utils', () => {

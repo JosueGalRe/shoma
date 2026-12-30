@@ -1,35 +1,39 @@
-import { useState } from 'react'
+import { createSignal } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { Stepper } from '@shoma/ui/stepper'
 import { text } from '@shoma/ui/text'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 // The create-lobby flow's three steps: category, mode, game type
 export function StepperShowcase() {
-  const [step, setStep] = useState(1)
+  const [step, setStep] = createSignal(1)
 
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>Stepper</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>Stepper</h2>
 
-      <Stepper aria-label="Create lobby" aria-valuetext={`Step ${step} of 3`} step={step} />
+      <Stepper aria-label="Create lobby" aria-valuetext={`Step ${step()} of 3`} step={step()} />
 
-      <div {...props(styles.row)}>
+      <div {...attrs(styles.row)}>
         <Button
-          disabled={step === 1}
+          disabled={step() === 1}
           variant="secondary"
           onClick={() => {
-            setStep(step - 1)
+            setStep((current) => {
+              return current - 1
+            })
           }}
         >
           Back
         </Button>
 
         <Button
-          disabled={step === 3}
+          disabled={step() === 3}
           onClick={() => {
-            setStep(step + 1)
+            setStep((current) => {
+              return current + 1
+            })
           }}
         >
           Next

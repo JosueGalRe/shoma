@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { createEffect, createMemo, createSignal } from 'solid-js'
 
-import { useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/solid-query'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { createLcuQueryOptions, gameflowPhaseDescriptor, queueSearchDescriptor } from '@/core/lcu/queries'
@@ -11,92 +11,146 @@ import { readDodgePenalty, readQueueType } from './queue-utils'
 
 import type { UseQueueResult } from './queue-types'
 import type { QueueSearchState } from '@/core/lcu/parsers'
+import type { LcuTransport } from '@/core/relay/lcu-transport'
 
 export type { UseQueueResult } from './queue-types'
+
+function readQueryData<T>(query: { data: T | undefined; isRefetchError: boolean; isSuccess: boolean }): T | undefined {
+  return query.isSuccess || query.isRefetchError ? query.data : undefined
+}
 
 export function useQueue(): UseQueueResult {
   const transport = useSharedLCUTransport()
 
-  const queueQuery = useQuery(createLcuQueryOptions<QueueSearchState>(queueSearchDescriptor, transport))
+  const queueQuery = useQuery(() => {
+    return createLcuQueryOptions<QueueSearchState>(queueSearchDescriptor, transport())
+  })
 
   useLcuObserverSync(queueSearchDescriptor, transport)
 
-  const gameflowQuery = useQuery(createLcuQueryOptions(gameflowPhaseDescriptor, transport))
+  const gameflowQuery = useQuery(() => {
+    return createLcuQueryOptions(gameflowPhaseDescriptor, transport())
+  })
 
   useLcuObserverSync(gameflowPhaseDescriptor, transport)
 
-  const previousTransport = useRef<typeof transport>(null)
-  const previousQueueInQueue = useRef(false)
+  const queueState = createMemo(() => {
+    return readQueryData(queueQuery) ?? null
+  })
+  const isInQueue = createMemo(() => {
+    return Boolean(queueState()?.isCurrentlyInQueue)
+  })
+  const isLowPriorityQueue = createMemo(() => {
+    const state = queueState()
 
-  const queueState = queueQuery.data ?? null
-  const isInQueue = Boolean(queueState?.isCurrentlyInQueue)
-  const isLowPriorityQueue =
-    queueState?.searchState === 'AbandonedLowPriorityQueue' || (queueState?.lowPriorityData?.penaltyTimeRemaining ?? 0) > 0
-  const queueType = readQueueType(queueState)
-  const dodgePenalty = readDodgePenalty(queueState)
-  const snapshotTimer = queueState?.timeInQueue ?? 0
-  const nextPhase = gameflowQuery.data ?? null
-  const snapshotTimerRef = useRef(snapshotTimer)
-  const queueStartAnchorRef = useRef<{ base: number; startedAt: number } | null>(null)
-  const [tickNow, setTickNow] = useState<number | null>(null)
+    return state?.searchState === 'AbandonedLowPriorityQueue' || (state?.lowPriorityData?.penaltyTimeRemaining ?? 0) > 0
+  })
+  const queueType = createMemo(() => {
+    return readQueueType(queueState())
+  })
+  const dodgePenalty = createMemo(() => {
+    return readDodgePenalty(queueState())
+  })
+  const snapshotTimer = createMemo(() => {
+    return queueState()?.timeInQueue ?? 0
+  })
+  const nextPhase = createMemo(() => {
+    return readQueryData(gameflowQuery) ?? null
+  })
 
-  useEffect(() => {
-    snapshotTimerRef.current = snapshotTimer
-  }, [snapshotTimer])
+  const [anchor, setAnchor] = createSignal<{ base: number; startedAt: number } | null>(null)
+  const [tickNow, setTickNow] = createSignal<number | null>(null)
 
   // Local 1s ticker anchored to the first timeInQueue snapshot. The matchmaking search endpoint
   // 404s transiently at queue start, so the anchor only clears when gameflow leaves Matchmaking.
-  useEffect(() => {
-    if (!isInQueue) {
-      if (nextPhase !== 'Matchmaking') {
-        queueStartAnchorRef.current = null
+  createEffect(
+    () => {
+      return { inQueue: isInQueue(), phase: nextPhase() }
+    },
+    ({ inQueue, phase }) => {
+      if (!inQueue) {
+        if (phase !== 'Matchmaking') {
+          setAnchor(null)
+        }
+
+        return undefined
       }
 
-      return undefined
-    }
+      if (!anchor()) {
+        setAnchor({ base: snapshotTimer(), startedAt: Date.now() })
+      }
 
-    queueStartAnchorRef.current ??= { base: snapshotTimerRef.current, startedAt: Date.now() }
+      const interval = globalThis.setInterval(() => {
+        setTickNow(Date.now())
+      }, 1000)
 
-    const interval = globalThis.setInterval(() => {
-      setTickNow(Date.now())
-    }, 1000)
+      return () => {
+        globalThis.clearInterval(interval)
+      }
+    },
+  )
 
-    return () => {
-      globalThis.clearInterval(interval)
-    }
-  }, [isInQueue, nextPhase])
+  const timer = createMemo(() => {
+    const currentAnchor = anchor()
+    const now = tickNow()
+    const elapsed =
+      currentAnchor && now !== null && now >= currentAnchor.startedAt ? Math.floor((now - currentAnchor.startedAt) / 1000) : 0
 
-  const anchor = queueStartAnchorRef.current
-  const elapsed =
-    anchor && tickNow !== null && tickNow >= anchor.startedAt ? Math.floor((tickNow - anchor.startedAt) / 1000) : 0
-  const timer = anchor ? anchor.base + elapsed : snapshotTimer
+    return currentAnchor ? currentAnchor.base + elapsed : snapshotTimer()
+  })
+
+  let previousTransport: LcuTransport | null = null
+  let previousQueueInQueue = false
 
   // External system sync: vibration API. The player just started the search, so no system notification
-  useEffect(() => {
-    if (previousTransport.current !== transport) {
-      previousTransport.current = transport
-      previousQueueInQueue.current = false
-    }
+  createEffect(
+    () => {
+      return { currentTransport: transport(), inQueue: isInQueue() }
+    },
+    ({ currentTransport, inQueue }) => {
+      if (previousTransport !== currentTransport) {
+        previousTransport = currentTransport
+        previousQueueInQueue = false
+      }
 
-    if (isInQueue && !previousQueueInQueue.current) {
-      vibrate()
-    }
+      if (inQueue && !previousQueueInQueue) {
+        vibrate()
+      }
 
-    previousQueueInQueue.current = isInQueue
-  }, [isInQueue, transport])
+      previousQueueInQueue = inQueue
+    },
+  )
 
   return {
-    dodgePenalty,
-    estimatedTime: queueState?.estimatedQueueTime ?? null,
-    gameflowPhase: nextPhase,
-    isGameflowLoading: gameflowQuery.isPending || gameflowQuery.isFetching,
-    isInQueue,
-    isLoading: queueQuery.isLoading,
-    isLowPriorityQueue,
-    queueType,
+    get dodgePenalty() {
+      return dodgePenalty()
+    },
+    get estimatedTime() {
+      return queueState()?.estimatedQueueTime ?? null
+    },
+    get gameflowPhase() {
+      return nextPhase()
+    },
+    get isGameflowLoading() {
+      return gameflowQuery.isPending || gameflowQuery.isFetching
+    },
+    get isInQueue() {
+      return isInQueue()
+    },
+    get isLoading() {
+      return queueQuery.isLoading
+    },
+    get isLowPriorityQueue() {
+      return isLowPriorityQueue()
+    },
+    get queueType() {
+      return queueType()
+    },
     retryGameflowPhase: () => {
       void gameflowQuery.refetch()
     },
-    timer,
+    get timer() {
+      return timer()
+    },
   }
 }

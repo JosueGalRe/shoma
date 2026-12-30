@@ -1,7 +1,10 @@
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { type Accessor, createMemo } from 'solid-js'
+
+import { useQueries, useQuery } from '@tanstack/solid-query'
 
 import { bannerSkinsDescriptor, createLcuQueryOptions, playerRegaliaDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
 
 import { getMemberRegalia } from '../-components/lobby-party-utils'
 
@@ -10,21 +13,39 @@ import type { SummonerId } from '@/core/types/branded'
 import type { LobbyMember } from '@/features/lobby/lobby-store'
 
 // Each member's banner, border and tokens: one challenges summary per player, plus the banners' art from game data
-export function useLobbyRegalia(members: LobbyMember[]): Map<SummonerId, LobbyMemberRegalia> {
+export function useLobbyRegalia(
+  members: Accessor<LobbyMember[]> | LobbyMember[],
+): Accessor<Map<SummonerId, LobbyMemberRegalia>> {
   const transport = useSharedLCUTransport()
-  const bannerSkinsQuery = useQuery(createLcuQueryOptions(bannerSkinsDescriptor, transport))
-  const regaliaQueries = useQueries({
-    queries: members.map((member) => {
-      return {
-        ...createLcuQueryOptions(playerRegaliaDescriptor(member.puuid ?? ''), transport),
-        enabled: Boolean(transport && member.puuid),
-      }
-    }),
+  const readMembers = () => {
+    return typeof members === 'function' ? members() : members
+  }
+
+  const bannerSkinsQuery = useQuery(() => {
+    return createLcuQueryOptions(bannerSkinsDescriptor, transport())
+  })
+  const regaliaQueries = useQueries(() => {
+    const currentTransport = transport()
+
+    return {
+      queries: readMembers().map((member) => {
+        return {
+          ...createLcuQueryOptions(playerRegaliaDescriptor(member.puuid ?? ''), currentTransport),
+          enabled: Boolean(currentTransport && member.puuid),
+        }
+      }),
+    }
   })
 
-  return new Map(
-    members.map((member, index) => {
-      return [member.summonerId, getMemberRegalia(regaliaQueries[index]?.data, bannerSkinsQuery.data)] as const
-    }),
-  )
+  return createMemo(() => {
+    const bannerSkins = readQueryData(bannerSkinsQuery)
+
+    return new Map(
+      readMembers().map((member, index) => {
+        const query = regaliaQueries[index]
+
+        return [member.summonerId, getMemberRegalia(query ? readQueryData(query) : undefined, bannerSkins)] as const
+      }),
+    )
+  })
 }

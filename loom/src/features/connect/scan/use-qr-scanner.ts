@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createEffect, createSignal, onSettled } from 'solid-js'
 
 import { readPairingLink } from '../connect-utils'
 
@@ -6,27 +6,33 @@ import { scanQr } from './scan-qr'
 
 import type { QrScannerStatus, UseQrScannerOptions } from './use-qr-scanner-types'
 
-export function useQrScanner({ autoStart, onCode }: UseQrScannerOptions) {
-  const videoRef = useRef<HTMLVideoElement>(null)
-  const scan = useRef<AbortController | null>(null)
-  const onCodeRef = useRef(onCode)
-  const [status, setStatus] = useState<QrScannerStatus>(autoStart ? 'starting' : 'paused')
-  const [hasUnknownCode, setHasUnknownCode] = useState(false)
+export function useQrScanner(options: UseQrScannerOptions) {
+  let videoElement: HTMLVideoElement | null = null
+  let scan: AbortController | null = null
 
-  useEffect(() => {
-    onCodeRef.current = onCode
+  const readAutoStart = () => {
+    return typeof options.autoStart === 'function' ? options.autoStart() : options.autoStart
+  }
+
+  const [status, setStatus] = createSignal<QrScannerStatus>(() => {
+    return readAutoStart() ? 'starting' : 'paused'
   })
+  const [hasUnknownCode, setHasUnknownCode] = createSignal(false)
 
-  const stop = useCallback(() => {
-    if (scan.current) {
-      scan.current.abort()
-      scan.current = null
+  const videoRef = (element: HTMLVideoElement) => {
+    videoElement = element
+  }
+
+  const stop = () => {
+    if (scan) {
+      scan.abort()
+      scan = null
       setStatus('paused')
     }
-  }, [])
+  }
 
-  const run = useCallback(async () => {
-    const video = videoRef.current
+  const run = async () => {
+    const video = videoElement
 
     if (!video) {
       return
@@ -34,8 +40,8 @@ export function useQrScanner({ autoStart, onCode }: UseQrScannerOptions) {
 
     const controller = new AbortController()
 
-    scan.current?.abort()
-    scan.current = controller
+    scan?.abort()
+    scan = controller
 
     try {
       const code = await scanQr({
@@ -58,17 +64,17 @@ export function useQrScanner({ autoStart, onCode }: UseQrScannerOptions) {
         return
       }
 
-      scan.current = null
-      onCodeRef.current(code)
+      scan = null
+      options.onCode(code)
     } catch (error) {
       if (controller.signal.aborted) {
         return
       }
 
-      scan.current = null
+      scan = null
       setStatus(error instanceof DOMException && error.name === 'NotAllowedError' ? 'denied' : 'failed')
     }
-  }, [])
+  }
 
   const start = () => {
     setHasUnknownCode(false)
@@ -78,7 +84,7 @@ export function useQrScanner({ autoStart, onCode }: UseQrScannerOptions) {
 
   // External system sync: the camera. It goes off with the screen, with the app in the background and as soon as the
   // Browser goes back, before the screen leaves; only a tap turns it on again
-  useEffect(() => {
+  onSettled(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         stop()
@@ -88,18 +94,26 @@ export function useQrScanner({ autoStart, onCode }: UseQrScannerOptions) {
     document.addEventListener('visibilitychange', handleVisibilityChange)
     globalThis.addEventListener('popstate', stop)
 
-    if (autoStart) {
-      // eslint-disable-next-line react/set-state-in-effect -- `run` only sets state after the camera answers
-      void run()
-    }
-
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       globalThis.removeEventListener('popstate', stop)
-      scan.current?.abort()
-      scan.current = null
+      scan?.abort()
+      scan = null
     }
-  }, [autoStart, run, stop])
+  })
+
+  createEffect(readAutoStart, (shouldAutoStart) => {
+    if (!shouldAutoStart) {
+      return undefined
+    }
+
+    void run()
+
+    return () => {
+      scan?.abort()
+      scan = null
+    }
+  })
 
   return { hasUnknownCode, start, status, stop, videoRef }
 }

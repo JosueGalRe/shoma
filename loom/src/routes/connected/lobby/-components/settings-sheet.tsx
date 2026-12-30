@@ -1,15 +1,16 @@
-import { useState } from 'react'
+import { For } from '@solidjs/web'
+import { createSignal, onSettled } from 'solid-js'
 
-import { Collapsible } from '@base-ui/react/collapsible'
+import { Collapsible } from '@kobalte/core/collapsible'
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Checkbox } from '@shoma/ui/checkbox'
 import { Icon } from '@shoma/ui/icon'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
 
 import { useSettingsStore } from '@/core/state/settings-store'
+import { useTranslation } from '@/i18n'
 
 import type { SettingsSheetProps } from './lobby-screen-types'
 import type { LanguageCode } from '@/i18n/i18n-types'
@@ -19,61 +20,76 @@ const languages: LanguageCode[] = ['es', 'en']
 
 // Figma "Settings" (458:39801): a full-height sheet from the dashboard's gear, with the app's language under a section
 // That folds as the lobby's invite folders do. Picking one keeps it over the browser's from then on
-export function SettingsSheet({ onOpenChange, open }: SettingsSheetProps) {
+export function SettingsSheet(props: SettingsSheetProps) {
   const { i18n, t } = useTranslation()
-  const setLanguage = useSettingsStore((state) => {
-    return state.setLanguage
+  const settings = useSettingsStore()
+  const [isLanguageOpen, setIsLanguageOpen] = createSignal(true)
+  const [resolvedLanguage, setResolvedLanguage] = createSignal(i18n.resolvedLanguage ?? i18n.language)
+
+  onSettled(() => {
+    function handleLanguageChanged() {
+      setResolvedLanguage(i18n.resolvedLanguage ?? i18n.language)
+    }
+
+    i18n.on('languageChanged', handleLanguageChanged)
+
+    return () => {
+      i18n.off('languageChanged', handleLanguageChanged)
+    }
   })
-  const [isLanguageOpen, setIsLanguageOpen] = useState(true)
 
   return (
     <BottomSheet
       fullHeight
       closeIcon="close"
       closeLabel={t('common.close')}
-      open={open}
+      open={props.open}
       title={t('settings.title')}
-      onOpenChange={onOpenChange}
+      onOpenChange={props.onOpenChange}
     >
-      <Collapsible.Root open={isLanguageOpen} onOpenChange={setIsLanguageOpen} {...props(styles.section)}>
-        <Collapsible.Trigger {...props(text.heading3Medium, styles.trigger)}>
+      <Collapsible open={isLanguageOpen()} onOpenChange={setIsLanguageOpen} {...attrs(styles.section)}>
+        <Collapsible.Trigger {...attrs(text.heading3Medium, styles.trigger)}>
           {t('settings.language')}
 
-          <Icon name="arrow-down" size={20} style={[styles.chevron, !isLanguageOpen && styles.chevronClosed]} />
+          <Icon name="arrow-down" size={20} style={[styles.chevron, !isLanguageOpen() && styles.chevronClosed]} />
         </Collapsible.Trigger>
 
-        <Collapsible.Panel
-          className={(state) => {
-            return props(
-              styles.panel,
-              (state.transitionStatus === 'starting' || state.transitionStatus === 'ending') && styles.folded,
-            ).className
-          }}
-        >
-          <div {...props(styles.options)}>
-            {languages.map((language) => {
-              return (
-                <Checkbox
-                  key={language}
-                  checked={i18n.resolvedLanguage === language}
-                  label={t(`settings.languages.${language}`)}
-                  style={[text.heading3Medium, styles.option]}
-                  onCheckedChange={(checked) => {
-                    // The current one stays checked: there's always a language
-                    if (checked) {
-                      setLanguage(language)
-                      void i18n.changeLanguage(language)
-                    }
-                  }}
-                />
-              )
-            })}
+        <Collapsible.Content {...attrs(styles.panel)}>
+          <div {...attrs(styles.options)}>
+            <For each={languages}>
+              {(language) => {
+                return (
+                  <Checkbox
+                    checked={resolvedLanguage() === language}
+                    label={t(`settings.languages.${language}`)}
+                    style={[text.heading3Medium, styles.option]}
+                    onCheckedChange={(checked) => {
+                      // The current one stays checked: there's always a language
+                      if (checked) {
+                        settings.setLanguage(language)
+                        void i18n.changeLanguage(language)
+                      }
+                    }}
+                  />
+                )
+              }}
+            </For>
           </div>
-        </Collapsible.Panel>
-      </Collapsible.Root>
+        </Collapsible.Content>
+      </Collapsible>
     </BottomSheet>
   )
 }
+
+const slideDown = keyframes({
+  from: { height: 0 },
+  to: { height: 'var(--kb-collapsible-content-height)' },
+})
+
+const slideUp = keyframes({
+  from: { height: 'var(--kb-collapsible-content-height)' },
+  to: { height: 0 },
+})
 
 const styles = create({
   chevron: {
@@ -82,9 +98,6 @@ const styles = create({
   },
   chevronClosed: {
     transform: 'rotate(-90deg)',
-  },
-  folded: {
-    height: 0,
   },
   // Figma: Heading 3 labels 16px from the box
   option: {
@@ -98,11 +111,10 @@ const styles = create({
     paddingBlockStart: 16,
   },
   panel: {
-    height: 'var(--collapsible-panel-height)',
+    animationDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
+    animationName: { ':is([data-closed])': slideUp, ':is([data-expanded])': slideDown, default: 'none' },
+    animationTimingFunction: 'ease-out',
     overflow: 'hidden',
-    transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
-    transitionProperty: 'height',
-    transitionTimingFunction: 'ease-out',
   },
   // The sheet's body pads 10, the Figma 16
   section: {

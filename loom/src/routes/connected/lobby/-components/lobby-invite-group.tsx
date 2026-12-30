@@ -1,55 +1,61 @@
-import { useState } from 'react'
+import { For } from '@solidjs/web'
+import { createSignal } from 'solid-js'
 
-import { Collapsible } from '@base-ui/react/collapsible'
+import { Collapsible } from '@kobalte/core/collapsible'
 import { Avatar } from '@shoma/ui/avatar'
 import { Checkbox } from '@shoma/ui/checkbox'
 import { Icon } from '@shoma/ui/icon'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
 
 import type { LobbyInviteGroupProps } from './lobby-screen-types'
 
 // Figma "Invite" folders: a friend group that folds under its name, a checkbox per friend
-export function LobbyInviteGroup({ friends, name, onToggle, selectedIds }: LobbyInviteGroupProps) {
-  const [isOpen, setIsOpen] = useState(true)
+export function LobbyInviteGroup(props: LobbyInviteGroupProps) {
+  const [isOpen, setIsOpen] = createSignal(true)
 
   return (
-    <Collapsible.Root open={isOpen} onOpenChange={setIsOpen} {...props(styles.root)}>
-      <Collapsible.Trigger {...props(text.heading3Medium, styles.trigger)}>
-        {name}
+    <Collapsible open={isOpen()} onOpenChange={setIsOpen} {...attrs(styles.root)}>
+      <Collapsible.Trigger {...attrs(text.heading3Medium, styles.trigger)}>
+        {props.name}
 
-        <Icon name="arrow-down" size={20} style={[styles.chevron, !isOpen && styles.chevronClosed]} />
+        <Icon name="arrow-down" size={20} style={[styles.chevron, !isOpen() && styles.chevronClosed]} />
       </Collapsible.Trigger>
 
-      <Collapsible.Panel
-        className={(state) => {
-          return props(
-            styles.panel,
-            (state.transitionStatus === 'starting' || state.transitionStatus === 'ending') && styles.folded,
-          ).className
-        }}
-      >
-        <ul {...props(styles.list)}>
-          {friends.map((friend) => {
-            return (
-              <li key={friend.summonerId}>
-                <Checkbox
-                  checked={selectedIds.has(friend.summonerId)}
-                  label={<Avatar online image={friend.iconUrl} name={friend.name} status={friend.status} />}
-                  style={styles.row}
-                  onCheckedChange={() => {
-                    onToggle(friend.summonerId)
-                  }}
-                />
-              </li>
-            )
-          })}
+      <Collapsible.Content {...attrs(styles.panel)}>
+        <ul {...attrs(styles.list)}>
+          <For each={props.friends}>
+            {(friend) => {
+              return (
+                <li>
+                  <Checkbox
+                    checked={props.selectedIds.has(friend.summonerId)}
+                    label={<Avatar online image={friend.iconUrl} name={friend.name} status={friend.status} />}
+                    style={styles.row}
+                    onCheckedChange={() => {
+                      props.onToggle(friend.summonerId)
+                    }}
+                  />
+                </li>
+              )
+            }}
+          </For>
         </ul>
-      </Collapsible.Panel>
-    </Collapsible.Root>
+      </Collapsible.Content>
+    </Collapsible>
   )
 }
+
+const slideDown = keyframes({
+  from: { height: 0 },
+  to: { height: 'var(--kb-collapsible-content-height)' },
+})
+
+const slideUp = keyframes({
+  from: { height: 'var(--kb-collapsible-content-height)' },
+  to: { height: 0 },
+})
 
 const styles = create({
   chevron: {
@@ -58,9 +64,6 @@ const styles = create({
   },
   chevronClosed: {
     transform: 'rotate(-90deg)',
-  },
-  folded: {
-    height: 0,
   },
   list: {
     display: 'flex',
@@ -72,11 +75,10 @@ const styles = create({
     paddingInline: 0,
   },
   panel: {
-    height: 'var(--collapsible-panel-height)',
+    animationDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
+    animationName: { ':is([data-closed])': slideUp, ':is([data-expanded])': slideDown, default: 'none' },
+    animationTimingFunction: 'ease-out',
     overflow: 'hidden',
-    transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
-    transitionProperty: 'height',
-    transitionTimingFunction: 'ease-out',
   },
   root: {
     display: 'flex',

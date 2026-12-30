@@ -1,7 +1,9 @@
+import { For } from 'solid-js'
+
 import { Icon } from '@shoma/ui/icon'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import type { IconName } from '@shoma/ui/icon'
 
@@ -45,19 +47,21 @@ const names: IconName[] = [
 
 export function IconsShowcase() {
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>Icon</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>Icon</h2>
 
-      <ul {...props(styles.grid)}>
-        {names.map((name) => {
-          return (
-            <li key={name} {...props(styles.item)}>
-              <Icon name={name} />
+      <ul {...attrs(styles.grid)}>
+        <For each={names}>
+          {(name) => {
+            return (
+              <li {...attrs(styles.item)}>
+                <Icon name={name} />
 
-              <span {...props(text.body4, styles.name)}>{name}</span>
-            </li>
-          )
-        })}
+                <span {...attrs(text.body4, styles.name)}>{name}</span>
+              </li>
+            )
+          }}
+        </For>
       </ul>
     </section>
   )

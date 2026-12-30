@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/solid-query'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { champSelectSessionDescriptor, createLcuQueryOptions, gameflowPhaseDescriptor } from '@/core/lcu/queries'
 import { pathToScreen, screenToPath, useNavigationStore } from '@/core/navigation'
+import { readQueryData } from '@/core/query-utils'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useUiStore } from '@/core/state/ui-store'
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
@@ -62,7 +63,7 @@ export function useGameflowNavigation(): SolidGameflowNavigationState {
   }, transport)
 
   const nextPhase = createMemo(() => {
-    const phase = gameflowQuery.data ?? null
+    const phase = readQueryData(gameflowQuery) ?? null
     // Loading or reconnecting straight into the phase, it waits for the session on its way: it says whether the client skips
     // Champ select. Live, the session is always there first
     const isSessionComing =
@@ -74,7 +75,7 @@ export function useGameflowNavigation(): SolidGameflowNavigationState {
   })
 
   const gameId = createMemo(() => {
-    return nextPhase() === 'ChampSelect' ? champSelectQuery.data?.gameId || null : null
+    return nextPhase() === 'ChampSelect' ? readQueryData(champSelectQuery)?.gameId || null : null
   })
 
   const resolvedNavigation = createMemo(() => {
@@ -88,7 +89,7 @@ export function useGameflowNavigation(): SolidGameflowNavigationState {
       pathname: pathname(),
       // The phase alone misses a game that started while the connection was lost, and one left before the cache was cleared
       previousPhase: readPreviousPhase(previousPhase, isOtherGame, isLeftGame),
-      skipsChampSelect: champSelectQuery.data?.skipChampionSelect === true,
+      skipsChampSelect: readQueryData(champSelectQuery)?.skipChampionSelect === true,
     })
   })
 

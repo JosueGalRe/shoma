@@ -1,13 +1,13 @@
-import { useEffect, useRef } from 'react'
+import { createMemo, onSettled, Show } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { Loader } from '@shoma/ui/loader'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, keyframes, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
 
 import { Logo } from '@/components/logo'
+import { useTranslation } from '@/i18n'
 
 import { useQrScanner } from '../scan/use-qr-scanner'
 
@@ -27,26 +27,40 @@ const MESSAGE_KEYS: Record<QrScannerStatus, string> = {
 
 // Figma "Scanner" (99:3600), without its line on the code's expiry. A code that isn't Conduit's says so and the camera
 // Goes on; without a camera, its button tries again
-export function ScanScreen({ autoStart, onClose, onCode }: ScanScreenProps) {
+export function ScanScreen(props: ScanScreenProps) {
   const { t } = useTranslation()
-  const titleRef = useRef<HTMLHeadingElement>(null)
-  const { hasUnknownCode, start, status, stop, videoRef } = useQrScanner({ autoStart, onCode })
-  const isUnknownCode = status === 'scanning' && hasUnknownCode
-  const isError = isUnknownCode || status === 'denied' || status === 'failed'
+  let titleEl: HTMLHeadingElement | undefined
 
-  useEffect(() => {
-    titleRef.current?.focus()
-  }, [])
+  const { hasUnknownCode, start, status, stop, videoRef } = useQrScanner({
+    autoStart: () => {
+      return props.autoStart
+    },
+    onCode: (code) => {
+      props.onCode(code)
+    },
+  })
+
+  const isUnknownCode = createMemo(() => {
+    return status() === 'scanning' && hasUnknownCode()
+  })
+
+  const isError = createMemo(() => {
+    return isUnknownCode() || status() === 'denied' || status() === 'failed'
+  })
+
+  onSettled(() => {
+    titleEl?.focus()
+  })
 
   // The camera goes off with the tap, not when the screen has left
   const close = () => {
     stop()
-    onClose()
+    props.onClose()
   }
 
   const restart = () => {
     // Its button leaves
-    titleRef.current?.focus()
+    titleEl?.focus()
     start()
   }
 
@@ -54,42 +68,50 @@ export function ScanScreen({ autoStart, onClose, onCode }: ScanScreenProps) {
     <>
       <ConnectHeader onBack={close} />
 
-      <main {...props(styles.root)}>
+      <main {...attrs(styles.root)}>
         <Logo />
 
-        <h1 ref={titleRef} tabIndex={-1} {...props(text.heading3, styles.title)}>
+        <h1
+          ref={(element) => {
+            titleEl = element
+          }}
+          tabindex={-1}
+          {...attrs(text.heading3, styles.title)}
+        >
           {t('connection.scan.title')}
         </h1>
 
-        <div {...props(styles.finder)}>
+        <div {...attrs(styles.finder)}>
           <video
             ref={videoRef}
-            aria-hidden
-            disablePictureInPicture
+            aria-hidden="true"
+            disablepictureinpicture
             muted
-            playsInline
-            {...props(styles.video, status === 'scanning' && styles.videoShown)}
+            playsinline
+            {...attrs(styles.video, status() === 'scanning' && styles.videoShown)}
           />
 
-          <span {...props(styles.corner, styles.topLeft)} />
+          <span {...attrs(styles.corner, styles.topLeft)} />
 
-          <span {...props(styles.corner, styles.topRight)} />
+          <span {...attrs(styles.corner, styles.topRight)} />
 
-          <span {...props(styles.corner, styles.bottomLeft)} />
+          <span {...attrs(styles.corner, styles.bottomLeft)} />
 
-          <span {...props(styles.corner, styles.bottomRight)} />
+          <span {...attrs(styles.corner, styles.bottomRight)} />
 
-          {status === 'starting' ? <Loader aria-label={t(MESSAGE_KEYS.starting)} style={styles.overlay} /> : null}
+          <Show when={status() === 'starting'}>
+            <Loader aria-label={t(MESSAGE_KEYS.starting)} style={styles.overlay} />
+          </Show>
 
-          {status === 'starting' || status === 'scanning' ? null : (
+          <Show when={status() !== 'starting' && status() !== 'scanning'}>
             <Button size="medium" style={styles.overlay} variant="tertiary" onClick={restart}>
               {t('connection.scan.start')}
             </Button>
-          )}
+          </Show>
         </div>
 
-        <p role="status" {...props(text.body2, styles.message, isError && styles.error)}>
-          {t(isUnknownCode ? 'connection.scan.unknown' : MESSAGE_KEYS[status])}
+        <p role="status" {...attrs(text.body2, styles.message, isError() && styles.error)}>
+          {t(isUnknownCode() ? 'connection.scan.unknown' : MESSAGE_KEYS[status()])}
         </p>
 
         <ConnectLink onClick={close}>{t('connection.scan.enterCode')}</ConnectLink>

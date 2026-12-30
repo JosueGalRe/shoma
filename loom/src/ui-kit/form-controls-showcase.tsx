@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { createSignal } from 'solid-js'
 
 import { Checkbox } from '@shoma/ui/checkbox'
 import { Icon } from '@shoma/ui/icon'
@@ -6,64 +6,70 @@ import { Radio, RadioGroup } from '@shoma/ui/radio-group'
 import { Switch } from '@shoma/ui/switch'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 // The Social "Options" sheet (radios and checkboxes) and the lobby's party switch, then the disabled states
 export function FormControlsShowcase() {
-  const [sort, setSort] = useState('status')
-  const [groups, setGroups] = useState({ games: false, mobile: false, offline: true })
-  const [openParty, setOpenParty] = useState(false)
+  const [sort, setSort] = createSignal('status')
+  const [groups, setGroups] = createSignal({ games: false, mobile: false, offline: true })
+  const [openParty, setOpenParty] = createSignal(false)
 
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>RadioGroup, Checkbox, Switch</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>RadioGroup, Checkbox, Switch</h2>
 
-      <div {...props(styles.panel)}>
-        <RadioGroup aria-label="Sort" value={sort} onValueChange={setSort}>
+      <div {...attrs(styles.panel)}>
+        <RadioGroup aria-label="Sort" value={sort()} onValueChange={setSort}>
           <Radio label="Sort Alphabetically" value="alphabetically" />
 
           <Radio label="Sort by Status" value="status" />
         </RadioGroup>
 
-        <hr {...props(styles.divider)} />
+        <hr {...attrs(styles.divider)} />
 
         <Checkbox
-          checked={groups.games}
+          checked={groups().games}
           label="Group Games and Servers"
           onCheckedChange={(games) => {
-            setGroups({ ...groups, games })
+            setGroups((current) => {
+              return { ...current, games }
+            })
           }}
         />
 
         <Checkbox
-          checked={groups.mobile}
+          checked={groups().mobile}
           label="Group Riot Mobile"
           onCheckedChange={(mobile) => {
-            setGroups({ ...groups, mobile })
+            setGroups((current) => {
+              return { ...current, mobile }
+            })
           }}
         />
 
         <Checkbox
-          checked={groups.offline}
+          checked={groups().offline}
           label="Group Offline"
           onCheckedChange={(offline) => {
-            setGroups({ ...groups, offline })
+            setGroups((current) => {
+              return { ...current, offline }
+            })
           }}
         />
 
-        <div {...props(styles.party)}>
-          <span {...props(text.marcellus13)}>{openParty ? 'OPEN PARTY' : 'CLOSED PARTY'}</span>
+        <div {...attrs(styles.party)}>
+          <span {...attrs(text.marcellus13)}>{openParty() ? 'OPEN PARTY' : 'CLOSED PARTY'}</span>
 
           <Switch
             aria-label="Open party"
-            checked={openParty}
+            checked={openParty()}
             icon={<Icon name="group" size={14} />}
             onCheckedChange={setOpenParty}
           />
         </div>
       </div>
 
-      <div {...props(styles.panel)}>
+      <div {...attrs(styles.panel)}>
         <RadioGroup aria-label="Disabled" disabled value="b">
           <Radio label="Disabled" value="a" />
 
@@ -72,7 +78,7 @@ export function FormControlsShowcase() {
 
         <Checkbox checked disabled label="Disabled, selected" />
 
-        <div {...props(styles.party)}>
+        <div {...attrs(styles.party)}>
           <Switch aria-label="Off, disabled" disabled icon={<Icon name="group" size={14} />} />
 
           <Switch aria-label="On, disabled" checked disabled icon={<Icon name="group" size={14} />} />

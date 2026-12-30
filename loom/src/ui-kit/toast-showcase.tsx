@@ -1,17 +1,17 @@
 import { Button } from '@shoma/ui/button'
 import { text } from '@shoma/ui/text'
 import { useToast } from '@shoma/ui/use-toast'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 // The Figma UI KIT "Snackbar" variants and the screens' messages; the toast shows at the bottom of the viewport
 export function ToastShowcase() {
   const toast = useToast()
 
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>Toast</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>Toast</h2>
 
-      <div {...props(styles.row)}>
+      <div {...attrs(styles.row)}>
         <Button
           variant="secondary"
           onClick={() => {

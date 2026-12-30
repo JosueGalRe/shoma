@@ -1,10 +1,11 @@
-import { useEffect, useMemo } from 'react'
+import { type Accessor, createEffect, createMemo } from 'solid-js'
 
 import { LcuPaths } from '@shoma/protocol-contract'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/solid-query'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { conversationMessagesDescriptor, conversationsDescriptor, createLcuQueryOptions } from '@/core/lcu/queries'
+import { readQueryData } from '@/core/query-utils'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { useSharedRelayClient } from '@/core/relay/use-relay-client'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
@@ -64,23 +65,30 @@ function resolveSelectedConversation(
   return undefined
 }
 
-export function useChatLCU(selectedFriendId: Puuid | null, selectedConversationId?: string | null): UseChatLCUResult {
+export function useChatLCU(
+  selectedFriendId: Accessor<Puuid | null> | Puuid | null,
+  selectedConversationId?: Accessor<string | null | undefined> | string | null,
+): UseChatLCUResult {
   const transport = useSharedLCUTransport()
   const { state: relayState } = useSharedRelayClient()
-  const isConnected = relayState === RelayClientState.CONNECTED
+  const isConnected = createMemo(() => {
+    return relayState() === RelayClientState.CONNECTED
+  })
   const queryClient = useQueryClient()
 
-  const conversationsQuery = useQuery(createLcuQueryOptions(conversationsDescriptor, transport))
+  const conversationsQuery = useQuery(() => {
+    return createLcuQueryOptions(conversationsDescriptor, transport())
+  })
 
   useLcuObserverSync(conversationsDescriptor, transport)
 
   // Conversation-level events (new message, unread count) fire on sub-paths, not the list path.
-  useEffect(() => {
-    if (!transport) {
+  createEffect(transport, (activeTransport) => {
+    if (!activeTransport) {
       return undefined
     }
 
-    const unsubscribe = transport.observe(`${LcuPaths.social.conversations}/*`, () => {
+    const unsubscribe = activeTransport.observe(`${LcuPaths.social.conversations}/*`, () => {
       queryClient
         .invalidateQueries({
           queryKey: conversationsDescriptor.queryKey,
@@ -95,34 +103,61 @@ export function useChatLCU(selectedFriendId: Puuid | null, selectedConversationI
         })
         .catch(() => {})
     }
-  }, [transport, queryClient])
-
-  const conversations = isConnected ? (conversationsQuery.data ?? []) : []
-  const selectedConversation = resolveSelectedConversation(conversations, selectedFriendId, selectedConversationId)
-  const conversationId = selectedConversation?.id
-
-  const messagesDescriptor = useMemo(() => {
-    return conversationMessagesDescriptor(conversationId ?? '')
-  }, [conversationId])
-
-  const messagesQuery = useQuery({
-    ...createLcuQueryOptions(messagesDescriptor, transport),
-    enabled: Boolean(conversationId),
   })
 
-  useLcuObserverSync(messagesDescriptor, conversationId ? transport : null)
+  const conversations = createMemo(() => {
+    return isConnected() ? (readQueryData(conversationsQuery) ?? []) : []
+  })
+  const selectedConversation = createMemo(() => {
+    const friendId = typeof selectedFriendId === 'function' ? selectedFriendId() : selectedFriendId
+    const convId = typeof selectedConversationId === 'function' ? selectedConversationId() : selectedConversationId
+
+    return resolveSelectedConversation(conversations(), friendId, convId)
+  })
+  const conversationId = createMemo(() => {
+    return selectedConversation()?.id
+  })
+
+  const messagesDescriptor = createMemo(() => {
+    return conversationMessagesDescriptor(conversationId() ?? '')
+  })
+
+  const messagesQuery = useQuery(() => {
+    const id = conversationId()
+    const activeTransport = transport()
+
+    return {
+      ...createLcuQueryOptions(messagesDescriptor(), activeTransport),
+      enabled: Boolean(id && activeTransport),
+    }
+  })
+
+  useLcuObserverSync(messagesDescriptor, () => {
+    return conversationId() ? transport() : null
+  })
+
+  const messageObserverTarget = createMemo(
+    () => {
+      return { activeConversationId: conversationId(), activeTransport: transport() }
+    },
+    {
+      equals(previous, next) {
+        return previous.activeConversationId === next.activeConversationId && previous.activeTransport === next.activeTransport
+      },
+    },
+  )
 
   // Observe individual message events (e.g. /messages/{id}) to invalidate the list
-  useEffect(() => {
-    if (!transport || !conversationId) {
+  createEffect(messageObserverTarget, ({ activeConversationId, activeTransport }) => {
+    if (!activeTransport || !activeConversationId) {
       return undefined
     }
 
-    const wildcardPath = `${LcuPaths.social.conversationMessages(conversationId)}/*`
-    const unsubscribe = transport.observe(wildcardPath, () => {
+    const wildcardPath = `${LcuPaths.social.conversationMessages(activeConversationId)}/*`
+    const unsubscribe = activeTransport.observe(wildcardPath, () => {
       queryClient
         .invalidateQueries({
-          queryKey: conversationMessagesDescriptor(conversationId).queryKey,
+          queryKey: conversationMessagesDescriptor(activeConversationId).queryKey,
         })
         .catch(() => {})
     })
@@ -134,20 +169,35 @@ export function useChatLCU(selectedFriendId: Puuid | null, selectedConversationI
         })
         .catch(() => {})
     }
-  }, [transport, conversationId, queryClient])
+  })
 
-  const messages = isConnected && conversationId ? (messagesQuery.data ?? []) : []
-  const isLoading = isConnected && (conversationsQuery.isLoading || messagesQuery.isLoading)
-  const error = isConnected ? formatChatError(conversationsQuery.error ?? messagesQuery.error) : null
-  const getConversationForFriend = (friendId: Puuid) => {
-    return findConversationForFriend(conversations, friendId)
+  const messages = createMemo(() => {
+    return isConnected() && conversationId() ? (readQueryData(messagesQuery) ?? []) : []
+  })
+  const isLoading = createMemo(() => {
+    return isConnected() && (conversationsQuery.isLoading || messagesQuery.isLoading)
+  })
+  const error = createMemo(() => {
+    return isConnected() ? formatChatError(conversationsQuery.error ?? messagesQuery.error) : null
+  })
+
+  function getConversationForFriend(friendId: Puuid) {
+    return findConversationForFriend(conversations(), friendId)
   }
 
   return {
-    conversations,
-    error,
+    get conversations() {
+      return conversations()
+    },
+    get error() {
+      return error()
+    },
     getConversationForFriend,
-    isLoading,
-    messages,
+    get isLoading() {
+      return isLoading()
+    },
+    get messages() {
+      return messages()
+    },
   }
 }

@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal, flush } from 'solid-js'
 
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Button } from '@shoma/ui/button'
@@ -6,10 +7,8 @@ import { RoundTile } from '@shoma/ui/round-tile'
 import { text } from '@shoma/ui/text'
 import { TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
-import { flushSync } from 'react-dom'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+import { useQuery } from '@tanstack/solid-query'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { createLcuQueryOptions, perksDescriptor, perkStylesDescriptor } from '@/core/lcu/queries'
@@ -29,6 +28,9 @@ import {
   toRunePageDraft,
   toSelectedPerkIds,
 } from '@/features/lobby/utils/rune-page-draft'
+import { useTranslation } from '@/i18n'
+
+import { readQueryData } from '../query-utils'
 
 import { InfoSheet } from './info-sheet'
 import { toPlainText } from './picker-utils'
@@ -40,106 +42,165 @@ import type { RunePageEditorProps } from './picker-types'
 import type { Perk, PerkStyle } from '@/core/lcu/parsers/perks'
 import type { StyleXStyles } from '@stylexjs/stylex'
 
+interface RuneRowProps {
+  isShard?: boolean
+  onInfo: (perk: Perk | undefined) => void
+  onPick: (perkId: number) => void
+  perks: ReadonlyMap<number, Perk>
+  picked: number
+  row: readonly number[]
+  style: StyleXStyles
+}
+
+// One tile group per row: a row holds one pick, and shard rows share perks
+function RuneRow(props: RuneRowProps) {
+  const { t } = useTranslation()
+
+  return (
+    <TileGroup
+      aria-label={props.row
+        .map((perkId) => {
+          return props.perks.get(perkId)?.name
+        })
+        .join(', ')}
+      style={props.style}
+      value={props.picked > 0 ? [String(props.picked)] : []}
+      onValueChange={(values) => {
+        const perkId = Number(values[0])
+
+        // Tapping the picked rune again keeps it
+        if (perkId > 0) {
+          props.onPick(perkId)
+        }
+      }}
+    >
+      <For each={props.row}>
+        {(perkId) => {
+          const perk = () => {
+            return props.perks.get(perkId)
+          }
+          const iconUrl = () => {
+            const current = perk()
+
+            return current ? communityDragonGameDataUrl(current.iconPath) : ''
+          }
+
+          return (
+            <RoundTile
+              image={props.isShard ? <RuneShardIcon iconUrl={iconUrl()} perkId={perkId} /> : iconUrl()}
+              infoLabel={t('lobby.quickPlay.aboutRune', { name: perk()?.name ?? '' })}
+              label={perk()?.name ?? String(perkId)}
+              size="small"
+              value={String(perkId)}
+              onInfoClick={() => {
+                props.onInfo(perk())
+              }}
+            />
+          )
+        }}
+      </For>
+    </TileGroup>
+  )
+}
+
+function RunePathTile(props: { row: 'primary' | 'secondary'; style: PerkStyle }) {
+  return (
+    <RoundTile
+      image={<RunePathIcon iconUrl={communityDragonGameDataUrl(props.style.iconPath)} styleId={props.style.id} />}
+      label={props.style.name}
+      size="medium"
+      style={[styles.path, styles.pathTransition(`rune-path-${props.row}-${props.style.id}`)]}
+      value={String(props.style.id)}
+    />
+  )
+}
+
 // Figma "Editor" (201:11328): the page's two paths and their rows, then the shards. CONFIRM saves the page, as the
 // Client's editor does from Swift Play, and the caller puts it on the option
-export function RunePageEditor({ hasError, isSaving, onOpenChange, onRetry, onSave, open, page }: RunePageEditorProps) {
+export function RunePageEditor(props: RunePageEditorProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
-  const perkStyles = (useQuery(createLcuQueryOptions(perkStylesDescriptor, transport)).data ?? []).toSorted((a, b) => {
-    return a.id - b.id
+  const perkStylesQuery = useQuery(() => {
+    return createLcuQueryOptions(perkStylesDescriptor, transport())
   })
-  const perks = useQuery(createLcuQueryOptions(perksDescriptor, transport)).data ?? new Map<number, Perk>()
-  const [edited, setEdited] = useState<RunePageDraft>()
-  const [wasOpen, setWasOpen] = useState(open)
-  const pageKey = JSON.stringify([page.id, page.primaryStyleId, page.subStyleId, page.selectedPerkIds])
-  const [editedKey, setEditedKey] = useState(pageKey)
-  const [info, setInfo] = useState<Perk>()
-  const [isInfoOpen, setIsInfoOpen] = useState(false)
+  const perksQuery = useQuery(() => {
+    return createLcuQueryOptions(perksDescriptor, transport())
+  })
+  const perkStyles = createMemo(() => {
+    return (readQueryData(perkStylesQuery) ?? []).toSorted((a, b) => {
+      return a.id - b.id
+    })
+  })
+  const perks = createMemo(() => {
+    return readQueryData(perksQuery) ?? new Map<number, Perk>()
+  })
+  const pageKey = createMemo(() => {
+    return JSON.stringify([props.page.id, props.page.primaryStyleId, props.page.subStyleId, props.page.selectedPerkIds])
+  })
+  // Each opening starts from the page; resetting on close would change the picks while the sheet slides away.
+  // Nor do picks made on other runes than the page has by now take those back.
+  const [editedState, setEditedState] = createSignal<{ key: string; value: RunePageDraft | undefined }>((prev) => {
+    const currentKey = pageKey()
+    const isOpen = props.open
 
-  // Each opening starts from the page; resetting on close would change the picks while the sheet slides away
-  if (open !== wasOpen) {
-    setWasOpen(open)
-
-    if (open) {
-      setEdited(undefined)
+    if (!prev || prev.key !== currentKey || isOpen) {
+      return { key: currentKey, value: undefined }
     }
+
+    return prev
+  })
+  const [info, setInfo] = createSignal<Perk | undefined>(undefined)
+  const [isInfoOpen, setIsInfoOpen] = createSignal(false)
+
+  function setEdited(next: RunePageDraft) {
+    setEditedState({ key: pageKey(), value: next })
   }
 
-  // Nor do picks made on other runes than the page has by now take those back
-  if (pageKey !== editedKey) {
-    setEditedKey(pageKey)
-    setEdited(undefined)
-  }
+  const draft = createMemo(() => {
+    return editedState().value ?? toRunePageDraft(props.page, perkStyles())
+  })
+  const primaryStyle = createMemo(() => {
+    return findStyle(perkStyles(), draft().primaryStyleId)
+  })
+  const subStyle = createMemo(() => {
+    return findStyle(perkStyles(), draft().subStyleId)
+  })
+  const primaryRows = createMemo(() => {
+    return getPrimaryRows(primaryStyle())
+  })
+  const secondaryRows = createMemo(() => {
+    return getSecondaryRows(subStyle())
+  })
+  const shardRows = createMemo(() => {
+    return getShardRows(primaryStyle())
+  })
+  const subStyles = createMemo(() => {
+    const currentDraft = draft()
+    const currentPrimary = primaryStyle()
 
-  const draft = edited ?? toRunePageDraft(page, perkStyles)
-  const primaryStyle = findStyle(perkStyles, draft.primaryStyleId)
-  const subStyle = findStyle(perkStyles, draft.subStyleId)
-  const secondaryRows = getSecondaryRows(subStyle)
-  const subStyles = perkStyles.filter(({ id }) => {
-    return id !== draft.primaryStyleId && primaryStyle?.allowedSubStyles.includes(id)
+    return perkStyles().filter(({ id }) => {
+      return id !== currentDraft.primaryStyleId && currentPrimary?.allowedSubStyles.includes(id)
+    })
+  })
+  const orderedPrimaryPaths = createMemo(() => {
+    return putPickedFirst(perkStyles(), draft().primaryStyleId)
+  })
+  const orderedSubPaths = createMemo(() => {
+    return putPickedFirst(subStyles(), draft().subStyleId)
   })
 
-  function renderPerk(perkId: number, isShard: boolean) {
-    const perk = perks.get(perkId)
-    const iconUrl = perk ? communityDragonGameDataUrl(perk.iconPath) : ''
-
-    return (
-      <RoundTile
-        key={perkId}
-        image={isShard ? <RuneShardIcon iconUrl={iconUrl} perkId={perkId} /> : iconUrl}
-        infoLabel={t('lobby.quickPlay.aboutRune', { name: perk?.name ?? '' })}
-        label={perk?.name ?? String(perkId)}
-        size="small"
-        value={String(perkId)}
-        onInfoClick={() => {
-          setInfo(perk)
-          setIsInfoOpen(true)
-        }}
-      />
-    )
-  }
-
-  // One tile group per row: a row holds one pick, and shard rows share perks
-  function renderRow(
-    row: number[],
-    {
-      isShard = false,
-      onPick,
-      picked,
-      style,
-    }: { isShard?: boolean; onPick: (perkId: number) => void; picked: number; style: StyleXStyles },
-  ) {
-    return (
-      <TileGroup
-        key={row.join(',')}
-        aria-label={row
-          .map((perkId) => {
-            return perks.get(perkId)?.name
-          })
-          .join(', ')}
-        style={style}
-        value={picked > 0 ? [String(picked)] : []}
-        onValueChange={(values) => {
-          const perkId = Number(values[0])
-
-          // Tapping the picked rune again keeps it
-          if (perkId > 0) {
-            onPick(perkId)
-          }
-        }}
-      >
-        {row.map((perkId) => {
-          return renderPerk(perkId, isShard)
-        })}
-      </TileGroup>
-    )
+  function openInfo(perk: Perk | undefined) {
+    setInfo(perk)
+    setIsInfoOpen(true)
   }
 
   function handleConfirm() {
-    onSave({
-      primaryStyleId: RuneId(draft.primaryStyleId),
-      selectedPerkIds: toSelectedPerkIds(draft, secondaryRows).map(RuneId),
-      subStyleId: RuneId(draft.subStyleId),
+    const currentDraft = draft()
+
+    props.onSave({
+      primaryStyleId: RuneId(currentDraft.primaryStyleId),
+      selectedPerkIds: toSelectedPerkIds(currentDraft, secondaryRows()).map(RuneId),
+      subStyleId: RuneId(currentDraft.subStyleId),
     })
   }
 
@@ -148,130 +209,160 @@ export function RunePageEditor({ hasError, isSaving, onOpenChange, onRetry, onSa
       fullHeight
       closeLabel={t('common.back')}
       footer={
-        <div {...props(styles.footer)}>
-          {hasError ? (
-            <p role="alert" {...props(text.body4, styles.error)}>
+        <div {...attrs(styles.footer)}>
+          <Show when={props.hasError}>
+            <p role="alert" {...attrs(text.body4, styles.error)}>
               {t('lobby.quickPlay.saveFailed')}
             </p>
-          ) : null}
+          </Show>
 
-          <Button disabled={isSaving || (!onRetry && !isRunePageDraftComplete(draft))} onClick={onRetry ?? handleConfirm}>
-            {t(onRetry ? 'common.retry' : 'createLobby.confirm')}
+          <Button
+            disabled={props.isSaving || (!props.onRetry && !isRunePageDraftComplete(draft()))}
+            onClick={() => {
+              if (props.onRetry) {
+                props.onRetry()
+              } else {
+                handleConfirm()
+              }
+            }}
+          >
+            {t(props.onRetry ? 'common.retry' : 'createLobby.confirm')}
           </Button>
         </div>
       }
-      open={open}
+      open={props.open}
       title={t('lobby.quickPlay.editor')}
-      onOpenChange={onOpenChange}
+      onOpenChange={props.onOpenChange}
     >
-      <div {...props(styles.content)}>
-        <h3 {...props(text.heading2, styles.heading)}>{t('lobby.quickPlay.selectPath', { number: 'I' })}</h3>
+      <div {...attrs(styles.content)}>
+        <h3 {...attrs(text.heading2, styles.heading)}>{t('lobby.quickPlay.selectPath', { number: 'I' })}</h3>
 
         <TileGroup
           aria-label={t('lobby.quickPlay.primaryPath')}
           style={styles.paths}
-          value={[String(draft.primaryStyleId)]}
+          value={[String(draft().primaryStyleId)]}
           onValueChange={(values) => {
             const styleId = Number(values[0])
 
             if (styleId > 0) {
+              const currentKey = pageKey()
+              const next = setPrimaryStyle(draft(), styleId, perkStyles())
+
               slidePaths(() => {
-                setEdited(setPrimaryStyle(draft, styleId, perkStyles))
+                setEditedState({ key: currentKey, value: next })
               })
             }
           }}
         >
-          {putPickedFirst(perkStyles, draft.primaryStyleId).map((style) => {
-            return renderStyle(style, 'primary')
-          })}
+          <For each={orderedPrimaryPaths()}>
+            {(style) => {
+              return <RunePathTile row="primary" style={style} />
+            }}
+          </For>
         </TileGroup>
 
-        <div {...props(styles.tree, readPathColor(draft.primaryStyleId))}>
-          {getPrimaryRows(primaryStyle).map((row, index) => {
-            return renderRow(row, {
-              onPick: (perkId) => {
-                setEdited(pickPrimaryPerk(draft, index, perkId))
-              },
-              picked: draft.primary[index] ?? 0,
-              style: styles.row,
-            })
-          })}
+        <div {...attrs(styles.tree, readPathColor(draft().primaryStyleId))}>
+          <For each={primaryRows()}>
+            {(row, index) => {
+              return (
+                <RuneRow
+                  perks={perks()}
+                  picked={draft().primary[index()] ?? 0}
+                  row={row}
+                  style={styles.row}
+                  onInfo={openInfo}
+                  onPick={(perkId) => {
+                    setEdited(pickPrimaryPerk(draft(), index(), perkId))
+                  }}
+                />
+              )
+            }}
+          </For>
         </div>
 
-        <h3 {...props(text.heading2, styles.heading)}>{t('lobby.quickPlay.selectPath', { number: 'II' })}</h3>
+        <h3 {...attrs(text.heading2, styles.heading)}>{t('lobby.quickPlay.selectPath', { number: 'II' })}</h3>
 
         <TileGroup
           aria-label={t('lobby.quickPlay.secondaryPath')}
           style={styles.paths}
-          value={[String(draft.subStyleId)]}
+          value={[String(draft().subStyleId)]}
           onValueChange={(values) => {
             const styleId = Number(values[0])
 
             if (styleId > 0) {
+              const currentKey = pageKey()
+              const next = setSubStyle(draft(), styleId)
+
               slidePaths(() => {
-                setEdited(setSubStyle(draft, styleId))
+                setEditedState({ key: currentKey, value: next })
               })
             }
           }}
         >
-          {putPickedFirst(subStyles, draft.subStyleId).map((style) => {
-            return renderStyle(style, 'secondary')
-          })}
+          <For each={orderedSubPaths()}>
+            {(style) => {
+              return <RunePathTile row="secondary" style={style} />
+            }}
+          </For>
         </TileGroup>
 
-        <div {...props(styles.tree, readPathColor(draft.subStyleId))}>
-          {secondaryRows.map((row) => {
-            const picked =
-              draft.secondary.find((perkId) => {
-                return row.includes(perkId)
-              }) ?? 0
+        <div {...attrs(styles.tree, readPathColor(draft().subStyleId))}>
+          <For each={secondaryRows()}>
+            {(row) => {
+              const picked = () => {
+                return (
+                  draft().secondary.find((perkId) => {
+                    return row.includes(perkId)
+                  }) ?? 0
+                )
+              }
 
-            return renderRow(row, {
-              onPick: (perkId) => {
-                setEdited(pickSecondaryPerk(draft, secondaryRows, perkId))
-              },
-              picked,
-              style: styles.row,
-            })
-          })}
+              return (
+                <RuneRow
+                  perks={perks()}
+                  picked={picked()}
+                  row={row}
+                  style={styles.row}
+                  onInfo={openInfo}
+                  onPick={(perkId) => {
+                    setEdited(pickSecondaryPerk(draft(), secondaryRows(), perkId))
+                  }}
+                />
+              )
+            }}
+          </For>
         </div>
 
-        <h3 {...props(text.heading2, styles.heading)}>{t('lobby.quickPlay.selectShards')}</h3>
+        <h3 {...attrs(text.heading2, styles.heading)}>{t('lobby.quickPlay.selectShards')}</h3>
 
-        <div {...props(styles.tree, styles.shardTree)}>
-          {getShardRows(primaryStyle).map((row, index) => {
-            return renderRow(row, {
-              isShard: true,
-              onPick: (perkId) => {
-                setEdited(pickShard(draft, index, perkId))
-              },
-              picked: draft.shards[index] ?? 0,
-              style: [styles.row, styles.shardRow],
-            })
-          })}
+        <div {...attrs(styles.tree, styles.shardTree)}>
+          <For each={shardRows()}>
+            {(row, index) => {
+              return (
+                <RuneRow
+                  isShard
+                  perks={perks()}
+                  picked={draft().shards[index()] ?? 0}
+                  row={row}
+                  style={[styles.row, styles.shardRow]}
+                  onInfo={openInfo}
+                  onPick={(perkId) => {
+                    setEdited(pickShard(draft(), index(), perkId))
+                  }}
+                />
+              )
+            }}
+          </For>
         </div>
       </div>
 
       <InfoSheet
-        body={toPlainText(info?.longDesc ?? '')}
-        open={isInfoOpen}
-        title={info?.name ?? ''}
+        body={toPlainText(info()?.longDesc ?? '')}
+        open={isInfoOpen()}
+        title={info()?.name ?? ''}
         onOpenChange={setIsInfoOpen}
       />
     </BottomSheet>
-  )
-}
-
-function renderStyle(style: PerkStyle, row: 'primary' | 'secondary') {
-  return (
-    <RoundTile
-      key={style.id}
-      image={<RunePathIcon iconUrl={communityDragonGameDataUrl(style.iconPath)} styleId={style.id} />}
-      label={style.name}
-      size="medium"
-      style={[styles.path, styles.pathTransition(`rune-path-${row}-${style.id}`)]}
-      value={String(style.id)}
-    />
   )
 }
 
@@ -293,7 +384,8 @@ function slidePaths(update: () => void) {
   }
 
   document.startViewTransition(() => {
-    flushSync(update)
+    update()
+    flush()
   })
 }
 

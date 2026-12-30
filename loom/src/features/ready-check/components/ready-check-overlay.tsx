@@ -1,4 +1,5 @@
-import { Fragment, type KeyboardEvent, type MouseEvent, type PointerEvent, useLayoutEffect, useRef } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createEffect, createMemo, createSignal } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { FadeImage } from '@shoma/ui/fade-image'
@@ -6,16 +7,18 @@ import { Loader } from '@shoma/ui/loader'
 import { Modal } from '@shoma/ui/modal'
 import { OverlayContainer } from '@shoma/ui/overlay-container'
 import { text } from '@shoma/ui/text'
-import { create, keyframes, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
+import { color } from '@shoma/ui/tokens/color.stylex'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
+import { useQuery } from '@tanstack/solid-query'
 
 import { createLcuQueryOptions, lobbySessionDescriptor } from '@/core/lcu/queries'
+import { readQueryData } from '@/core/query-utils'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { BlockBehind } from '@/features/connect/components/block-behind'
 import { useIsLossShown } from '@/features/connect/hooks/use-is-loss-shown'
 import { useNoticeFocus } from '@/features/connect/hooks/use-notice-focus'
 import { useLobbyQueueArt } from '@/features/lobby/hooks/use-lobby-queue-art'
+import { useTranslation } from '@/i18n'
 
 import { useIsReadyCheckShown } from '../hooks/use-is-ready-check-shown'
 import { useReadyCheck } from '../hooks/use-ready-check'
@@ -28,114 +31,189 @@ function readDialog(button: HTMLButtonElement | null): HTMLElement | null {
   return button?.closest<HTMLElement>('[role="alertdialog"]') ?? null
 }
 
+function windowOverlay(): HTMLElement | null {
+  return null
+}
+
 // Figma "Looby/ Match Found" (309:60083), drawn for ARAM but the same for every queue: the map's ready-check art, the
 // Countdown ring around the mode's icon, then map, queue and matchup. The LCU opens and closes it: once accepted or
 // Out of time it stays up, locked, until the match starts or the queue resumes. Declining closes it, as in the client
 export function ReadyCheckOverlay() {
-  const { accept, clock, decline, drops, elapsedSeconds, isResponding, isUpdating, status, timer } = useReadyCheck()
+  const readyCheck = useReadyCheck()
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
-  const lobbySessionQuery = useQuery(createLcuQueryOptions(lobbySessionDescriptor, transport))
-  const { description, iconUrl, mapId, mapName, playersPerTeam, readyCheckUrl } = useLobbyQueueArt(
-    lobbySessionQuery.data?.queueId ?? null,
-  )
-  const isAccepted = status === 'accepted'
-  const canAccept = status === 'pending' && !isResponding
-  const canDecline = timer > 0 && !isResponding
-  const acceptRef = useRef<HTMLButtonElement>(null)
+  const lobbySessionQuery = useQuery(() => {
+    return createLcuQueryOptions(lobbySessionDescriptor, transport())
+  })
+  const queueArt = useLobbyQueueArt(() => {
+    return readQueryData(lobbySessionQuery)?.queueId ?? null
+  })
+  const isAccepted = () => {
+    return readyCheck.status === 'accepted'
+  }
+  const canAccept = () => {
+    return readyCheck.status === 'pending' && !readyCheck.isResponding
+  }
+  const canDecline = () => {
+    return readyCheck.timer > 0 && !readyCheck.isResponding
+  }
+  const [acceptButton, setAcceptButton] = createSignal<HTMLButtonElement | null>(null)
+  const [declineButton, setDeclineButton] = createSignal<HTMLButtonElement | null>(null)
 
   // The press under way, and the confirmation it began in: let go after another, it may be on another match
-  const pressed = useRef<{ button: EventTarget; clock: number; isKey: boolean }>(null)
+  let pressed: { button: EventTarget; clock: number; isKey: boolean } | null = null
 
-  const startPress = (event: PointerEvent | KeyboardEvent) => {
+  function startPress(event: PointerEvent | KeyboardEvent) {
+    if (!event.currentTarget) {
+      return
+    }
+
     const isKey = 'key' in event
 
     if (!isKey || (!event.repeat && (event.key === 'Enter' || event.key === ' '))) {
-      pressed.current = { button: event.currentTarget, clock: isUpdating ? Number.NaN : clock, isKey }
+      pressed = {
+        button: event.currentTarget,
+        clock: readyCheck.isUpdating ? Number.NaN : readyCheck.clock,
+        isKey,
+      }
     }
   }
 
-  const isOldPress = (button: EventTarget, isKey: boolean) => {
-    const press = pressed.current
-
-    return press?.button === button && press.isKey === isKey && press.clock !== clock
+  function isOldPress(button: EventTarget, isKey: boolean) {
+    return pressed?.button === button && pressed.isKey === isKey && pressed.clock !== readyCheck.clock
   }
 
   // A finger's click comes after a mouse's press, which would leave the focus on the button: an old one chooses nothing
-  const keepFocus = (event: MouseEvent) => {
-    if (isOldPress(event.currentTarget, false)) {
+  function keepFocus(event: MouseEvent) {
+    if (event.currentTarget && isOldPress(event.currentTarget, false)) {
       event.preventDefault()
     }
   }
 
   // Only a pointer's click has a detail. One without its press, as assistive technology makes them, is new
-  const endPress = (event: MouseEvent) => {
-    if (isOldPress(event.currentTarget, event.detail === 0)) {
+  function endPress(event: MouseEvent) {
+    if (event.currentTarget && isOldPress(event.currentTarget, event.detail === 0)) {
       event.stopPropagation()
+      event.stopImmediatePropagation()
     }
 
-    pressed.current = null
+    pressed = null
   }
+
+  createEffect(
+    () => {
+      return [acceptButton(), declineButton()]
+    },
+    (buttons) => {
+      const cleanups: (() => void)[] = []
+
+      for (const button of buttons) {
+        if (button) {
+          button.addEventListener('click', endPress, { capture: true })
+          button.addEventListener('keydown', startPress, { capture: true })
+          button.addEventListener('mousedown', keepFocus, { capture: true })
+          button.addEventListener('pointerdown', startPress, { capture: true })
+
+          cleanups.push(() => {
+            button.removeEventListener('click', endPress, { capture: true })
+            button.removeEventListener('keydown', startPress, { capture: true })
+            button.removeEventListener('mousedown', keepFocus, { capture: true })
+            button.removeEventListener('pointerdown', startPress, { capture: true })
+          })
+        }
+      }
+
+      return () => {
+        for (const cleanup of cleanups) {
+          cleanup()
+        }
+      }
+    },
+  )
 
   // After a drop it may be another match, and nothing the client says tells which: whoever answers with the keyboard
   // Chooses again, as it drops, also while still updating, and after what it was got confirmed
-  useLayoutEffect(() => {
-    const dialog = readDialog(acceptRef.current)
+  createEffect(
+    () => {
+      return { drops: readyCheck.drops, isUpdating: readyCheck.isUpdating }
+    },
+    () => {
+      const dialog = readDialog(acceptButton())
 
-    if (dialog?.contains(document.activeElement)) {
-      dialog.focus({ preventScroll: true })
-    }
-    // eslint-disable-next-line react/exhaustive-effect-dependencies -- As each starts and as it ends
-  }, [drops, isUpdating])
+      if (dialog?.contains(document.activeElement)) {
+        dialog.focus({ preventScroll: true })
+      }
+    },
+  )
 
   const isOpen = useIsReadyCheckShown()
   const isUnderNotice = useIsLossShown()
   const finalFocus = useNoticeFocus(isOpen)
-  const loader = isUpdating ? (
-    <Loader aria-label={t('gameflow.transition.updating')} style={[styles.updating, !iconUrl && styles.updatingAlone]} />
-  ) : null
-  const { details, matchup } = formatMatchDetails({ id: mapId, name: mapName }, description, playersPerTeam)
+  const matchDetails = createMemo(() => {
+    return formatMatchDetails({ id: queueArt.mapId, name: queueArt.mapName }, queueArt.description, queueArt.playersPerTeam)
+  })
+  const hasDetails = createMemo(() => {
+    return matchDetails().details.length > 0
+  })
+  const isAcceptSoftDisabled = () => {
+    return canAccept() && readyCheck.isUpdating
+  }
+  const isDeclineSoftDisabled = () => {
+    return canDecline() && readyCheck.isUpdating
+  }
 
   return (
     // Over the whole window even with Social docked: over the warning to turn the phone, and with room for both answers
-    <OverlayContainer value={null}>
+    <OverlayContainer value={windowOverlay}>
       <Modal
         finalFocus={finalFocus}
         // Back after a drop, on neither answer either
         initialFocus={() => {
-          return useReadyCheckFreshness.getState().isReturning ? readDialog(acceptRef.current) : true
+          return useReadyCheckFreshness.getState().isReturning ? readDialog(acceptButton()) : true
         }}
-        open={isOpen}
-        style={[styles.panel, readyCheckUrl ? styles.art(`url("${readyCheckUrl}")`) : undefined]}
+        open={isOpen()}
+        style={[styles.panel, queueArt.readyCheckUrl ? styles.art(`url("${queueArt.readyCheckUrl}")`) : undefined]}
         title={
-          <ReadyCheckRing clock={clock} elapsedSeconds={elapsedSeconds}>
-            {iconUrl ? (
-              <span {...props(styles.mode)}>
-                <FadeImage src={iconUrl} style={[styles.icon, isUpdating && styles.iconUpdating]} />
+          <ReadyCheckRing clock={readyCheck.clock} elapsedSeconds={readyCheck.elapsedSeconds}>
+            <Show when={queueArt.iconUrl}>
+              {(iconUrl) => {
+                return (
+                  <span {...attrs(styles.mode)}>
+                    <FadeImage src={iconUrl()} style={[styles.icon, readyCheck.isUpdating && styles.iconUpdating]} />
 
-                {loader}
-              </span>
-            ) : null}
+                    <Show when={readyCheck.isUpdating}>
+                      <Loader aria-label={t('gameflow.transition.updating')} style={styles.updating} />
+                    </Show>
+                  </span>
+                )
+              }}
+            </Show>
 
-            <span {...props(styles.name)}>
-              {iconUrl ? null : loader}
+            <span {...attrs(styles.name)}>
+              <Show when={!queueArt.iconUrl && readyCheck.isUpdating}>
+                <Loader aria-label={t('gameflow.transition.updating')} style={[styles.updating, styles.updatingAlone]} />
+              </Show>
 
               {t('readyCheck.matchFound')}
             </span>
           </ReadyCheckRing>
         }
         description={
-          details.length > 0 ? (
-            <span {...props(text.marcellus11, styles.details)}>
-              {details.map((detail, index) => {
-                return (
-                  <Fragment key={detail}>
-                    {index > 0 ? <span aria-hidden {...props(styles.dot)} /> : null}
+          hasDetails() ? (
+            <span {...attrs(text.marcellus11, styles.details)}>
+              <For each={matchDetails().details}>
+                {(detail, index) => {
+                  return (
+                    <>
+                      <Show when={index() > 0}>
+                        <span aria-hidden="true" {...attrs(styles.dot)} />
+                      </Show>
 
-                    <span {...props(detail === matchup && styles.matchup)}>{detail}</span>
-                  </Fragment>
-                )
-              })}
+                      <span {...attrs(detail === matchDetails().matchup && styles.matchup)}>{detail}</span>
+                    </>
+                  )
+                }}
+              </For>
             </span>
           ) : undefined
         }
@@ -143,35 +221,36 @@ export function ReadyCheckOverlay() {
         onOpenChange={() => {}}
       >
         {/* The notice of a lost connection blocks this one too */}
-        <BlockBehind active={isOpen && !isUnderNotice} />
+        <BlockBehind active={isOpen() && !isUnderNotice()} />
 
         <Button
-          ref={acceptRef}
-          disabled={!canAccept || isUpdating}
-          focusableWhenDisabled={canAccept && isUpdating}
-          style={styles.fullWidth}
-          onClickCapture={endPress}
-          onKeyDownCapture={startPress}
-          onMouseDownCapture={keepFocus}
-          onPointerDownCapture={startPress}
+          ref={setAcceptButton}
+          aria-disabled={isAcceptSoftDisabled() ? 'true' : undefined}
+          disabled={!canAccept()}
+          style={[styles.fullWidth, isAcceptSoftDisabled() && styles.updatingPrimary]}
           onClick={() => {
-            void accept()
+            if (!canAccept() || readyCheck.isUpdating) {
+              return
+            }
+
+            void readyCheck.accept()
           }}
         >
-          {isAccepted ? t('readyCheck.accepted') : t('readyCheck.accept')}
+          {isAccepted() ? t('readyCheck.accepted') : t('readyCheck.accept')}
         </Button>
 
         <Button
-          disabled={!canDecline || isUpdating}
-          focusableWhenDisabled={canDecline && isUpdating}
-          style={styles.fullWidth}
+          ref={setDeclineButton}
+          aria-disabled={isDeclineSoftDisabled() ? 'true' : undefined}
+          disabled={!canDecline()}
+          style={[styles.fullWidth, isDeclineSoftDisabled() && styles.updatingSecondary]}
           variant="secondary"
-          onClickCapture={endPress}
-          onKeyDownCapture={startPress}
-          onMouseDownCapture={keepFocus}
-          onPointerDownCapture={startPress}
           onClick={() => {
-            void decline()
+            if (!canDecline() || readyCheck.isUpdating) {
+              return
+            }
+
+            void readyCheck.decline()
           }}
         >
           {t('readyCheck.decline')}
@@ -265,5 +344,19 @@ const styles = create({
     bottom: 'calc(100% + 8px)',
     marginInline: 'auto',
     top: 'auto',
+  },
+  // Focusable while updating (aria-disabled), keeping the disabled appearance without removing the button from focus
+  updatingPrimary: {
+    backgroundImage: color.primaryGradientDisabled,
+    borderColor: color.borderDisabled,
+    boxShadow: 'none',
+    color: color.textDisabled,
+    cursor: 'default',
+  },
+  updatingSecondary: {
+    backgroundColor: color.pressed,
+    borderColor: 'transparent',
+    color: color.textDisabled,
+    cursor: 'default',
   },
 })

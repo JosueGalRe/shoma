@@ -1,7 +1,6 @@
-import { useTranslation } from 'react-i18next'
-
 import { ConnectScreen } from '@/features/connect'
 import { useInstallPrompt } from '@/features/install'
+import { useTranslation } from '@/i18n'
 
 export function IndexRouteComponent() {
   const { t } = useTranslation()
@@ -9,14 +8,10 @@ export function IndexRouteComponent() {
 
   return (
     <ConnectScreen
-      installButtonLabel={canInstall ? t('pwa.install') : undefined}
-      onInstallClick={
-        canInstall
-          ? () => {
-              return void promptInstall()
-            }
-          : undefined
-      }
+      installButtonLabel={canInstall() ? t('pwa.install') : undefined}
+      onInstallClick={() => {
+        void promptInstall()
+      }}
     />
   )
 }

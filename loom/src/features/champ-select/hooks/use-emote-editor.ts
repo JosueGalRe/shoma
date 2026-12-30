@@ -1,4 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
+import { createMemo } from 'solid-js'
+
+import { useQuery } from '@tanstack/solid-query'
 
 import { type EmoteLoadout, type EmoteSlot, EMPTY_EMOTE_ID } from '@/core/lcu/parsers/cosmetics'
 import {
@@ -13,6 +15,7 @@ import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { type EmoteDecision, emoteLoadoutDescriptor, saveEmotes, type SaveOutcome, type SaveProblem } from '../account-save'
 import { readEmoteChanges } from '../cosmetic-utils'
 import { canChangeEmotes, hasLoadout } from '../loadout-access'
+import { readQueryData } from '../query-utils'
 import { readSaveTarget } from '../save-context'
 
 import { useAccountDraft } from './use-account-draft'
@@ -47,67 +50,132 @@ export interface EmoteEditor {
 }
 
 // The account's emotes and what the player is about to change of them, which outlives the section it's picked in
-export function useEmoteEditor(
-  { gameMode, isAram, isArena, isModeClear, session }: UseChampSelectResult,
-  { id, isChecking, placeId, summoner }: ChampSelectContextIds,
-): EmoteEditor {
+export function useEmoteEditor(champSelect: UseChampSelectResult, context: ChampSelectContextIds): EmoteEditor {
   const transport = useSharedLCUTransport()
-  const isOffered = isAram || isArena
-  const button = useQuery({
-    ...createLcuQueryOptions(emoteButtonDescriptor, transport),
-    enabled: Boolean(transport) && isOffered,
+  const isOffered = createMemo(() => {
+    return champSelect.isAram || champSelect.isArena
   })
-  const panel = useQuery({
-    ...createLcuQueryOptions(emotePanelDescriptor, transport),
-    enabled: Boolean(transport) && isOffered,
+  const button = useQuery(() => {
+    const currentTransport = transport()
+
+    return {
+      ...createLcuQueryOptions(emoteButtonDescriptor, currentTransport),
+      enabled: Boolean(currentTransport) && isOffered(),
+    }
   })
-  const loadout = useQuery(createLcuQueryOptions(accountLoadoutDescriptor, transport))
-  const followedLoadout = useFollowedLcu(emoteLoadoutDescriptor, isOffered, placeId)
-  const followedCatalog = useFollowedLcu(emoteCatalogDescriptor, isOffered, placeId)
-  const { forgetProblem, isSaving, problem, save } = useAccountSave(isOffered, placeId)
-  const draft = useAccountDraft<Partial<EmoteLoadout>>(id)
-  const saved = isChecking ? null : (loadout.data?.emotes ?? null)
-  const changes = saved ? readEmoteChanges(draft.value ?? {}, saved) : []
-  const isOpen = canChangeEmotes(session)
-  const target = readSaveTarget(session, summoner, gameMode)
+  const panel = useQuery(() => {
+    const currentTransport = transport()
+
+    return {
+      ...createLcuQueryOptions(emotePanelDescriptor, currentTransport),
+      enabled: Boolean(currentTransport) && isOffered(),
+    }
+  })
+  const loadout = useQuery(() => {
+    return createLcuQueryOptions(accountLoadoutDescriptor, transport())
+  })
+  const followedLoadout = useFollowedLcu(emoteLoadoutDescriptor, isOffered, () => {
+    return context.placeId
+  })
+  const followedCatalog = useFollowedLcu(emoteCatalogDescriptor, isOffered, () => {
+    return context.placeId
+  })
+  const accountSave = useAccountSave(isOffered, () => {
+    return context.placeId
+  })
+  const draft = useAccountDraft<Partial<EmoteLoadout>>(() => {
+    return context.id
+  })
+  const saved = createMemo(() => {
+    return context.isChecking ? null : (readQueryData(loadout)?.emotes ?? null)
+  })
+  const changes = createMemo(() => {
+    const currentSaved = saved()
+
+    return currentSaved ? readEmoteChanges(draft.value ?? {}, currentSaved) : []
+  })
+  const isOpen = createMemo(() => {
+    return canChangeEmotes(champSelect.session)
+  })
+  const target = createMemo(() => {
+    return readSaveTarget(champSelect.session, context.summoner, champSelect.gameMode)
+  })
+  const emotes = createMemo<EmoteLoadout | null>(() => {
+    const currentSaved = saved()
+
+    return currentSaved ? { ...currentSaved, ...draft.value } : null
+  })
+  const isEnabled = createMemo(() => {
+    return isOffered() && hasLoadout(champSelect.session) && readQueryData(button) === true && readQueryData(panel) === true
+  })
 
   return {
     decide: () => {
-      return target && loadout.data && changes.length > 0 && isOpen && isModeClear && !isSaving
-        ? { changes, loadoutId: loadout.data.id, target }
+      const currentTarget = target()
+      const currentLoadout = readQueryData(loadout)
+      const currentChanges = changes()
+
+      return currentTarget &&
+        currentLoadout &&
+        currentChanges.length > 0 &&
+        isOpen() &&
+        champSelect.isModeClear &&
+        !accountSave.isSaving
+        ? { changes: currentChanges, loadoutId: currentLoadout.id, target: currentTarget }
         : null
     },
     discard: () => {
       draft.clear()
-      forgetProblem()
+      accountSave.forgetProblem()
     },
-    emotes: saved ? { ...saved, ...draft.value } : null,
-    isChanged: changes.length > 0,
-    isEnabled: isOffered && hasLoadout(session) && button.data === true && panel.data === true,
-    isKnown: target !== null,
-    isLoading: isChecking || loadout.isFetching,
-    isModeClear,
-    isOpen,
-    isSaving,
+    get emotes() {
+      return emotes()
+    },
+    get isChanged() {
+      return changes().length > 0
+    },
+    get isEnabled() {
+      return isEnabled()
+    },
+    get isKnown() {
+      return target() !== null
+    },
+    get isLoading() {
+      return context.isChecking || loadout.isFetching
+    },
+    get isModeClear() {
+      return champSelect.isModeClear
+    },
+    get isOpen() {
+      return isOpen()
+    },
+    get isSaving() {
+      return accountSave.isSaving
+    },
     pick: (slot, itemId) => {
       draft.edit((current) => {
         return { ...current, [slot]: itemId ?? EMPTY_EMOTE_ID }
       })
 
-      forgetProblem()
+      accountSave.forgetProblem()
     },
     // It's about what's picked
-    problem: changes.length > 0 ? problem : null,
+    get problem() {
+      return changes().length > 0 ? accountSave.problem : null
+    },
     readAgain: () => {
       void loadout.refetch()
     },
     save: async (decision) => {
-      if (!followedCatalog || !followedLoadout) {
+      const currentCatalog = followedCatalog()
+      const currentLoadout = followedLoadout()
+
+      if (!currentCatalog || !currentLoadout) {
         return null
       }
 
-      const outcome = await save((tools) => {
-        return saveEmotes(decision, { catalog: followedCatalog, loadout: followedLoadout }, tools)
+      const outcome = await accountSave.save((tools) => {
+        return saveEmotes(decision, { catalog: currentCatalog, loadout: currentLoadout }, tools)
       })
 
       if (outcome === 'saved' && draft.value) {
@@ -116,6 +184,8 @@ export function useEmoteEditor(
 
       return outcome
     },
-    saved,
+    get saved() {
+      return saved()
+    },
   }
 }

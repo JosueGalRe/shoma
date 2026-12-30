@@ -1,19 +1,21 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Button } from '@shoma/ui/button'
 import { text } from '@shoma/ui/text'
 import { TextField } from '@shoma/ui/text-field'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { useLatestDdragonVersion } from '@/core/http/ddragon'
+import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
 import { useFriendStatusLine } from '@/features/social/hooks/use-social-labels'
 import { useSocialLCU } from '@/features/social/hooks/use-social-lcu'
 import { profileIconUrl, readLobbyInvite, translateGroupName } from '@/features/social/lib/friend-utils'
 import { groupFriends } from '@/features/social/lib/group-friends'
 import { getRiotId } from '@/features/social/lib/riot-id'
+import { useTranslation } from '@/i18n'
 
 import { LobbyInviteGroup } from './lobby-invite-group'
 
@@ -29,64 +31,75 @@ interface InviteDraft {
 const EMPTY_DRAFT: InviteDraft = { gameName: '', selectedIds: new Set(), tagLine: '' }
 
 // Figma "Invite" (159:21004): a Riot ID to invite by name, and the friends who can join, by group
-export function LobbyInviteSheet({
-  canInvite,
-  members,
-  onInviteFriends,
-  onInviteRiotId,
-  onOpenChange,
-  open,
-  sentInvites,
-}: LobbyInviteSheetProps) {
+export function LobbyInviteSheet(props: LobbyInviteSheetProps) {
   const { t } = useTranslation()
-  const { friends, groups } = useSocialLCU()
-  const ddragonVersion = useLatestDdragonVersion().data
+  const social = useSocialLCU()
+  const ddragonVersionQuery = useLatestDdragonVersion()
   const statusLine = useFriendStatusLine()
-  const [draft, setDraft] = useState(EMPTY_DRAFT)
-  const [wasOpen, setWasOpen] = useState(open)
 
   // Each opening starts empty; clearing on close would empty the form while it slides away
-  if (open !== wasOpen) {
-    setWasOpen(open)
+  const openCount = createMemo<number>((previous = 0) => {
+    return props.open ? previous + 1 : previous
+  })
+  const [draft, setDraft] = createSignal<InviteDraft>(() => {
+    openCount()
 
-    if (open) {
-      setDraft(EMPTY_DRAFT)
-    }
+    return EMPTY_DRAFT
+  })
+
+  const ddragonVersion = () => {
+    return readQueryData(ddragonVersionQuery)
   }
+  const riotId = createMemo(() => {
+    const current = draft()
 
-  const riotId = getRiotId(draft.gameName, draft.tagLine)
-  const invitableFriends = friends.filter((friend) => {
-    return readLobbyInvite(friend, members, sentInvites) === 'invitable'
+    return getRiotId(current.gameName, current.tagLine)
+  })
+  const invitableFriends = createMemo(() => {
+    return social.friends.filter((friend) => {
+      return readLobbyInvite(friend, props.members, props.sentInvites) === 'invitable'
+    })
   })
   // Who came in, was invited or left meanwhile is no longer picked
-  const selectedIds = new Set(
-    invitableFriends.flatMap(({ summonerId }) => {
-      return draft.selectedIds.has(summonerId) ? [summonerId] : []
-    }),
-  )
-  const friendGroups = groupFriends(invitableFriends, groups).filter((group) => {
-    return group.friends.length > 0
+  const selectedIds = createMemo(() => {
+    const picked = draft().selectedIds
+
+    return new Set(
+      invitableFriends().flatMap(({ summonerId }) => {
+        return picked.has(summonerId) ? [summonerId] : []
+      }),
+    )
+  })
+  const friendGroups = createMemo(() => {
+    return groupFriends(invitableFriends(), social.groups).filter((group) => {
+      return group.friends.length > 0
+    })
   })
 
   function toggleFriend(summonerId: SummonerId) {
-    const nextIds = new Set(selectedIds)
+    const nextIds = new Set(selectedIds())
 
     if (!nextIds.delete(summonerId)) {
       nextIds.add(summonerId)
     }
 
-    setDraft({ ...draft, selectedIds: nextIds })
+    setDraft((current) => {
+      return { ...current, selectedIds: nextIds }
+    })
   }
 
   async function handleSend() {
-    onOpenChange(false)
+    const ids = [...selectedIds()]
+    const targetRiotId = riotId()
 
-    if (selectedIds.size > 0) {
-      await onInviteFriends([...selectedIds])
+    props.onOpenChange(false)
+
+    if (ids.length > 0) {
+      await props.onInviteFriends(ids)
     }
 
-    if (riotId) {
-      await onInviteRiotId(riotId)
+    if (targetRiotId) {
+      await props.onInviteRiotId(targetRiotId)
     }
   }
 
@@ -97,7 +110,7 @@ export function LobbyInviteSheet({
       closeLabel={t('common.close')}
       footer={
         <Button
-          disabled={!canInvite || (selectedIds.size === 0 && riotId === null)}
+          disabled={!props.canInvite || (selectedIds().size === 0 && riotId() === null)}
           style={styles.send}
           onClick={() => {
             void handleSend()
@@ -106,53 +119,66 @@ export function LobbyInviteSheet({
           {t('lobby.inviteSheet.send')}
         </Button>
       }
-      open={open}
+      open={props.open}
       title={t('lobby.inviteSheet.title')}
-      onOpenChange={onOpenChange}
+      onOpenChange={props.onOpenChange}
     >
-      <div {...props(styles.content)}>
+      <div {...attrs(styles.content)}>
         <TextField
-          autoComplete="off"
+          autocomplete="off"
           label={t('lobby.inviteSheet.gameName')}
           placeholder={t('lobby.inviteSheet.gameNamePlaceholder')}
-          value={draft.gameName}
+          value={draft().gameName}
           onValueChange={(gameName) => {
-            setDraft({ ...draft, gameName })
+            setDraft((current) => {
+              return { ...current, gameName }
+            })
           }}
         />
 
         <TextField
-          autoComplete="off"
+          autocomplete="off"
           label={t('lobby.inviteSheet.tagLine')}
           placeholder="#"
-          value={draft.tagLine}
+          value={draft().tagLine}
           onValueChange={(tagLine) => {
-            setDraft({ ...draft, tagLine })
+            setDraft((current) => {
+              return { ...current, tagLine }
+            })
           }}
         />
 
-        <hr {...props(styles.divider)} />
+        <hr {...attrs(styles.divider)} />
 
-        {friendGroups.length === 0 ? <p {...props(text.body2, styles.empty)}>{t('lobby.noAvailablePlayers')}</p> : null}
+        <Show when={friendGroups().length === 0}>
+          <p {...attrs(text.body2, styles.empty)}>{t('lobby.noAvailablePlayers')}</p>
+        </Show>
 
-        {friendGroups.map((group) => {
-          return (
-            <LobbyInviteGroup
-              key={group.id}
-              friends={group.friends.map((friend) => {
+        <For each={friendGroups()}>
+          {(group) => {
+            const groupFriendsList = createMemo(() => {
+              const version = ddragonVersion()
+
+              return group.friends.map((friend) => {
                 return {
-                  iconUrl: profileIconUrl(ddragonVersion, friend.iconId),
+                  iconUrl: profileIconUrl(version, friend.iconId),
                   name: friend.name,
                   status: statusLine(friend),
                   summonerId: friend.summonerId,
                 }
-              })}
-              name={translateGroupName(group.id, t)}
-              selectedIds={selectedIds}
-              onToggle={toggleFriend}
-            />
-          )
-        })}
+              })
+            })
+
+            return (
+              <LobbyInviteGroup
+                friends={groupFriendsList()}
+                name={translateGroupName(group.id, t)}
+                selectedIds={selectedIds()}
+                onToggle={toggleFriend}
+              />
+            )
+          }}
+        </For>
       </div>
     </BottomSheet>
   )

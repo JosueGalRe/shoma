@@ -1,20 +1,30 @@
+import { For } from '@solidjs/web'
+
 import { RadioGroup } from '@shoma/ui/radio-group'
 import { create } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+
+import { useTranslation } from '@/i18n'
 
 import { ModeTile } from './mode-tile'
 
 import type { ModeStepProps } from './create-lobby-steps-types'
 
 // Figma "Select Mode": the PvP modes as a two-column grid of the client's mode icons
-export function ModeStep({ modeId, modes, onModeChange }: ModeStepProps) {
+export function ModeStep(props: ModeStepProps) {
   const { t } = useTranslation()
 
   return (
-    <RadioGroup aria-label={t('createLobby.steps.mode')} style={styles.grid} value={modeId} onValueChange={onModeChange}>
-      {modes.map((mode) => {
-        return <ModeTile key={mode.id} mode={mode} selected={mode.id === modeId} />
-      })}
+    <RadioGroup
+      aria-label={t('createLobby.steps.mode')}
+      style={styles.grid}
+      value={props.modeId}
+      onValueChange={props.onModeChange}
+    >
+      <For each={props.modes}>
+        {(mode) => {
+          return <ModeTile mode={mode} selected={mode.id === props.modeId} />
+        }}
+      </For>
     </RadioGroup>
   )
 }

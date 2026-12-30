@@ -1,3 +1,6 @@
+import { For, Show } from '@solidjs/web'
+import { createMemo } from 'solid-js'
+
 import { Avatar } from '@shoma/ui/avatar'
 import { Button } from '@shoma/ui/button'
 import { Icon } from '@shoma/ui/icon'
@@ -5,12 +8,12 @@ import { IconButton } from '@shoma/ui/icon-button'
 import { Select } from '@shoma/ui/select'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { Crown } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { useChampions } from '@/core/http/ddragon'
+import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
 import { ROLE_ICONS } from '@/features/lobby/role-icons'
+import { useTranslation } from '@/i18n'
 import { resolveChampionIcon } from '@/lib/asset-resolver'
 
 import type { CustomLobbyTeamProps } from './lobby-screen-types'
@@ -20,121 +23,164 @@ const LANES = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
 
 // Figma custom lobby "Players": a team's seats, its players and bots first and the rest Empty, a line between each.
 // The first empty seat holds JOIN and ADD BOT
-export function CustomLobbyTeam({
-  actionsDisabled,
-  members,
-  number,
-  onAddBot,
-  onJoin,
-  onPickPosition,
-  onRemoveBot,
-  seats,
-  size,
-}: CustomLobbyTeamProps) {
+export function CustomLobbyTeam(props: CustomLobbyTeamProps) {
   const { t } = useTranslation()
-  const champions = useChampions().data ?? []
-  const laneOptions = LANES.map((lane) => {
-    return { icon: ROLE_ICONS[lane], label: t(`lobby.roles.${lane.toLowerCase()}`), value: lane }
+  const championsQuery = useChampions()
+  const champions = createMemo(() => {
+    return readQueryData(championsQuery) ?? []
+  })
+  const laneOptions = createMemo(() => {
+    return LANES.map((lane) => {
+      return { icon: ROLE_ICONS[lane], label: t(`lobby.roles.${lane.toLowerCase()}`), value: lane }
+    })
+  })
+  const seatIndices = createMemo(() => {
+    return Array.from({ length: Math.max(props.size, props.seats.length) }, (_, index) => {
+      return index
+    })
   })
 
-  function renderSeat(seat: CustomLobbySeat) {
-    if (seat.botChampionId !== null) {
-      const { botChampionId } = seat
-      const name =
-        champions.find(({ id }) => {
-          return id === botChampionId
-        })?.name ?? seat.name
+  function renderBotSeat(seat: () => CustomLobbySeat) {
+    const name = () => {
+      const { botChampionId } = seat()
 
       return (
-        <div {...props(styles.seat)}>
-          <Avatar image={resolveChampionIcon(botChampionId, champions)} name={name} size="small" style={styles.avatar} />
-
-          <span {...props(text.body1, styles.name)}>{name}</span>
-
-          {onRemoveBot && seat.botKey ? (
-            <IconButton
-              aria-label={t('custom.removeBot', { name })}
-              disabled={actionsDisabled}
-              onClick={() => {
-                onRemoveBot(seat)
-              }}
-            >
-              <Icon name="close" />
-            </IconButton>
-          ) : null}
-        </div>
+        champions().find(({ id }) => {
+          return id === botChampionId
+        })?.name ?? seat().name
       )
     }
+    const image = () => {
+      const { botChampionId } = seat()
 
-    const member = members.find(({ summonerId }) => {
-      return summonerId === seat.summonerId
-    })
-    // As in the lobby, the game name without the #tag
-    const name = (member?.displayName ?? seat.name).split('#', 1)[0] ?? ''
-    const lane = LANES.find((candidate) => {
-      return candidate === seat.position
-    })
+      return botChampionId === null ? undefined : resolveChampionIcon(botChampionId, champions())
+    }
 
     return (
-      <div {...props(styles.seat)}>
-        <Avatar image={member?.iconUrl ?? undefined} name={name} size="small" style={styles.avatar} />
+      <div {...attrs(styles.seat)}>
+        <Avatar image={image()} name={name()} size="small" style={styles.avatar} />
 
-        {member?.isLeader ? <Crown aria-hidden {...props(styles.crown)} /> : null}
+        <span {...attrs(text.body1, styles.name)}>{name()}</span>
 
-        <span {...props(text.body1, styles.name)}>{name}</span>
+        <Show when={props.onRemoveBot && seat().botKey}>
+          <IconButton
+            aria-label={t('custom.removeBot', { name: name() })}
+            disabled={props.actionsDisabled}
+            onClick={() => {
+              props.onRemoveBot?.(seat())
+            }}
+          >
+            <Icon name="close" />
+          </IconButton>
+        </Show>
+      </div>
+    )
+  }
 
-        {member?.isLocalMember && onPickPosition ? (
+  function renderHumanSeat(seat: () => CustomLobbySeat) {
+    const member = () => {
+      const { summonerId } = seat()
+
+      return props.members.find((candidate) => {
+        return candidate.summonerId === summonerId
+      })
+    }
+    // As in the lobby, the game name without the #tag
+    const name = () => {
+      return (member()?.displayName ?? seat().name).split('#', 1)[0] ?? ''
+    }
+    const lane = () => {
+      const { position } = seat()
+
+      return LANES.find((candidate) => {
+        return candidate === position
+      })
+    }
+
+    return (
+      <div {...attrs(styles.seat)}>
+        <Avatar image={member()?.iconUrl ?? undefined} name={name()} size="small" style={styles.avatar} />
+
+        <Show when={member()?.isLeader}>
+          <Icon name="crown" size={14} style={styles.crown} />
+        </Show>
+
+        <span {...attrs(text.body1, styles.name)}>{name()}</span>
+
+        <Show when={member()?.isLocalMember && props.onPickPosition}>
           <Select
             iconOnly
             aria-label={t('custom.position')}
-            options={laneOptions}
-            value={lane ?? null}
-            onValueChange={onPickPosition}
+            options={laneOptions()}
+            value={lane() ?? null}
+            onValueChange={(value) => {
+              props.onPickPosition?.(value)
+            }}
           />
-        ) : null}
+        </Show>
       </div>
     )
   }
 
   return (
-    <section {...props(styles.team)}>
-      <h2 {...props(text.body1, styles.title)}>{t('custom.team', { number })}</h2>
+    <section {...attrs(styles.team)}>
+      <h2 {...attrs(text.body1, styles.title)}>{t('custom.team', { number: props.number })}</h2>
 
-      <ul {...props(styles.seats)}>
-        {Array.from({ length: Math.max(size, seats.length) }, (_, index) => {
-          const seat = seats.at(index)
+      <ul {...attrs(styles.seats)}>
+        <For each={seatIndices()}>
+          {(index) => {
+            return (
+              <li {...attrs(index > 0 && styles.divided)}>
+                <Show
+                  when={props.seats.at(index)}
+                  fallback={
+                    <div {...attrs(styles.seat)}>
+                      <span {...attrs(text.body1, styles.name)}>{t('custom.empty')}</span>
 
-          return (
-            <li
-              key={seat ? `${seat.summonerId ?? ''}${seat.botKey?.uuid ?? seat.botChampionId ?? ''}` : `empty-${index}`}
-              {...props(index > 0 && styles.divided)}
-            >
-              {seat ? (
-                renderSeat(seat)
-              ) : (
-                <div {...props(styles.seat)}>
-                  <span {...props(text.body1, styles.name)}>{t('custom.empty')}</span>
+                      <Show when={index === props.seats.length}>
+                        <div {...attrs(styles.actions)}>
+                          <Show when={props.onJoin}>
+                            <Button
+                              disabled={props.actionsDisabled}
+                              size="medium"
+                              variant="tertiary"
+                              onClick={() => {
+                                props.onJoin?.()
+                              }}
+                            >
+                              {t('custom.join')}
+                            </Button>
+                          </Show>
 
-                  {index === seats.length ? (
-                    <div {...props(styles.actions)}>
-                      {onJoin ? (
-                        <Button disabled={actionsDisabled} size="medium" variant="tertiary" onClick={onJoin}>
-                          {t('custom.join')}
-                        </Button>
-                      ) : null}
-
-                      {onAddBot ? (
-                        <Button disabled={actionsDisabled} size="medium" variant="tertiary" onClick={onAddBot}>
-                          {t('custom.addBot')}
-                        </Button>
-                      ) : null}
+                          <Show when={props.onAddBot}>
+                            <Button
+                              disabled={props.actionsDisabled}
+                              size="medium"
+                              variant="tertiary"
+                              onClick={() => {
+                                props.onAddBot?.()
+                              }}
+                            >
+                              {t('custom.addBot')}
+                            </Button>
+                          </Show>
+                        </div>
+                      </Show>
                     </div>
-                  ) : null}
-                </div>
-              )}
-            </li>
-          )
-        })}
+                  }
+                >
+                  {(seat) => {
+                    return (
+                      <Show fallback={renderHumanSeat(seat)} when={seat().botChampionId !== null}>
+                        {renderBotSeat(seat)}
+                      </Show>
+                    )
+                  }}
+                </Show>
+              </li>
+            )
+          }}
+        </For>
       </ul>
     </section>
   )
@@ -152,10 +198,6 @@ const styles = create({
   },
   crown: {
     color: color.leader,
-    fill: 'currentColor',
-    flexShrink: 0,
-    height: 14,
-    width: 14,
   },
   // Figma: a line 8px under the seat above
   divided: {

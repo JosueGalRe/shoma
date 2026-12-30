@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react'
+import type { JSX } from '@solidjs/web'
 
 export interface AppShellProps {
-  children: ReactNode
+  children: JSX.Element
   // Room for Social's panel beside the screens, in a wide window once connected
   wide?: boolean
 }

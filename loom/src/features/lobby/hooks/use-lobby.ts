@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
 
 import { LcuHttpMethod, type LcuLobbyPositionPreferencesBody, LcuPaths } from '@shoma/protocol-contract'
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/solid-query'
 
 import { profileIconQueryOptions, useLatestDdragonVersion } from '@/core/http/ddragon'
 import {
@@ -47,6 +47,7 @@ import {
   LobbyActionError,
   type LobbyGoal,
   parseCurrentSummonerPayload,
+  readQueryData,
   readSummonerId,
   useLobbyActionErrors,
   useLobbyGracePeriod,
@@ -57,6 +58,9 @@ import type { GameQueue } from '@/core/lcu/parsers/game-queues'
 import type { SummonerId as SummonerIdType } from '@/core/types/branded'
 
 export type { LobbyActions, UseLobbyResult } from './use-lobby-support'
+
+const parsedInvitesDescriptor = { ...invitesDescriptor, parse: parseLobbyInvites }
+const parsedSentInvitesDescriptor = { ...sentInvitesDescriptor, parse: parseLobbySentInvites }
 
 // What the view model takes from the lobby, and from its queue where the lobby doesn't say
 function readLobbyInputs(lobby: LobbySession | null, queues: GameQueue[]) {
@@ -72,28 +76,50 @@ function readLobbyInputs(lobby: LobbySession | null, queues: GameQueue[]) {
   }
 }
 
+function assertSameQueue(lobbies: LobbySession[], askedQueueId: number | null): void {
+  if (
+    lobbies.some(({ queueId }) => {
+      return queueId !== askedQueueId
+    })
+  ) {
+    throw new Error('The lobby is for another queue')
+  }
+}
+
 export function useLobby(): UseLobbyResult {
   // Actions can overlap: one that ends leaves the others on their way
-  const [pendingActions, setPendingActions] = useState(0)
+  const [pendingActions, setPendingActions] = createSignal(0)
   const { state: clientState } = useSharedRelayClient()
   const transport = useSharedLCUTransport()
-  const isConnected = clientState === RelayClientState.CONNECTED
+  const isConnected = createMemo(() => {
+    return clientState() === RelayClientState.CONNECTED
+  })
   const queryClient = useQueryClient()
-  const currentSummonerQuery = useQuery(createLcuQueryOptions(currentSummonerDescriptor, transport))
-  const parsedInvitesDescriptor = useMemo(() => {
-    return { ...invitesDescriptor, parse: parseLobbyInvites }
-  }, [])
-  const parsedSentInvitesDescriptor = useMemo(() => {
-    return { ...sentInvitesDescriptor, parse: parseLobbySentInvites }
-  }, [])
-  const lobbyQuery = useQuery(createLcuQueryOptions(lobbySessionDescriptor, transport))
-  const gameflowQuery = useQuery(createLcuQueryOptions(gameflowPhaseDescriptor, transport))
-  const queueQuery = useQuery(createLcuQueryOptions(queueDescriptor, transport))
-  const gameQueuesOptions = createLcuQueryOptions(gameQueuesDescriptor, transport)
+  const currentSummonerQuery = useQuery(() => {
+    return createLcuQueryOptions(currentSummonerDescriptor, transport())
+  })
+  const lobbyQuery = useQuery(() => {
+    return createLcuQueryOptions(lobbySessionDescriptor, transport())
+  })
+  const gameflowQuery = useQuery(() => {
+    return createLcuQueryOptions(gameflowPhaseDescriptor, transport())
+  })
+  const queueQuery = useQuery(() => {
+    return createLcuQueryOptions(queueDescriptor, transport())
+  })
+  const gameQueuesOptions = createMemo(() => {
+    return createLcuQueryOptions(gameQueuesDescriptor, transport())
+  })
   const gameQueuesQuery = useQuery(gameQueuesOptions)
-  const queueSearchQuery = useQuery(createLcuQueryOptions(queueSearchDescriptor, transport))
-  const invitesQuery = useQuery(createLcuQueryOptions(parsedInvitesDescriptor, transport))
-  const sentInvitesQuery = useQuery(createLcuQueryOptions(parsedSentInvitesDescriptor, transport))
+  const queueSearchQuery = useQuery(() => {
+    return createLcuQueryOptions(queueSearchDescriptor, transport())
+  })
+  const invitesQuery = useQuery(() => {
+    return createLcuQueryOptions(parsedInvitesDescriptor, transport())
+  })
+  const sentInvitesQuery = useQuery(() => {
+    return createLcuQueryOptions(parsedSentInvitesDescriptor, transport())
+  })
 
   useLcuObserverSync(lobbySessionDescriptor, transport)
   useLcuObserverSync(gameflowPhaseDescriptor, transport)
@@ -113,102 +139,126 @@ export function useLobby(): UseLobbyResult {
   const changeRoleMutation = useChangeRole()
   const setPartyTypeMutation = useSetPartyType()
   const deleteLobbyMutation = useDeleteLobby()
-  const setRolePreferencesMutation = useMutation({
-    mutationFn: async (preferences: LobbyRolePreferences) => {
-      if (!transport) {
-        throw new Error('No transport')
-      }
+  const setRolePreferencesMutation = useMutation<void, Error, LobbyRolePreferences>(() => {
+    return {
+      mutationFn: async (preferences: LobbyRolePreferences) => {
+        const currentTransport = transport()
 
-      await transport.request(LcuPaths.lobby.localMemberPositionPreferences, LcuHttpMethod.PUT, {
-        fifthPreference: preferences.fifth,
-        firstPreference: preferences.first,
-        fourthPreference: preferences.fourth,
-        secondPreference: preferences.second,
-        thirdPreference: preferences.third,
-      })
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['lcu', 'lobby'] })
-    },
+        if (!currentTransport) {
+          throw new Error('No transport')
+        }
+
+        await currentTransport.request(LcuPaths.lobby.localMemberPositionPreferences, LcuHttpMethod.PUT, {
+          fifthPreference: preferences.fifth,
+          firstPreference: preferences.first,
+          fourthPreference: preferences.fourth,
+          secondPreference: preferences.second,
+          thirdPreference: preferences.third,
+        })
+      },
+      onSuccess: () => {
+        void queryClient.invalidateQueries({ queryKey: ['lcu', 'lobby'] })
+      },
+    }
   })
-  const isPromotingRef = useRef(false)
-  const isKickingRef = useRef(false)
-  const isChangingRoleRef = useRef(false)
-  const isSettingPartyTypeRef = useRef(false)
+
+  let isPromoting = false
+  let isKicking = false
+  let isChangingRole = false
+  let isSettingPartyType = false
+
   const ddragonVersion = useLatestDdragonVersion()
-  const gameflowPhase = gameflowQuery.data ?? null
-  const queueStatus = queueQuery.data ?? emptyLobbyQueueStatus
-  const partyId = lobbyQuery.data?.partyId ?? null
-  const isReady =
-    lobbyQuery.data?.members.some((member) => {
-      return member.isLocalMember && member.isQuickPlayReady
-    }) ?? false
-  const actionErrors = useLobbyActionErrors(`${partyId}:${lobbyQuery.data?.queueId}`, {
-    isReady,
-    isSearching: queueStatus.isSearching,
+  const lobbyData = createMemo(() => {
+    return readQueryData(lobbyQuery) ?? null
   })
-  const isLobbyGracePeriodActive = useLobbyGracePeriod(queueStatus.isSearching)
-  const lobbyMembers = lobbyQuery.data?.members ?? null
-  const stickyMembers = useStickyLobbyStore((state) => {
-    return state.stickyMembers
+  const gameflowPhase = createMemo(() => {
+    return readQueryData(gameflowQuery) ?? null
   })
-  const stickyMode = useStickyLobbyStore((state) => {
-    return state.stickyMode
+  const queueStatus = createMemo(() => {
+    return readQueryData(queueQuery) ?? emptyLobbyQueueStatus
   })
-  const lobbyCreationTime = useStickyLobbyStore((state) => {
-    return state.lobbyCreationTime
+  const partyId = createMemo(() => {
+    return lobbyData()?.partyId ?? null
   })
-  const syncStickyLobby = useStickyLobbyStore((state) => {
-    return state.syncStickyLobby
+  const isReady = createMemo(() => {
+    return (
+      lobbyData()?.members.some((member) => {
+        return member.isLocalMember && member.isQuickPlayReady
+      }) ?? false
+    )
   })
-  const clearStickyLobby = useStickyLobbyStore((state) => {
-    return state.clearStickyLobby
+  const actionErrors = useLobbyActionErrors(
+    () => {
+      return `${partyId()}:${lobbyData()?.queueId}`
+    },
+    () => {
+      return {
+        isReady: isReady(),
+        isSearching: queueStatus().isSearching,
+      }
+    },
+  )
+  const isLobbyGracePeriodActive = useLobbyGracePeriod(() => {
+    return queueStatus().isSearching
   })
-  const lookupMembers = lobbyMembers ?? stickyMembers
-  const summonerIds = useMemo(() => {
+  const lobbyMembers = createMemo(() => {
+    return lobbyData()?.members ?? null
+  })
+  const stickyLobby = useStickyLobbyStore()
+  const lookupMembers = createMemo(() => {
+    return lobbyMembers() ?? stickyLobby.stickyMembers
+  })
+  const summonerIds = createMemo(() => {
     return [
       ...new Set(
-        lookupMembers.map((member) => {
+        lookupMembers().map((member) => {
           return member.summonerId
         }),
       ),
     ].toSorted((left, right) => {
       return left - right
     })
-  }, [lookupMembers])
-  const summonersQuery = useQuery({
-    enabled: Boolean(transport && isConnected && summonerIds.length > 0),
-    queryFn: async () => {
-      if (!transport) {
-        throw new Error('No transport')
-      }
-
-      const entries = await Promise.all(
-        summonerIds.map(async (summonerId): Promise<[SummonerIdType, CurrentSummonerPayload | null]> => {
-          try {
-            const result = await transport.request(LcuPaths.summoner.summoner(summonerId))
-
-            return [summonerId, parseCurrentSummonerPayload(result?.content)]
-          } catch {
-            return [summonerId, null]
-          }
-        }),
-      )
-
-      return Object.fromEntries(
-        entries.filter((entry): entry is [SummonerIdType, CurrentSummonerPayload] => {
-          return entry[1] !== null
-        }),
-      )
-    },
-    queryKey: ['lcu', 'lobby', 'summoners', summonerIds] as const,
-    staleTime: Infinity,
   })
-  const profileIconIds = useMemo(() => {
+  const summonersQuery = useQuery(() => {
+    return {
+      enabled: Boolean(transport() && isConnected() && summonerIds().length > 0),
+      queryFn: async () => {
+        const currentTransport = transport()
+        const ids = summonerIds()
+
+        if (!currentTransport) {
+          throw new Error('No transport')
+        }
+
+        const entries = await Promise.all(
+          ids.map(async (summonerId): Promise<[SummonerIdType, CurrentSummonerPayload | null]> => {
+            try {
+              const result = await currentTransport.request(LcuPaths.summoner.summoner(summonerId))
+
+              return [summonerId, parseCurrentSummonerPayload(result?.content)]
+            } catch {
+              return [summonerId, null]
+            }
+          }),
+        )
+
+        return Object.fromEntries(
+          entries.filter((entry): entry is [SummonerIdType, CurrentSummonerPayload] => {
+            return entry[1] !== null
+          }),
+        )
+      },
+      queryKey: ['lcu', 'lobby', 'summoners', summonerIds()] as const,
+      staleTime: Infinity,
+    }
+  })
+  const profileIconIds = createMemo(() => {
+    const summoners = readQueryData(summonersQuery)
+
     return [
       ...new Set(
-        lookupMembers.flatMap((member) => {
-          const summoner = summonersQuery.data?.[member.summonerId] ?? null
+        lookupMembers().flatMap((member) => {
+          const summoner = summoners?.[member.summonerId] ?? null
           const profileIconId = member.profileIconId ?? summoner?.profileIconId ?? null
 
           return profileIconId === null || profileIconId < 0 ? [] : [profileIconId]
@@ -217,102 +267,96 @@ export function useLobby(): UseLobbyResult {
     ].toSorted((left, right) => {
       return left - right
     })
-  }, [lookupMembers, summonersQuery.data])
-  const profileIconQueries = useQueries({
-    queries: profileIconIds.map((iconId) => {
-      return {
-        ...profileIconQueryOptions(ddragonVersion.data ?? '', iconId),
-        enabled: ddragonVersion.isSuccess,
-      }
-    }),
   })
-  const iconUrls = useMemo(() => {
+  const profileIconQueries = useQueries(() => {
+    const version = ddragonVersion.isSuccess ? (ddragonVersion.data ?? '') : ''
+
+    return {
+      queries: profileIconIds().map((iconId) => {
+        return {
+          ...profileIconQueryOptions(version, iconId),
+          enabled: ddragonVersion.isSuccess,
+        }
+      }),
+    }
+  })
+  const iconUrls = createMemo(() => {
     const nextIconUrls: Record<number, string | null> = {}
 
-    profileIconIds.forEach((iconId, index) => {
-      nextIconUrls[iconId] = profileIconQueries[index]?.data ?? null
+    profileIconIds().forEach((iconId, index) => {
+      const query = profileIconQueries[index]
+
+      nextIconUrls[iconId] = query ? (readQueryData(query) ?? null) : null
     })
 
     return nextIconUrls
-  }, [profileIconIds, profileIconQueries])
+  })
 
-  useEffect(() => {
-    if (gameflowPhase === 'None' || gameflowPhase === 'ChampSelect' || gameflowPhase === 'InProgress') {
-      if (stickyMembers.length > 0 || lobbyCreationTime !== null || stickyMode !== 'normal-draft') {
-        clearStickyLobby()
+  createEffect(
+    () => {
+      return {
+        creationTime: stickyLobby.lobbyCreationTime,
+        graceActive: isLobbyGracePeriodActive(),
+        liveMode: lobbyData()?.mode,
+        members: lobbyMembers(),
+        phase: gameflowPhase(),
+        searching: queueStatus().isSearching,
+        stickyMembers: stickyLobby.stickyMembers,
+        stickyMode: stickyLobby.stickyMode,
+      }
+    },
+    ({ creationTime, graceActive, liveMode, members, phase, searching, stickyMembers, stickyMode }) => {
+      if (phase === 'None' || phase === 'ChampSelect' || phase === 'InProgress') {
+        if (stickyMembers.length > 0 || creationTime !== null || stickyMode !== 'normal-draft') {
+          stickyLobby.clearStickyLobby()
+        }
+
+        return
       }
 
-      return
-    }
+      const hasActiveLobby = Boolean(members?.length) || searching || graceActive
+      const nextLobbyCreationTime = hasActiveLobby ? (creationTime ?? Date.now()) : null
+      const nextStickyMembers = members?.length ? members : stickyMembers
+      const nextStickyMode = members?.length && liveMode ? liveMode : stickyMode
 
-    const hasActiveLobby = Boolean(lobbyMembers?.length) || queueStatus.isSearching || isLobbyGracePeriodActive
-    const nextLobbyCreationTime = hasActiveLobby ? (lobbyCreationTime ?? Date.now()) : null
-    const nextStickyMembers = lobbyMembers?.length ? lobbyMembers : stickyMembers
-    const nextStickyMode = lobbyMembers?.length && lobbyQuery.data?.mode ? lobbyQuery.data.mode : stickyMode
+      if (nextLobbyCreationTime !== creationTime || nextStickyMembers !== stickyMembers || nextStickyMode !== stickyMode) {
+        stickyLobby.syncStickyLobby({
+          lobbyCreationTime: nextLobbyCreationTime,
+          stickyMembers: nextStickyMembers,
+          stickyMode: nextStickyMode,
+        })
+      }
+    },
+  )
 
-    if (nextLobbyCreationTime !== lobbyCreationTime || nextStickyMembers !== stickyMembers || nextStickyMode !== stickyMode) {
-      syncStickyLobby({
-        lobbyCreationTime: nextLobbyCreationTime,
-        stickyMembers: nextStickyMembers,
-        stickyMode: nextStickyMode,
-      })
-    }
-  }, [
-    clearStickyLobby,
-    gameflowPhase,
-    isLobbyGracePeriodActive,
-    lobbyCreationTime,
-    lobbyMembers,
-    lobbyQuery.data?.mode,
-    queueStatus.isSearching,
-    stickyMembers,
-    stickyMode,
-    syncStickyLobby,
-  ])
+  const lobbyInputs = createMemo(() => {
+    return readLobbyInputs(lobbyData(), readQueryData(gameQueuesQuery) ?? [])
+  })
 
-  const lobbyInputs = useMemo(() => {
-    return readLobbyInputs(lobbyQuery.data ?? null, gameQueuesQuery.data ?? [])
-  }, [gameQueuesQuery.data, lobbyQuery.data])
-
-  const viewModelInputs = useMemo<LobbyViewModelInputs>(() => {
+  const viewModelInputs = createMemo<LobbyViewModelInputs>(() => {
     return {
-      ...lobbyInputs,
-      currentSummoner: parseCurrentSummonerPayload(currentSummonerQuery.data),
-      dodgePenalty: readDodgePenalty(queueSearchQuery.data ?? null),
-      gameflowPhase,
-      iconUrls,
-      invites: invitesQuery.data ?? null,
-      isConnected,
-      isLobbyGracePeriodActive,
-      lobbyCreationTime,
-      queueStatus,
-      sentInvites: sentInvitesQuery.data ?? null,
-      stickyMembers,
-      stickyMode,
-      summonersById: summonersQuery.data ?? {},
+      ...lobbyInputs(),
+      currentSummoner: parseCurrentSummonerPayload(readQueryData(currentSummonerQuery)),
+      dodgePenalty: readDodgePenalty(readQueryData(queueSearchQuery) ?? null),
+      gameflowPhase: gameflowPhase(),
+      iconUrls: iconUrls(),
+      invites: readQueryData(invitesQuery) ?? null,
+      isConnected: isConnected(),
+      isLobbyGracePeriodActive: isLobbyGracePeriodActive(),
+      lobbyCreationTime: stickyLobby.lobbyCreationTime,
+      queueStatus: queueStatus(),
+      sentInvites: readQueryData(sentInvitesQuery) ?? null,
+      stickyMembers: stickyLobby.stickyMembers,
+      stickyMode: stickyLobby.stickyMode,
+      summonersById: readQueryData(summonersQuery) ?? {},
     }
-  }, [
-    currentSummonerQuery.data,
-    gameflowPhase,
-    iconUrls,
-    invitesQuery.data,
-    isConnected,
-    isLobbyGracePeriodActive,
-    lobbyCreationTime,
-    lobbyInputs,
-    queueSearchQuery.data,
-    queueStatus,
-    sentInvitesQuery.data,
-    stickyMembers,
-    stickyMode,
-    summonersQuery.data,
-  ])
-  const viewModel = useMemo(() => {
-    return createLobbyViewModel(viewModelInputs)
-  }, [viewModelInputs])
+  })
+  const viewModel = createMemo(() => {
+    return createLobbyViewModel(viewModelInputs())
+  })
 
   async function sendAction(errorKey: string, action: () => Promise<unknown>, goal: LobbyGoal = {}): Promise<boolean> {
-    if (!transport || !isConnected) {
+    if (!transport() || !isConnected()) {
       actionErrors.report('lobby.errors.clientNotConnected')
 
       return false
@@ -340,35 +384,25 @@ export function useLobby(): UseLobbyResult {
     }
   }
 
-  const asked = lobbyQuery.data ?? null
-
   function writeToSameLobby(write: (lobbies: LobbySession[]) => Promise<unknown>): Promise<void> {
-    return writeToLobby({ asked, queryClient, transport }, write)
-  }
-
-  function assertSameQueue(lobbies: LobbySession[]): void {
-    if (
-      lobbies.some(({ queueId }) => {
-        return queueId !== asked?.queueId
-      })
-    ) {
-      throw new Error('The lobby is for another queue')
-    }
+    return writeToLobby({ asked: untrack(lobbyData), queryClient, transport: untrack(transport) }, write)
   }
 
   // The leader's ready takes a while: whether they may still find the match, by all the client has said
-  function assertCanSearch(lobbies: LobbySession[], search: LiveLcu<QueueSearchState>): void {
-    assertSameQueue(lobbies)
+  function assertCanSearch(lobbies: LobbySession[], search: LiveLcu<QueueSearchState>, askedQueueId: number | null): void {
+    assertSameQueue(lobbies, askedQueueId)
 
     // One that started meanwhile, even if it's over: someone called it off
     const hasSearched = search.said.some((state) => {
       return isSearchState(state?.searchState)
     })
     const dodgePenalty = Math.max(...search.said.map(readDodgePenalty))
+    const baseInputs = untrack(viewModelInputs)
+    const queuesKey = untrack(gameQueuesOptions).queryKey
     const canSearch = lobbies.every((lobby) => {
       const current = createLobbyViewModel({
-        ...viewModelInputs,
-        ...readLobbyInputs(lobby, queryClient.getQueryData(gameQueuesOptions.queryKey) ?? []),
+        ...baseInputs,
+        ...readLobbyInputs(lobby, queryClient.getQueryData(queuesKey) ?? []),
         dodgePenalty,
         stickyMembers: [],
       })
@@ -382,118 +416,117 @@ export function useLobby(): UseLobbyResult {
   }
 
   async function readyAndSearch(): Promise<void> {
-    const search = watchLcu(queueSearchDescriptor, transport)
+    const asked = lobbyData()
+    const currentTransport = transport()
+    const search = watchLcu(queueSearchDescriptor, currentTransport)
 
     try {
       try {
-        await readyMutation.mutateAsync(true)
+        await readyMutation.mutate(true)
       } catch {
         throw new LobbyActionError('lobby.errors.readyFailed')
       }
 
       await search.refresh()
 
-      await writeToSameLobby(async (lobbies) => {
-        assertCanSearch(lobbies, search)
-        await joinQueueMutation.mutateAsync()
+      await writeToLobby({ asked, queryClient, transport: currentTransport }, async (lobbies) => {
+        assertCanSearch(lobbies, search, asked?.queueId ?? null)
+        await joinQueueMutation.mutate()
       })
     } finally {
       search.stop()
     }
   }
 
-  const handlePromote = useCallback(
-    async (summonerId: SummonerIdType) => {
-      if (isPromotingRef.current) {
-        return Promise.resolve()
-      }
+  async function handlePromote(summonerId: SummonerIdType) {
+    if (isPromoting) {
+      return Promise.resolve()
+    }
 
-      isPromotingRef.current = true
+    isPromoting = true
 
-      try {
-        return await promotePlayerMutation.mutateAsync(summonerId)
-      } finally {
-        isPromotingRef.current = false
-      }
-    },
-    [promotePlayerMutation],
-  )
-  const handleKick = useCallback(
-    async (summonerId: SummonerIdType) => {
-      if (isKickingRef.current) {
-        return Promise.resolve()
-      }
+    try {
+      return await promotePlayerMutation.mutate(summonerId)
+    } finally {
+      isPromoting = false
+    }
+  }
 
-      isKickingRef.current = true
+  async function handleKick(summonerId: SummonerIdType) {
+    if (isKicking) {
+      return Promise.resolve()
+    }
 
-      try {
-        return await kickPlayerMutation.mutateAsync(summonerId)
-      } finally {
-        isKickingRef.current = false
-      }
-    },
-    [kickPlayerMutation],
-  )
-  const handleChangeRole = useCallback(
-    async (body: LcuLobbyPositionPreferencesBody) => {
-      if (isChangingRoleRef.current) {
-        return Promise.resolve()
-      }
+    isKicking = true
 
-      isChangingRoleRef.current = true
+    try {
+      return await kickPlayerMutation.mutate(summonerId)
+    } finally {
+      isKicking = false
+    }
+  }
 
-      try {
-        return await changeRoleMutation.mutateAsync(body)
-      } finally {
-        isChangingRoleRef.current = false
-      }
-    },
-    [changeRoleMutation],
-  )
-  const handleSetPartyType = useCallback(
-    async (nextPartyType: string) => {
-      if (isSettingPartyTypeRef.current) {
-        return Promise.resolve()
-      }
+  async function handleChangeRole(body: LcuLobbyPositionPreferencesBody) {
+    if (isChangingRole) {
+      return Promise.resolve()
+    }
 
-      isSettingPartyTypeRef.current = true
+    isChangingRole = true
 
-      try {
-        return await setPartyTypeMutation.mutateAsync(nextPartyType)
-      } finally {
-        isSettingPartyTypeRef.current = false
-      }
-    },
-    [setPartyTypeMutation],
-  )
+    try {
+      return await changeRoleMutation.mutate(body)
+    } finally {
+      isChangingRole = false
+    }
+  }
+
+  async function handleSetPartyType(nextPartyType: string) {
+    if (isSettingPartyType) {
+      return Promise.resolve()
+    }
+
+    isSettingPartyType = true
+
+    try {
+      return await setPartyTypeMutation.mutate(nextPartyType)
+    } finally {
+      isSettingPartyType = false
+    }
+  }
 
   return {
-    actionError: actionErrors.errorKey,
+    get actionError() {
+      return actionErrors.errorKey
+    },
     actions: {
       cancelReady: () => {
+        const askedQueueId = lobbyData()?.queueId ?? null
+
         return sendAction(
           'lobby.errors.cancelReadyFailed',
           () => {
             return writeToSameLobby(async (lobbies) => {
-              assertSameQueue(lobbies)
-              await readyMutation.mutateAsync(false)
+              assertSameQueue(lobbies, askedQueueId)
+              await readyMutation.mutate(false)
             })
           },
           { isReady: false },
         )
       },
       changeRole: async (slot, role) => {
+        const currentRoles = viewModel().rolePreferences
+
         await sendAction('lobby.errors.changeRoleFailed', () => {
           return handleChangeRole({
-            firstPreference: slot === 'first' ? role : viewModel.rolePreferences.first,
-            secondPreference: slot === 'second' ? role : viewModel.rolePreferences.second,
+            firstPreference: slot === 'first' ? role : currentRoles.first,
+            secondPreference: slot === 'second' ? role : currentRoles.second,
           })
         })
       },
       deleteLobby: () => {
         return sendAction('lobby.errors.deleteLobbyFailed', () => {
           return writeToSameLobby(() => {
-            return deleteLobbyMutation.mutateAsync()
+            return deleteLobbyMutation.mutate()
           })
         })
       },
@@ -506,32 +539,38 @@ export function useLobby(): UseLobbyResult {
           return
         }
 
-        if (!viewModel.canInvite) {
+        if (!viewModel().canInvite) {
           actionErrors.report('lobby.errors.noInvitePermission')
 
           return
         }
 
+        const asked = lobbyData()
+
         await sendAction('lobby.errors.invitePlayerFailed', async () => {
-          if (!transport) {
+          const currentTransport = transport()
+
+          if (!currentTransport) {
             throw new Error('No transport')
           }
 
-          const lookup = await transport.request(LcuPaths.summoner.summonersByName(normalizedName))
+          const lookup = await currentTransport.request(LcuPaths.summoner.summonersByName(normalizedName))
           const summonerId = readSummonerId(lookup?.content)
 
           if (lookup?.status !== 200 || summonerId === null) {
             throw new LobbyActionError('lobby.errors.summonerNotFound')
           }
 
-          await inviteMutation.mutateAsync({ lobby: asked, summonerId })
+          await inviteMutation.mutate({ lobby: asked, summonerId })
         })
       },
       invitePlayersById: async (inviteeIds) => {
+        const asked = lobbyData()
+
         await sendAction('lobby.errors.invitePlayerFailed', async () => {
           for (const inviteeId of inviteeIds) {
             // One at a time: each checks who the client has by then
-            await inviteMutation.mutateAsync({ lobby: asked, summonerId: inviteeId })
+            await inviteMutation.mutate({ lobby: asked, summonerId: inviteeId })
           }
         })
       },
@@ -539,13 +578,13 @@ export function useLobby(): UseLobbyResult {
         return sendAction(
           'lobby.errors.joinQueueFailed',
           () => {
-            return joinQueueMutation.mutateAsync()
+            return joinQueueMutation.mutate()
           },
           { isSearching: true },
         )
       },
       kickPlayer: (member) => {
-        return !viewModel.isOwner
+        return !viewModel().isOwner
           ? (actionErrors.report('lobby.errors.onlyOwnerCanKick'), Promise.resolve(false))
           : sendAction('lobby.errors.kickPlayerFailed', () => {
               return handleKick(member.summonerId)
@@ -555,24 +594,24 @@ export function useLobby(): UseLobbyResult {
         return sendAction(
           'lobby.errors.leaveQueueFailed',
           () => {
-            return leaveQueueMutation.mutateAsync()
+            return leaveQueueMutation.mutate()
           },
           { isSearching: false },
         )
       },
       promotePlayer: (member) => {
-        return !viewModel.isOwner
+        return !viewModel().isOwner
           ? (actionErrors.report('lobby.errors.onlyOwnerCanPromote'), Promise.resolve(false))
           : sendAction('lobby.errors.promotePlayerFailed', () => {
               return handlePromote(member.summonerId)
             })
       },
       ready: () => {
-        if (!viewModel.isOwner) {
+        if (!viewModel().isOwner) {
           return sendAction(
             'lobby.errors.readyFailed',
             () => {
-              return readyMutation.mutateAsync(true)
+              return readyMutation.mutate(true)
             },
             { isReady: true },
           )
@@ -582,12 +621,12 @@ export function useLobby(): UseLobbyResult {
       },
       setInvitePrivilege: async (member, allowed) => {
         // As in the client, only the owner's tap does anything
-        if (!viewModel.isOwner) {
+        if (!viewModel().isOwner) {
           return
         }
 
         await sendAction('lobby.errors.invitePrivilegeFailed', () => {
-          return setInvitePrivilegeMutation.mutateAsync({ allowed, summonerId: member.summonerId })
+          return setInvitePrivilegeMutation.mutate({ allowed, summonerId: member.summonerId })
         })
       },
       setPartyType: async (nextPartyType) => {
@@ -597,21 +636,36 @@ export function useLobby(): UseLobbyResult {
       },
       setRolePreferences: async (preferences) => {
         await sendAction('lobby.errors.changeRoleFailed', () => {
-          return setRolePreferencesMutation.mutateAsync(preferences)
+          return setRolePreferencesMutation.mutate(preferences)
         })
       },
     },
-    isActionPending: pendingActions > 0,
-    isConnected,
-    isLoading:
-      lobbyQuery.isLoading ||
-      queueQuery.isLoading ||
-      queueSearchQuery.isLoading ||
-      invitesQuery.isLoading ||
-      sentInvitesQuery.isLoading,
-    isLobbyFetching: lobbyQuery.isFetching,
-    isLobbyLoading: lobbyQuery.isLoading,
-    isSettingPartyType: setPartyTypeMutation.isPending,
-    viewModel,
+    get isActionPending() {
+      return pendingActions() > 0
+    },
+    get isConnected() {
+      return isConnected()
+    },
+    get isLoading() {
+      return (
+        lobbyQuery.isLoading ||
+        queueQuery.isLoading ||
+        queueSearchQuery.isLoading ||
+        invitesQuery.isLoading ||
+        sentInvitesQuery.isLoading
+      )
+    },
+    get isLobbyFetching() {
+      return lobbyQuery.isFetching
+    },
+    get isLobbyLoading() {
+      return lobbyQuery.isLoading
+    },
+    get isSettingPartyType() {
+      return setPartyTypeMutation.isPending
+    },
+    get viewModel() {
+      return viewModel()
+    },
   }
 }

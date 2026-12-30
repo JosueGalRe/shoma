@@ -1,18 +1,19 @@
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, keyframes, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import type { UnreadBadgeProps } from '../social-types'
 
 // The client's count badge on a friend or a folded group with unread messages, in the Figma's unread magenta
 // (the chat button's Filled state)
-export function UnreadBadge({ count }: UnreadBadgeProps) {
+export function UnreadBadge(props: UnreadBadgeProps) {
   const { t } = useTranslation()
 
   return (
-    <span aria-label={t('social.unread', { count })} role="img" {...props(text.body4Medium, styles.badge)}>
-      {count}
+    <span aria-label={t('social.unread', { count: props.count })} role="img" {...attrs(text.body4Medium, styles.badge)}>
+      {props.count}
     </span>
   )
 }

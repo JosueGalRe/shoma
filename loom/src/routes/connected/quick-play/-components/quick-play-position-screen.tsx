@@ -1,13 +1,14 @@
-import { useState } from 'react'
+import { For } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { toast } from '@shoma/ui/tokens/toast.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useNavigate } from '@tanstack/react-router'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { readRole } from '@/core/lcu/parsers/lobby'
+import { useNavigationStore } from '@/core/navigation'
 import { PositionOption } from '@/features/lobby/components/position-option'
 import { setSlotPosition } from '@/features/lobby/utils/quick-play-slots'
+import { useTranslation } from '@/i18n'
 
 import { QuickPlayScreen } from './quick-play-screen'
 
@@ -18,56 +19,67 @@ const POSITIONS: LobbyRole[] = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
 
 // Figma Swift Play "Select Position": the option's position, in mana for option I and shimmer for II. Taking the other
 // Option's position swaps the two, as in the client; PRIORITY marks the ones matchmaking is short of
-export function QuickPlayPositionScreen({ option, quickPlay }: QuickPlayPickerProps) {
+export function QuickPlayPositionScreen(props: QuickPlayPickerProps) {
   const { t } = useTranslation()
-  const navigate = useNavigate()
-  const current = quickPlay.slots[option]?.positionPreference ?? 'UNSELECTED'
+  const navigation = useNavigationStore()
+  const current = createMemo(() => {
+    return props.quickPlay.slots[props.option]?.positionPreference ?? 'UNSELECTED'
+  })
   // None until picked here, for the option's own as it is by then
-  const [picked, setPicked] = useState<LobbyRole>()
-  const position = picked ?? current
-  const preview = setSlotPosition(quickPlay.slots, { option, position }, [])
+  const [picked, setPicked] = createSignal<LobbyRole>()
+  const position = createMemo(() => {
+    return picked() ?? current()
+  })
+  const preview = createMemo(() => {
+    return setSlotPosition(props.quickPlay.slots, { option: props.option, position: position() }, [])
+  })
 
   function goToLobby() {
-    void navigate({ to: '/connected/lobby' })
+    navigation.goBack({ screen: 'lobby' })
   }
 
   function readPriority(role: LobbyRole) {
-    if (readRole(preview[0]?.positionPreference) === role) {
+    const currentPreview = preview()
+
+    if (readRole(currentPreview[0]?.positionPreference) === role) {
       return 'primary'
     }
 
-    return readRole(preview[1]?.positionPreference) === role ? 'secondary' : null
+    return readRole(currentPreview[1]?.positionPreference) === role ? 'secondary' : null
   }
 
   return (
     <QuickPlayScreen
-      confirmDisabled={readRole(position) === 'UNSELECTED' || quickPlay.isPending}
-      hasError={quickPlay.error !== null}
+      confirmDisabled={readRole(position()) === 'UNSELECTED' || props.quickPlay.isPending}
+      hasError={props.quickPlay.error !== null}
       title={t('lobby.selectPosition')}
       onConfirm={() => {
-        if (position === current) {
+        const nextPosition = position()
+
+        if (nextPosition === current()) {
           goToLobby()
 
           return
         }
 
-        quickPlay.setPosition(option, position, goToLobby)
+        props.quickPlay.setPosition(props.option, nextPosition, goToLobby)
       }}
     >
-      <div {...props(styles.grid)}>
-        {POSITIONS.map((role) => {
-          return (
-            <PositionOption
-              key={role}
-              caption={quickPlay.scarcePositions.includes(role) ? t('lobby.quickPlay.priority') : null}
-              priority={readPriority(role)}
-              role={role}
-              onToggle={() => {
-                setPicked(role)
-              }}
-            />
-          )
-        })}
+      <div {...attrs(styles.grid)}>
+        <For each={POSITIONS}>
+          {(role) => {
+            return (
+              <PositionOption
+                caption={props.quickPlay.scarcePositions.includes(role) ? t('lobby.quickPlay.priority') : null}
+                priority={readPriority(role)}
+                role={role}
+                onToggle={() => {
+                  setPicked(role)
+                }}
+              />
+            )
+          }}
+        </For>
       </div>
     </QuickPlayScreen>
   )

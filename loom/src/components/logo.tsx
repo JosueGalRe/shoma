@@ -1,12 +1,12 @@
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { font } from '@shoma/ui/tokens/font.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import type { LogoProps } from './logo-types'
 
 // The Figma's logo is Marcellus outlined in brand gold: 33px tall on the pairing screen, 25px in the top bar
-export function Logo({ size = 'large' }: LogoProps) {
-  return <span {...props(styles.logo, size === 'small' && styles.small)}>Sho’ma</span>
+export function Logo(props: LogoProps) {
+  return <span {...attrs(styles.logo, props.size === 'small' && styles.small)}>Sho’ma</span>
 }
 
 const styles = create({

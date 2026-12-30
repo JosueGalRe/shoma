@@ -1,14 +1,23 @@
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import type { ConnectLinkProps } from './connect-link-types'
 
 // The pairing screens' gold lines ("or scan the QR code", "Recent sessions"), with a 48px target around the text
-export function ConnectLink({ children, onClick, ref }: ConnectLinkProps) {
+export function ConnectLink(props: ConnectLinkProps) {
   return (
-    <button ref={ref} type="button" onClick={onClick} {...props(text.heading3, styles.link)}>
-      {children}
+    <button
+      ref={(element) => {
+        props.ref?.(element)
+      }}
+      type="button"
+      onClick={() => {
+        props.onClick()
+      }}
+      {...attrs(text.heading3, styles.link)}
+    >
+      {props.children}
     </button>
   )
 }

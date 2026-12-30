@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { Loader } from '@shoma/ui/loader'
@@ -7,9 +8,8 @@ import { Tab, Tabs, TabsList } from '@shoma/ui/tabs'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { useToast } from '@shoma/ui/use-toast'
-import { create, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+import { useQuery } from '@tanstack/solid-query'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
@@ -23,6 +23,8 @@ import { EMOTE_SLOT_LABELS } from '@/features/champ-select/cosmetic-utils'
 import { useOpenIn } from '@/features/champ-select/hooks/use-champ-select-context'
 import { focusSectionTab, useReturnFocus } from '@/features/champ-select/hooks/use-return-focus'
 import { canChangeEmotes } from '@/features/champ-select/loadout-access'
+import { readQueryData } from '@/features/champ-select/query-utils'
+import { useTranslation } from '@/i18n'
 
 import { ChampSelectAction } from './champ-select-action'
 import { readSaveNote } from './save-note'
@@ -51,50 +53,104 @@ const loadoutUpdates = { ...accountLoadoutDescriptor, strict: true, supersedesRe
 // Figma "Emote" (387:16480, 390:25325) and "Reactions" (389:16784, 390:24329). The Figma picks up to five from a list; the
 // Client's wheel has nine places, each with its own, so here a place is tapped to pick for it. It's the account's wheel, not
 // This game's: CONFIRM says so and what changes, and CANCEL only forgets what isn't saved
-export function EmotesPanel({ actionSlot, champSelect, contextId, editor }: EmotesPanelProps) {
+export function EmotesPanel(props: EmotesPanelProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
   const toast = useToast()
-  const catalog = useQuery(createLcuQueryOptions(emoteCatalogDescriptor, transport))
-  const [isReacting, setIsReacting] = useOpenIn(contextId)
+  const catalog = useQuery(() => {
+    return createLcuQueryOptions(emoteCatalogDescriptor, transport())
+  })
+  const [isReacting, setIsReacting] = useOpenIn(() => {
+    return props.contextId
+  })
   // Kept after closing, so the sheet and the dialog that go away keep their content
-  const [slot, setSlot] = useState<EmoteSlot>('EMOTES_WHEEL_CENTER')
-  const [isPickerOpen, setIsPickerOpen] = useOpenIn(contextId)
-  const [decision, setDecision] = useState<EmoteDecision | null>(null)
-  const [isDeciding, setIsDeciding] = useOpenIn(contextId)
+  const [slot, setSlot] = createSignal<EmoteSlot>('EMOTES_WHEEL_CENTER')
+  const [decision, setDecision] = createSignal<EmoteDecision | null>(null)
   const picked = useReturnFocus()
   const decided = useReturnFocus()
-  const { emotes, isModeClear, isOpen, isSaving } = editor
-  const canSave = editor.isChanged && editor.isKnown && isModeClear && isOpen && !isSaving
-  // Only Arena has tabs, and reactions
-  const tab: EmoteTab = champSelect.isArena && isReacting ? 'reactions' : 'wheel'
-  const slots: readonly EmoteSlot[] = tab === 'wheel' ? WHEEL : EMOTE_REACTION_SLOTS
-  const note = readSaveNote(editor)
-  const count = emotes
-    ? slots.filter((each) => {
-        return emotes[each] !== EMPTY_EMOTE_ID
-      }).length
-    : 0
-  const championNames = new Map<number, string>(
-    champSelect.champions.map(({ id, name }) => {
-      return [id, name]
-    }),
-  )
 
-  useLcuObserverSync(loadoutUpdates, transport)
+  const canSave = createMemo(() => {
+    return (
+      props.editor.isChanged &&
+      props.editor.isKnown &&
+      props.editor.isModeClear &&
+      props.editor.isOpen &&
+      !props.editor.isSaving
+    )
+  })
+  // Only Arena has tabs, and reactions
+  const tab = createMemo<EmoteTab>(() => {
+    return props.champSelect.isArena && isReacting() ? 'reactions' : 'wheel'
+  })
+  const slots = createMemo<readonly EmoteSlot[]>(() => {
+    return tab() === 'wheel' ? WHEEL : EMOTE_REACTION_SLOTS
+  })
+  const note = createMemo(() => {
+    return readSaveNote({
+      isKnown: props.editor.isKnown,
+      isModeClear: props.editor.isModeClear,
+      isOpen: props.editor.isOpen,
+      isSaving: props.editor.isSaving,
+      problem: props.editor.problem,
+    })
+  })
+  const count = createMemo(() => {
+    const currentEmotes = props.editor.emotes
+
+    return currentEmotes
+      ? slots().filter((each) => {
+          return currentEmotes[each] !== EMPTY_EMOTE_ID
+        }).length
+      : 0
+  })
+  const championNames = createMemo(() => {
+    return new Map<number, string>(
+      props.champSelect.champions.map(({ id, name }) => {
+        return [id, name]
+      }),
+    )
+  })
 
   // What can't be saved anymore isn't asked about, nor is it once it can be again
-  if (isDeciding && !canSave) {
-    setIsDeciding(false)
+  const [isDecidingState, setIsDecidingState] = createSignal<{ contextId: number; open: boolean }>((prev) => {
+    const currentContextId = props.contextId
+
+    if (!prev || prev.contextId !== currentContextId || !canSave()) {
+      return { contextId: currentContextId, open: false }
+    }
+
+    return prev
+  })
+  const isDeciding = () => {
+    return isDecidingState().open
+  }
+
+  function setIsDeciding(open: boolean) {
+    setIsDecidingState({ contextId: props.contextId, open })
   }
 
   // Nor is a place picked for that its mode turned out not to have
-  if (isPickerOpen && !slots.includes(slot)) {
-    setIsPickerOpen(false)
+  const [isPickerState, setIsPickerState] = createSignal<{ contextId: number; open: boolean }>((prev) => {
+    const currentContextId = props.contextId
+
+    if (!prev || prev.contextId !== currentContextId || !slots().includes(slot())) {
+      return { contextId: currentContextId, open: false }
+    }
+
+    return prev
+  })
+  const isPickerOpen = () => {
+    return isPickerState().open
   }
 
+  function setIsPickerOpen(open: boolean) {
+    setIsPickerState({ contextId: props.contextId, open })
+  }
+
+  useLcuObserverSync(loadoutUpdates, transport)
+
   function findEmote(itemId: number) {
-    return catalog.data?.find((emote) => {
+    return readQueryData(catalog)?.find((emote) => {
       return emote.itemId === itemId
     })
   }
@@ -117,12 +173,12 @@ export function EmotesPanel({ actionSlot, champSelect, contextId, editor }: Emot
   }
 
   return (
-    <div {...props(styles.root)}>
-      {champSelect.isArena ? (
+    <div {...attrs(styles.root)}>
+      <Show when={props.champSelect.isArena}>
         <Tabs
           style={styles.tabs}
-          value={tab}
-          onValueChange={(next: EmoteTab) => {
+          value={tab()}
+          onValueChange={(next) => {
             setIsReacting(next === 'reactions')
           }}
         >
@@ -132,77 +188,90 @@ export function EmotesPanel({ actionSlot, champSelect, contextId, editor }: Emot
             <Tab value="reactions">{t('champSelect.emotes.reactions')}</Tab>
           </TabsList>
         </Tabs>
-      ) : null}
+      </Show>
 
-      <h2 {...props(text.heading2, styles.subtitle)}>
-        {t(tab === 'wheel' ? 'champSelect.emotes.select' : 'champSelect.emotes.selectReactions')}
+      <h2 {...attrs(text.heading2, styles.subtitle)}>
+        {t(tab() === 'wheel' ? 'champSelect.emotes.select' : 'champSelect.emotes.selectReactions')}
       </h2>
 
       <ScrollArea contentStyle={styles.content} style={styles.scroll}>
-        {emotes ? (
-          <>
-            <div
-              aria-label={t('champSelect.emotes.title')}
-              role="group"
-              {...props(styles.wheel, tab === 'reactions' && styles.reactions)}
-            >
-              {slots.map((each) => {
-                return (
-                  <EmoteSlotButton
-                    key={each}
-                    disabled={isSaving}
-                    image={readImage(emotes[each])}
-                    label={t(EMOTE_SLOT_LABELS[each])}
-                    name={readName(emotes[each])}
-                    onClick={(button) => {
-                      picked.keepOpener(button)
-                      setSlot(each)
-                      setIsPickerOpen(true)
-                    }}
-                  />
-                )
-              })}
+        <Show
+          when={props.editor.emotes}
+          fallback={
+            <div {...attrs(styles.pending)}>
+              <Show
+                when={props.editor.isLoading}
+                fallback={
+                  <>
+                    <p role="alert" {...attrs(text.body2, styles.count)}>
+                      {t('champSelect.emotes.loadoutError')}
+                    </p>
+
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        props.editor.readAgain()
+                      }}
+                    >
+                      {t('common.retry')}
+                    </Button>
+                  </>
+                }
+              >
+                <Loader aria-label={t('common.loading')} />
+              </Show>
             </div>
-
-            <p {...props(text.body1, styles.count)}>{t('champSelect.emotes.picked', { count, total: slots.length })}</p>
-          </>
-        ) : (
-          <div {...props(styles.pending)}>
-            {editor.isLoading ? (
-              <Loader aria-label={t('common.loading')} />
-            ) : (
+          }
+        >
+          {(emotes) => {
+            return (
               <>
-                <p role="alert" {...props(text.body2, styles.count)}>
-                  {t('champSelect.emotes.loadoutError')}
-                </p>
-
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    editor.readAgain()
-                  }}
+                <div
+                  aria-label={t('champSelect.emotes.title')}
+                  role="group"
+                  {...attrs(styles.wheel, tab() === 'reactions' && styles.reactions)}
                 >
-                  {t('common.retry')}
-                </Button>
+                  <For each={slots()}>
+                    {(each) => {
+                      return (
+                        <EmoteSlotButton
+                          disabled={props.editor.isSaving}
+                          image={readImage(emotes()[each])}
+                          label={t(EMOTE_SLOT_LABELS[each])}
+                          name={readName(emotes()[each])}
+                          onClick={(button) => {
+                            picked.keepOpener(button)
+                            setSlot(each)
+                            setIsPickerOpen(true)
+                          }}
+                        />
+                      )
+                    }}
+                  </For>
+                </div>
+
+                <p {...attrs(text.body1, styles.count)}>
+                  {t('champSelect.emotes.picked', { count: count(), total: slots().length })}
+                </p>
               </>
-            )}
-          </div>
-        )}
+            )
+          }}
+        </Show>
       </ScrollArea>
 
       <EmotePickerSheet
-        catalog={catalog.data ?? null}
-        championNames={championNames}
+        catalog={readQueryData(catalog) ?? null}
+        championNames={championNames()}
         finalFocus={picked.finalFocus}
         hasError={catalog.isError && !catalog.isFetching}
-        open={emotes ? isPickerOpen : null}
-        title={t(EMOTE_SLOT_LABELS[slot])}
-        value={emotes && emotes[slot] !== EMPTY_EMOTE_ID ? emotes[slot] : null}
+        open={props.editor.emotes ? isPickerOpen() : null}
+        title={t(EMOTE_SLOT_LABELS[slot()])}
+        value={props.editor.emotes && props.editor.emotes[slot()] !== EMPTY_EMOTE_ID ? props.editor.emotes[slot()] : null}
         onOpenChange={setIsPickerOpen}
         onPick={(itemId) => {
           // Not from one on its way out, which may be of another account
-          if (emotes && isPickerOpen) {
-            editor.pick(slot, itemId)
+          if (props.editor.emotes && isPickerOpen()) {
+            props.editor.pick(slot(), itemId)
           }
         }}
         onRetry={() => {
@@ -210,48 +279,51 @@ export function EmotesPanel({ actionSlot, champSelect, contextId, editor }: Emot
         }}
       />
 
-      <SaveConfirmModal
-        key={emotes ? contextId : 'pending'}
-        changes={(decision?.changes ?? []).map(({ from, slot: id, to }) => {
-          return { from: readName(from), id, label: t(EMOTE_SLOT_LABELS[id]), to: readName(to) }
-        })}
-        description={t('champSelect.emotes.accountNote')}
-        finalFocus={decided.finalFocus}
-        isAllowed={canChangeEmotes}
-        open={isDeciding && canSave}
-        onConfirm={() => {
-          // CONFIRM stays disabled once it's saved
-          decided.keepOpener(null)
+      <Show keyed when={props.editor.emotes ? `ctx-${props.contextId}` : 'pending'}>
+        <SaveConfirmModal
+          changes={(decision()?.changes ?? []).map(({ from, slot: id, to }) => {
+            return { from: readName(from), id, label: t(EMOTE_SLOT_LABELS[id]), to: readName(to) }
+          })}
+          description={t('champSelect.emotes.accountNote')}
+          finalFocus={decided.finalFocus}
+          isAllowed={canChangeEmotes}
+          open={isDeciding() && canSave()}
+          onConfirm={() => {
+            // CONFIRM stays disabled once it's saved
+            decided.keepOpener(null)
 
-          if (!decision) {
-            return
-          }
+            const currentDecision = decision()
 
-          void editor.save(decision).then((outcome) => {
-            if (outcome === 'saved') {
-              toast.add({ title: t('champSelect.emotes.saved'), type: 'success' })
+            if (!currentDecision) {
+              return
             }
-          })
-        }}
-        onOpenChange={setIsDeciding}
-      />
+
+            void props.editor.save(currentDecision).then((outcome) => {
+              if (outcome === 'saved') {
+                toast.add({ title: t('champSelect.emotes.saved'), type: 'success' })
+              }
+            })
+          }}
+          onOpenChange={setIsDeciding}
+        />
+      </Show>
 
       <ChampSelectAction
-        disabled={!canSave}
+        disabled={!canSave()}
         label={t('createLobby.confirm')}
-        note={note ? { isError: note.isError, text: t(note.key) } : undefined}
+        note={note() ? { isError: note()?.isError, text: t(note()?.key ?? '') } : undefined}
         secondary={{
-          disabled: !editor.isChanged || isSaving,
+          disabled: !props.editor.isChanged || props.editor.isSaving,
           label: t('common.cancel'),
           // Which disables it
           onClick: () => {
-            editor.discard()
+            props.editor.discard()
             focusSectionTab()
           },
         }}
-        slot={actionSlot}
+        slot={props.actionSlot}
         onClick={(button) => {
-          const next = editor.decide()
+          const next = props.editor.decide()
 
           if (next) {
             setDecision(next)

@@ -1,38 +1,44 @@
+import { Match, Switch } from '@solidjs/web'
+
 import { FadeImage } from '@shoma/ui/fade-image'
 import { Icon } from '@shoma/ui/icon'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
+import { useTranslation } from '@/i18n'
 
 import type { BanRowSlotProps } from './champ-select-screen-types'
 
 // A slot of the ban row: the banned champion's art, the ban mark when the ban was none, or an empty frame while it's
 // Still to come. Its edge takes the team's color, as the team strip's circles
-export function BanRowSlot({ championId, isAlly, isPending, name }: BanRowSlotProps) {
+export function BanRowSlot(props: BanRowSlotProps) {
   const { t } = useTranslation()
-  const team = isAlly ? styles.ally : styles.enemy
-
-  if (isPending) {
-    return <div aria-label={t('champSelect.banPending')} role="img" {...props(styles.frame, team)} />
-  }
-
-  if (!championId || championId <= 0) {
-    return (
-      <div aria-label={t('champSelect.noBan')} role="img" {...props(styles.frame, team, styles.empty)}>
-        <Icon name="block" size={16} />
-      </div>
-    )
+  const team = () => {
+    return props.isAlly ? styles.ally : styles.enemy
   }
 
   return (
-    <div aria-label={name} role="img" {...props(styles.frame, team)}>
-      <FadeImage
-        src={communityDragonGameDataUrl(`/lol-game-data/assets/v1/champion-icons/${championId}.png`)}
-        style={styles.image}
-      />
-    </div>
+    <Switch
+      fallback={
+        <div aria-label={props.name} role="img" {...attrs(styles.frame, team())}>
+          <FadeImage
+            src={communityDragonGameDataUrl(`/lol-game-data/assets/v1/champion-icons/${props.championId}.png`)}
+            style={styles.image}
+          />
+        </div>
+      }
+    >
+      <Match when={props.isPending}>
+        <div aria-label={t('champSelect.banPending')} role="img" {...attrs(styles.frame, team())} />
+      </Match>
+
+      <Match when={!props.championId || props.championId <= 0}>
+        <div aria-label={t('champSelect.noBan')} role="img" {...attrs(styles.frame, team(), styles.empty)}>
+          <Icon name="block" size={16} />
+        </div>
+      </Match>
+    </Switch>
   )
 }
 

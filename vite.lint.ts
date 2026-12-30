@@ -503,7 +503,7 @@ export const lintConfig: UserConfig['lint'] = {
       'error',
       {
         case: 'kebabCase',
-        ignore: ['^__root$', '^vite-env$', String.raw`^routeTree\.gen$`],
+        ignore: ['^vite-env$'],
       },
     ],
 

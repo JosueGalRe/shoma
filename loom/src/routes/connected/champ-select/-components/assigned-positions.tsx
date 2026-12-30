@@ -1,49 +1,59 @@
+import { For } from '@solidjs/web'
+import { createMemo } from 'solid-js'
+
 import { Icon } from '@shoma/ui/icon'
 import { ScreenBackground } from '@shoma/ui/screen-background'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { readRole } from '@/core/lcu/parsers/lobby'
 import { ROLE_ICONS } from '@/features/lobby/role-icons'
+import { useTranslation } from '@/i18n'
 
 import type { AssignedPositionsProps } from './champ-select-screen-types'
 
 // Figma "You were assigned": the player's position and the team's over the map, as champ select opens
-export function AssignedPositions({ localCellId, mapUrl, members, open }: AssignedPositionsProps) {
+export function AssignedPositions(props: AssignedPositionsProps) {
   const { t } = useTranslation()
-  const local = members.find((member) => {
-    return member.cellId === localCellId
+  const localRole = createMemo(() => {
+    const local = props.members.find((member) => {
+      return member.cellId === props.localCellId
+    })
+
+    return readRole(local?.assignedPosition?.toUpperCase())
   })
-  const localRole = readRole(local?.assignedPosition?.toUpperCase())
 
   return (
-    <div aria-hidden={!open} inert={!open} {...props(styles.root, !open && styles.closed)}>
-      <ScreenBackground image={mapUrl} />
+    <div aria-hidden={props.open ? 'false' : 'true'} inert={!props.open} {...attrs(styles.root, !props.open && styles.closed)}>
+      <ScreenBackground image={props.mapUrl} />
 
-      <div {...props(styles.title)}>
-        <h2 {...props(text.heading2, styles.assigned)}>{t('champSelect.youWereAssigned')}</h2>
+      <div {...attrs(styles.title)}>
+        <h2 {...attrs(text.heading2, styles.assigned)}>{t('champSelect.youWereAssigned')}</h2>
 
-        <p {...props(text.heading1Bold, styles.role)}>{t(`lobby.roles.${localRole.toLowerCase()}`)}</p>
+        <p {...attrs(text.heading1Bold, styles.role)}>{t(`lobby.roles.${localRole().toLowerCase()}`)}</p>
       </div>
 
-      <ul {...props(styles.members)}>
-        {members.map((member) => {
-          const role = readRole(member.assignedPosition?.toUpperCase())
+      <ul {...attrs(styles.members)}>
+        <For each={props.members}>
+          {(member) => {
+            const role = () => {
+              return readRole(member.assignedPosition?.toUpperCase())
+            }
 
-          return (
-            <li key={member.cellId} {...props(styles.member)}>
-              <span {...props(styles.avatar)}>
-                <Icon name={ROLE_ICONS[role]} size={32} />
-              </span>
+            return (
+              <li {...attrs(styles.member)}>
+                <span {...attrs(styles.avatar)}>
+                  <Icon name={ROLE_ICONS[role()]} size={32} />
+                </span>
 
-              <span {...props(text.body1, styles.position)}>{t(`lobby.roles.${role.toLowerCase()}`)}</span>
+                <span {...attrs(text.body1, styles.position)}>{t(`lobby.roles.${role().toLowerCase()}`)}</span>
 
-              <span {...props(text.body3, styles.name)}>{member.gameName || t('champSelect.hiddenSummoner')}</span>
-            </li>
-          )
-        })}
+                <span {...attrs(text.body3, styles.name)}>{member.gameName || t('champSelect.hiddenSummoner')}</span>
+              </li>
+            )
+          }}
+        </For>
       </ul>
     </div>
   )

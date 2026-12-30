@@ -1,4 +1,7 @@
-import { create, props } from '@stylexjs/stylex'
+import { Match, Show, Switch } from '@solidjs/web'
+import { createMemo } from 'solid-js'
+
+import { attrs, create } from '@stylexjs/stylex'
 
 import { BRAVERY_CHAMPION_ID } from '@/features/champ-select/arena'
 
@@ -13,31 +16,47 @@ import type { ChampionPanelProps } from './champ-select-screen-types'
 // The champion tab: the grid until the champion is locked (between the player's turns a tap declares the intent, as in
 // Planning), then the skins. While the client reveals the bans they cover the grid, which fades back with its search
 // Kept. ARAM has its cards and bench instead
-export function ChampionPanel({ actionSlot, champSelect, contextId, stage }: ChampionPanelProps) {
-  if (champSelect.isAram) {
-    return <AramPanel champSelect={champSelect} />
-  }
-
-  if (stage === 'locked' || stage === 'finalization') {
-    const local = champSelect.team.find(({ cellId }) => {
-      return cellId === champSelect.localPlayerCellId
+export function ChampionPanel(props: ChampionPanelProps) {
+  const localChampionId = createMemo(() => {
+    const local = props.champSelect.team.find(({ cellId }) => {
+      return cellId === props.champSelect.localPlayerCellId
     })
 
-    return local?.championId === BRAVERY_CHAMPION_ID ? <BraveryPanel /> : <SkinPanel champSelect={champSelect} />
+    return local?.championId ?? 0
+  })
+  const isRevealing = () => {
+    return props.stage === 'bans-revealed'
   }
 
-  const isRevealing = stage === 'bans-revealed'
-
   return (
-    <div {...props(styles.stack)}>
-      <div inert={isRevealing} {...props(styles.layer, isRevealing && styles.hidden)}>
-        <ChampionPickPanel actionSlot={actionSlot} champSelect={champSelect} contextId={contextId} stage={stage} />
-      </div>
+    <Switch
+      fallback={
+        <div {...attrs(styles.stack)}>
+          <div inert={isRevealing()} {...attrs(styles.layer, isRevealing() && styles.hidden)}>
+            <ChampionPickPanel
+              actionSlot={props.actionSlot}
+              champSelect={props.champSelect}
+              contextId={props.contextId}
+              stage={props.stage}
+            />
+          </div>
 
-      <div inert={!isRevealing} {...props(styles.layer, !isRevealing && styles.hidden)}>
-        <BansReveal champSelect={champSelect} />
-      </div>
-    </div>
+          <div inert={!isRevealing()} {...attrs(styles.layer, !isRevealing() && styles.hidden)}>
+            <BansReveal champSelect={props.champSelect} />
+          </div>
+        </div>
+      }
+    >
+      <Match when={props.champSelect.isAram}>
+        <AramPanel champSelect={props.champSelect} />
+      </Match>
+
+      <Match when={props.stage === 'locked' || props.stage === 'finalization'}>
+        <Show when={localChampionId() === BRAVERY_CHAMPION_ID} fallback={<SkinPanel champSelect={props.champSelect} />}>
+          <BraveryPanel />
+        </Show>
+      </Match>
+    </Switch>
   )
 }
 

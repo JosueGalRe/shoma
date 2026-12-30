@@ -1,38 +1,48 @@
+import { Show } from '@solidjs/web'
+
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import type { LobbyTitleProps } from './lobby-screen-types'
 
 // Figma lobby "Title": the mode's icon and the queue's name, in the top bar beside the back arrow. Heading 2 there rather
 // Than the Figma's Heading 1, and a long name ("Clasificatoria Solo/Dúo") takes a second line instead of an ellipsis
-export function LobbyTitle({ iconUrl, label, onChangeMode }: LobbyTitleProps) {
+export function LobbyTitle(props: LobbyTitleProps) {
   const { t } = useTranslation()
-  const content = (
-    <>
-      {iconUrl ? <img alt="" draggable={false} src={iconUrl} {...props(styles.icon)} /> : null}
 
-      <span aria-hidden {...props(styles.dot)} />
+  function renderContent() {
+    return (
+      <>
+        <Show when={props.iconUrl}>
+          {(iconUrl) => {
+            return <img alt="" draggable="false" src={iconUrl()} {...attrs(styles.icon)} />
+          }}
+        </Show>
 
-      <span {...props(text.heading2, styles.label)}>{label}</span>
-    </>
-  )
+        <span aria-hidden="true" {...attrs(styles.dot)} />
 
-  if (!onChangeMode) {
-    return <h1 {...props(styles.content, styles.row)}>{content}</h1>
+        <span {...attrs(text.heading2, styles.label)}>{props.label}</span>
+      </>
+    )
   }
 
   return (
-    <h1 {...props(styles.content, styles.row)}>
-      <button
-        aria-label={`${label}, ${t('lobby.changeMode')}`}
-        type="button"
-        {...props(styles.content, styles.button)}
-        onClick={onChangeMode}
-      >
-        {content}
-      </button>
+    <h1 {...attrs(styles.content, styles.row)}>
+      <Show fallback={renderContent()} when={props.onChangeMode}>
+        <button
+          aria-label={`${props.label}, ${t('lobby.changeMode')}`}
+          type="button"
+          onClick={() => {
+            props.onChangeMode?.()
+          }}
+          {...attrs(styles.content, styles.button)}
+        >
+          {renderContent()}
+        </button>
+      </Show>
     </h1>
   )
 }

@@ -3,6 +3,7 @@ import type { OwnedCompanion } from '../cosmetic-utils'
 import type { CatalogEmote } from '@/core/lcu/parsers/cosmetics'
 import type { Perk, PerkPage, PerkStyle, RecommendedPage } from '@/core/lcu/parsers/perks'
 import type { SummonerSpell } from '@/core/lcu/queries/summoner'
+import type { BottomSheetProps } from '@shoma/ui/bottom-sheet'
 
 export interface ChampionOption {
   id: number
@@ -39,7 +40,7 @@ export interface ChampionSearchSheetProps {
 
 // What takes the focus as it closes, if not what had it before
 interface ReturnFocusProps {
-  finalFocus?: () => HTMLElement | false | null
+  finalFocus?: BottomSheetProps['finalFocus']
 }
 
 export type ChampionSort = 'favorite' | 'mastery' | 'name'

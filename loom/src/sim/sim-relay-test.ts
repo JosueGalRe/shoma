@@ -1,8 +1,8 @@
-import { act, createElement } from 'react'
+import { render } from '@solidjs/web'
+import { createComponent, flush } from 'solid-js'
 
 import { LcuHttpMethod, LcuPaths } from '@shoma/protocol-contract'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createRoot } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { currentSummonerDescriptor } from '@/core/lcu/queries'
@@ -176,27 +176,37 @@ describe('relay client against the simulated relay', () => {
     const relayClient = createClient('123456')
     const transport = createLCUTransport(relayClient)
     const queryClient = new QueryClient()
-    const root = createRoot(document.createElement('div'))
     const messages = LcuPaths.social.conversationMessages('ahri@pvp')
 
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     relayClient.connect()
     await waitForState(relayClient, RelayClientState.CONNECTED)
     useRelayStore.setState({ code: '123456', status: 'connected' })
 
-    act(() => {
-      root.render(
-        createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          createElement(
-            RelayClientContext,
-            { value: { client: relayClient, state: RelayClientState.CONNECTED, transport } },
-            createElement(CacheClear),
-          ),
-        ),
-      )
-    })
+    const dispose = render(() => {
+      return createComponent(QueryClientProvider, {
+        get children() {
+          return createComponent(RelayClientContext, {
+            get children() {
+              return createComponent(CacheClear, {})
+            },
+            value: {
+              client: () => {
+                return relayClient
+              },
+              state: () => {
+                return RelayClientState.CONNECTED
+              },
+              transport: () => {
+                return transport
+              },
+            },
+          })
+        },
+        client: queryClient,
+      })
+    }, document.createElement('div'))
+
+    flush()
 
     queryClient.setQueryData(currentSummonerDescriptor.queryKey, { puuid: 'me' })
     expect(useAccountStore.getState().puuid).toBe('me')
@@ -232,13 +242,10 @@ describe('relay client against the simulated relay', () => {
     expect(received).toHaveBeenCalledWith(LcuHttpMethod.GET, LcuPaths.gameflow.phase, undefined)
     expect(received).not.toHaveBeenCalledWith(LcuHttpMethod.POST, messages, expect.anything())
 
-    act(() => {
-      root.unmount()
-    })
+    dispose()
 
     useRelayStore.getState().disconnect()
     transport.close()
     encrypting.mockRestore()
-    vi.unstubAllGlobals()
   })
 })

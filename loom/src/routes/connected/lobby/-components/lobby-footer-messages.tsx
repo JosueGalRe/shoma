@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { For } from '@solidjs/web'
+import { createMemo } from 'solid-js'
 
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 export interface LobbyFooterMessage {
   id: string
@@ -16,30 +17,27 @@ interface LobbyFooterMessagesProps {
 
 // The messages above the lobby's main button, opening and closing their space smoothly so the party above doesn't jump.
 // While closing, they keep showing what they said
-export function LobbyFooterMessages({ messages }: LobbyFooterMessagesProps) {
-  const isOpen = messages.length > 0
-  const key = messages
-    .map(({ id, text: message }) => {
-      return `${id}:${message}`
-    })
-    .join('\n')
-  const [shown, setShown] = useState({ key, messages })
-
-  if (isOpen && key !== shown.key) {
-    setShown({ key, messages })
+export function LobbyFooterMessages(props: LobbyFooterMessagesProps) {
+  const isOpen = () => {
+    return props.messages.length > 0
   }
+  const shown = createMemo<LobbyFooterMessage[]>((previous = []) => {
+    return props.messages.length > 0 ? props.messages : previous
+  })
 
   return (
-    <div inert={!isOpen} {...props(styles.collapse, isOpen && styles.open)}>
-      <div {...props(styles.clip)}>
-        <div {...props(styles.messages)}>
-          {shown.messages.map(({ id, role, text: message }) => {
-            return (
-              <p key={id} role={role} {...props(text.body4, styles.message)}>
-                {message}
-              </p>
-            )
-          })}
+    <div inert={!isOpen()} {...attrs(styles.collapse, isOpen() && styles.open)}>
+      <div {...attrs(styles.clip)}>
+        <div {...attrs(styles.messages)}>
+          <For each={shown()}>
+            {(item) => {
+              return (
+                <p role={item.role} {...attrs(text.body4, styles.message)}>
+                  {item.text}
+                </p>
+              )
+            }}
+          </For>
         </div>
       </div>
     </div>

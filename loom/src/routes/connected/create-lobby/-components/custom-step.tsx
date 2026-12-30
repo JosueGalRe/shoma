@@ -1,14 +1,15 @@
-import { useId } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createUniqueId } from 'solid-js'
 
 import { Radio, RadioGroup } from '@shoma/ui/radio-group'
 import { Select } from '@shoma/ui/select'
 import { text } from '@shoma/ui/text'
 import { TextField } from '@shoma/ui/text-field'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { getGameTypeKey } from '@/features/lobby/create-lobby-utils'
+import { useTranslation } from '@/i18n'
 
 import type { CustomStepProps } from './create-lobby-steps-types'
 import type { SpectatorPolicy } from '@/features/lobby/create-lobby-types'
@@ -25,104 +26,116 @@ const SPECTATOR_POLICIES = [
 ] as const satisfies readonly (readonly [SpectatorPolicy, string])[]
 
 // Figma "Create Custom": the game's name, its queue as the game type, ARAM's map skin, and who may watch
-export function CustomStep({ aramMaps, form, lobbyName, onFormChange, onQueueChange, queueId, queues }: CustomStepProps) {
+export function CustomStep(props: CustomStepProps) {
   const { t } = useTranslation()
-  const spectatorsId = useId()
-  const delayId = useId()
-  const queue = queues.find(({ id }) => {
-    return id === queueId
+  const spectatorsId = createUniqueId()
+  const delayId = createUniqueId()
+  const queue = createMemo(() => {
+    return props.queues.find(({ id }) => {
+      return id === props.queueId
+    })
   })
-  const gameTypes = queues.map((option) => {
-    const key = getGameTypeKey(option)
+  const gameTypes = createMemo(() => {
+    return props.queues.map((option) => {
+      const key = getGameTypeKey(option)
 
-    return { label: key ? t(key) : option.description, value: String(option.id) }
+      return { label: key ? t(key) : option.description, value: String(option.id) }
+    })
   })
 
   return (
-    <div {...props(styles.form)}>
+    <div {...attrs(styles.form)}>
       <TextField
-        autoComplete="off"
+        autocomplete="off"
         clearLabel={t('createLobby.custom.clearName')}
         label={t('createLobby.custom.name')}
-        maxLength={50}
-        value={lobbyName}
+        maxlength={50}
+        value={props.lobbyName}
         onValueChange={(name) => {
-          onFormChange({ name })
+          props.onFormChange({ name })
         }}
       />
 
       <Select
         label={t('createLobby.custom.gameType')}
-        options={gameTypes}
-        value={queueId === undefined ? null : String(queueId)}
+        options={gameTypes()}
+        value={props.queueId === undefined ? null : String(props.queueId)}
         onValueChange={(value) => {
-          onQueueChange(Number(value))
+          props.onQueueChange(Number(value))
         }}
       />
 
-      {queue?.gameMode === 'ARAM' && aramMaps.length > 1 ? (
+      <Show when={queue()?.gameMode === 'ARAM' && props.aramMaps.length > 1}>
         <Select
           label={t('createLobby.custom.mapType')}
-          options={aramMaps}
-          value={form.aramMapMutator}
+          options={props.aramMaps}
+          value={props.form.aramMapMutator}
           onValueChange={(aramMapMutator) => {
-            onFormChange({ aramMapMutator })
+            props.onFormChange({ aramMapMutator })
           }}
         />
-      ) : null}
+      </Show>
 
       <Select
         label={t('createLobby.custom.teamSize')}
         options={TEAM_SIZES}
-        value={String(form.teamSize)}
+        value={String(props.form.teamSize)}
         onValueChange={(value) => {
-          onFormChange({ teamSize: Number(value) })
+          props.onFormChange({ teamSize: Number(value) })
         }}
       />
 
       <TextField
-        autoComplete="off"
+        autocomplete="off"
         label={t('createLobby.custom.password')}
         placeholder={t('createLobby.custom.passwordPlaceholder')}
-        value={form.password}
+        value={props.form.password}
         onValueChange={(password) => {
-          onFormChange({ password })
+          props.onFormChange({ password })
         }}
       />
 
-      <div {...props(styles.group)}>
-        <span id={spectatorsId} {...props(text.marcellus13, styles.label)}>
+      <div {...attrs(styles.group)}>
+        <span id={spectatorsId} {...attrs(text.marcellus13, styles.label)}>
           {t('createLobby.custom.allowSpectators')}
         </span>
 
         <RadioGroup
           aria-labelledby={spectatorsId}
-          value={form.spectatorPolicy}
-          onValueChange={(spectatorPolicy) => {
-            onFormChange({ spectatorPolicy })
+          value={props.form.spectatorPolicy}
+          onValueChange={(value) => {
+            const matched = SPECTATOR_POLICIES.find(([policy]) => {
+              return policy === value
+            })
+
+            if (matched) {
+              props.onFormChange({ spectatorPolicy: matched[0] })
+            }
           }}
         >
-          {SPECTATOR_POLICIES.map(([policy, key]) => {
-            return <Radio key={policy} label={t(key)} style={styles.option} value={policy} />
-          })}
+          <For each={SPECTATOR_POLICIES}>
+            {([policy, key]) => {
+              return <Radio label={t(key)} style={styles.option} value={policy} />
+            }}
+          </For>
         </RadioGroup>
       </div>
 
-      <div {...props(styles.group)}>
-        <span id={delayId} {...props(text.marcellus13, styles.label)}>
+      <div {...attrs(styles.group)}>
+        <span id={delayId} {...attrs(text.marcellus13, styles.label)}>
           {t('createLobby.custom.spectatorDelay')}
         </span>
 
         <RadioGroup
           aria-labelledby={delayId}
-          value={form.spectatorDelayEnabled}
-          onValueChange={(spectatorDelayEnabled) => {
-            onFormChange({ spectatorDelayEnabled })
+          value={props.form.spectatorDelayEnabled ? 'true' : 'false'}
+          onValueChange={(value) => {
+            props.onFormChange({ spectatorDelayEnabled: value === 'true' })
           }}
         >
-          <Radio label={t('createLobby.custom.addDelay')} style={styles.option} value />
+          <Radio label={t('createLobby.custom.addDelay')} style={styles.option} value="true" />
 
-          <Radio label={t('createLobby.custom.noDelay')} style={styles.option} value={false} />
+          <Radio label={t('createLobby.custom.noDelay')} style={styles.option} value="false" />
         </RadioGroup>
       </div>
     </div>

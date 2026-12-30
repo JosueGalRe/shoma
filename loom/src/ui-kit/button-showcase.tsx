@@ -2,16 +2,16 @@ import { Button } from '@shoma/ui/button'
 import { Icon } from '@shoma/ui/icon'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 // Mirrors the Figma UI KIT "Buttons" frame: one column per hierarchy, default then disabled
 export function ButtonShowcase() {
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>Button</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>Button</h2>
 
-      <div {...props(styles.grid)}>
-        <div {...props(styles.column)}>
+      <div {...attrs(styles.grid)}>
+        <div {...attrs(styles.column)}>
           <Button style={styles.fixedWidth}>Button</Button>
 
           <Button disabled style={styles.fixedWidth}>
@@ -19,7 +19,7 @@ export function ButtonShowcase() {
           </Button>
         </div>
 
-        <div {...props(styles.column)}>
+        <div {...attrs(styles.column)}>
           <Button style={styles.fixedWidth} variant="secondary">
             Button
           </Button>
@@ -29,7 +29,7 @@ export function ButtonShowcase() {
           </Button>
         </div>
 
-        <div {...props(styles.column)}>
+        <div {...attrs(styles.column)}>
           <Button variant="tertiary">Button</Button>
 
           <Button disabled variant="tertiary">
@@ -48,16 +48,16 @@ export function ButtonShowcase() {
         </div>
       </div>
 
-      <h3 {...props(text.body2, styles.caption)}>Full width, 412px screen</h3>
+      <h3 {...attrs(text.body2, styles.caption)}>Full width, 412px screen</h3>
 
-      <div {...props(styles.screen)}>
+      <div {...attrs(styles.screen)}>
         <Button style={styles.fullWidth}>Find match</Button>
 
         <Button style={styles.fullWidth} variant="secondary">
           Scan QR code
         </Button>
 
-        <Button disabled focusableWhenDisabled style={styles.fullWidth}>
+        <Button disabled style={styles.fullWidth}>
           In queue
         </Button>
       </div>

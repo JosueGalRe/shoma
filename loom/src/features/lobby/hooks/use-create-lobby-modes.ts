@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { createMemo } from 'solid-js'
 
-import { useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/solid-query'
 
 import {
   clashTournamentsDescriptor,
@@ -19,43 +19,79 @@ import {
   parseQueueIds,
 } from '../create-lobby-utils'
 
+import { readQueryData } from './use-lobby-support'
+
 import type { GameMode, UseCreateLobbyModesResult } from '../create-lobby-types'
 
 const DAY_MS = 24 * 60 * 60 * 1000
+const defaultGameQueuesDescriptor = platformConfigDescriptor('LcuSocial', 'DefaultGameQueues')
 
 // The client's open queues grouped as create-lobby modes, with their icons; Clash only shows on a tournament day
 export function useCreateLobbyModes(): UseCreateLobbyModesResult {
   const transport = useSharedLCUTransport()
-  const queuesQuery = useQuery(createLcuQueryOptions(gameQueuesDescriptor, transport))
-  const defaultQueuesQuery = useQuery(
-    createLcuQueryOptions(platformConfigDescriptor('LcuSocial', 'DefaultGameQueues'), transport),
-  )
-  const clashTournamentsQuery = useQuery(createLcuQueryOptions(clashTournamentsDescriptor, transport))
-  const mapsQuery = useQuery(createLcuQueryOptions(gameMapsDescriptor, transport))
+  const queuesQuery = useQuery(() => {
+    return createLcuQueryOptions(gameQueuesDescriptor, transport())
+  })
+  const defaultQueuesQuery = useQuery(() => {
+    return createLcuQueryOptions(defaultGameQueuesDescriptor, transport())
+  })
+  const clashTournamentsQuery = useQuery(() => {
+    return createLcuQueryOptions(clashTournamentsDescriptor, transport())
+  })
+  const mapsQuery = useQuery(() => {
+    return createLcuQueryOptions(gameMapsDescriptor, transport())
+  })
 
   // Today as of when the screen opened
-  // eslint-disable-next-line react/hook-use-state -- Never set
-  const [now] = useState(() => {
-    return new Date()
-  })
+  const now = new Date()
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  const isClashVisible = (clashTournamentsQuery.data ?? []).some(({ scheduleTime }) => {
-    return scheduleTime !== undefined && scheduleTime >= startOfToday && scheduleTime < startOfToday + DAY_MS
+
+  const maps = createMemo(() => {
+    return readQueryData(mapsQuery) ?? []
   })
-  const openQueues = (queuesQuery.data ?? []).filter((queue) => {
-    return (queue.category === 'PvP' || queue.category === 'VersusAi') && queue.queueAvailability === 'Available'
+  const isClashVisible = createMemo(() => {
+    return (readQueryData(clashTournamentsQuery) ?? []).some(({ scheduleTime }) => {
+      return scheduleTime !== undefined && scheduleTime >= startOfToday && scheduleTime < startOfToday + DAY_MS
+    })
+  })
+  const openQueues = createMemo(() => {
+    return (readQueryData(queuesQuery) ?? []).filter((queue) => {
+      return (queue.category === 'PvP' || queue.category === 'VersusAi') && queue.queueAvailability === 'Available'
+    })
   })
 
-  const maps = mapsQuery.data ?? []
+  const aramMaps = createMemo(() => {
+    return getAramMapOptions(maps())
+  })
+  const customModes = createMemo(() => {
+    const currentMaps = maps()
 
-  function withIcon(mode: GameMode): GameMode {
-    return { ...mode, icon: getModeIcon(mode, maps) }
-  }
+    return groupCustomQueuesByMode(readQueryData(queuesQuery) ?? []).map((mode): GameMode => {
+      return { ...mode, icon: getModeIcon(mode, currentMaps) }
+    })
+  })
+  const modes = createMemo(() => {
+    const currentMaps = maps()
+
+    return groupQueuesByMode(openQueues(), parseQueueIds(readQueryData(defaultQueuesQuery)), isClashVisible()).map(
+      (mode): GameMode => {
+        return { ...mode, icon: getModeIcon(mode, currentMaps) }
+      },
+    )
+  })
 
   return {
-    aramMaps: getAramMapOptions(maps),
-    customModes: groupCustomQueuesByMode(queuesQuery.data ?? []).map(withIcon),
-    isLoading: queuesQuery.isLoading || defaultQueuesQuery.isLoading || clashTournamentsQuery.isLoading || mapsQuery.isLoading,
-    modes: groupQueuesByMode(openQueues, parseQueueIds(defaultQueuesQuery.data), isClashVisible).map(withIcon),
+    get aramMaps() {
+      return aramMaps()
+    },
+    get customModes() {
+      return customModes()
+    },
+    get isLoading() {
+      return queuesQuery.isLoading || defaultQueuesQuery.isLoading || clashTournamentsQuery.isLoading || mapsQuery.isLoading
+    },
+    get modes() {
+      return modes()
+    },
   }
 }

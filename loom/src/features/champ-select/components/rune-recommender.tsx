@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Button } from '@shoma/ui/button'
@@ -6,9 +7,8 @@ import { Loader } from '@shoma/ui/loader'
 import { Radio, RadioGroup } from '@shoma/ui/radio-group'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+import { useQuery } from '@tanstack/solid-query'
 
 import {
   createLcuQueryOptions,
@@ -19,6 +19,9 @@ import {
   summonerSpellsDescriptor,
 } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { useTranslation } from '@/i18n'
+
+import { readQueryData } from '../query-utils'
 
 import { RecommendedRunePage } from './recommended-rune-page'
 
@@ -29,73 +32,99 @@ const SUMMONERS_RIFT = 11
 
 // Figma "Recommender" (211:13372): the client's recommended pages for the option's champion and position, each with
 // The spells it suggests. CONFIRM puts the page and its spells on the option
-export function RuneRecommender({
-  championId,
-  error,
-  isApplying,
-  mapId,
-  onApply,
-  onOpenChange,
-  open,
-  position,
-}: RuneRecommenderProps) {
+export function RuneRecommender(props: RuneRecommenderProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
   // As the client does without a position: the champion's usual one on Summoner's Rift, NONE on the other maps
-  const needsLane = position === '' && mapId === SUMMONERS_RIFT
-  const lanesQuery = useQuery({
-    ...createLcuQueryOptions(recommendedChampionPositionsDescriptor, transport),
-    enabled: Boolean(transport && open && needsLane),
+  const needsLane = createMemo(() => {
+    return props.position === '' && props.mapId === SUMMONERS_RIFT
   })
-  const lane = position || (needsLane && lanesQuery.data?.[championId]?.[0]) || 'NONE'
-  const isLaneComing = needsLane && lanesQuery.isLoading
-  const pagesQuery = useQuery({
-    ...createLcuQueryOptions(recommendedPagesDescriptor(championId, lane, mapId ?? 0), transport),
-    enabled: Boolean(transport && open && championId > 0 && mapId) && !isLaneComing,
+  const lanesQuery = useQuery(() => {
+    const currentTransport = transport()
+
+    return {
+      ...createLcuQueryOptions(recommendedChampionPositionsDescriptor, currentTransport),
+      enabled: Boolean(currentTransport && props.open && needsLane()),
+    }
+  })
+  const lane = createMemo(() => {
+    return props.position || (needsLane() && readQueryData(lanesQuery)?.[props.championId]?.[0]) || 'NONE'
+  })
+  const isLaneComing = createMemo(() => {
+    return needsLane() && lanesQuery.isLoading
+  })
+  const pagesQuery = useQuery(() => {
+    const currentTransport = transport()
+    const currentMapId = props.mapId
+
+    return {
+      ...createLcuQueryOptions(recommendedPagesDescriptor(props.championId, lane(), currentMapId ?? 0), currentTransport),
+      enabled: Boolean(currentTransport && props.open && props.championId > 0 && currentMapId) && !isLaneComing(),
+    }
   })
   // What it's asking again may be another answer by now
-  const isRefreshing = pagesQuery.isFetching || (needsLane && lanesQuery.isFetching)
-  const perkStyles = useQuery(createLcuQueryOptions(perkStylesDescriptor, transport)).data ?? []
-  const perks = useQuery(createLcuQueryOptions(perksDescriptor, transport)).data ?? new Map<number, Perk>()
-  const spells = useQuery(createLcuQueryOptions(summonerSpellsDescriptor, transport)).data ?? []
+  const isRefreshing = createMemo(() => {
+    return pagesQuery.isFetching || (needsLane() && lanesQuery.isFetching)
+  })
+  const perkStylesQuery = useQuery(() => {
+    return createLcuQueryOptions(perkStylesDescriptor, transport())
+  })
+  const perksQuery = useQuery(() => {
+    return createLcuQueryOptions(perksDescriptor, transport())
+  })
+  const spellsQuery = useQuery(() => {
+    return createLcuQueryOptions(summonerSpellsDescriptor, transport())
+  })
+  const perkStyles = createMemo(() => {
+    return readQueryData(perkStylesQuery) ?? []
+  })
+  const perks = createMemo(() => {
+    return readQueryData(perksQuery) ?? new Map<number, Perk>()
+  })
+  const spells = createMemo(() => {
+    return readQueryData(spellsQuery) ?? []
+  })
   // Pages from before an error, or of another lane, are no answer
-  const pages = pagesQuery.isSuccess && !isLaneComing ? (pagesQuery.data ?? []) : []
-  const [picked, setPicked] = useState<string>()
-  const [wasOpen, setWasOpen] = useState(open)
-
+  const pages = createMemo(() => {
+    return pagesQuery.isSuccess && !isLaneComing() ? (readQueryData(pagesQuery) ?? []) : []
+  })
   // Each opening starts on the first page; resetting on close would move the mark while the sheet slides away
-  if (open !== wasOpen) {
-    setWasOpen(open)
-
-    if (open) {
-      setPicked(undefined)
-    }
-  }
+  const [picked, setPicked] = createSignal<string | undefined>((prev) => {
+    return props.open ? undefined : prev
+  })
 
   // The first one too when another champion's pages replace the picked one's
-  const pickedPage =
-    pages.find(({ id }) => {
-      return id === picked
-    }) ?? pages[0]
+  const pickedPage = createMemo(() => {
+    const currentPicked = picked()
+    const currentPages = pages()
+
+    return (
+      currentPages.find(({ id }) => {
+        return id === currentPicked
+      }) ?? currentPages[0]
+    )
+  })
 
   return (
     <BottomSheet
       fullHeight
       closeLabel={t('common.back')}
       footer={
-        <div {...props(styles.footer)}>
-          {error === undefined ? null : (
-            <p role="alert" {...props(text.body4, styles.errorText)}>
-              {error}
+        <div {...attrs(styles.footer)}>
+          <Show when={props.error !== undefined}>
+            <p role="alert" {...attrs(text.body4, styles.errorText)}>
+              {props.error}
             </p>
-          )}
+          </Show>
 
           <Button
-            disabled={!pickedPage || isApplying || isRefreshing}
+            disabled={!pickedPage() || props.isApplying || isRefreshing()}
             style={styles.confirm}
             onClick={() => {
-              if (pickedPage) {
-                onApply(pickedPage)
+              const current = pickedPage()
+
+              if (current) {
+                props.onApply(current)
               }
             }}
           >
@@ -103,17 +132,17 @@ export function RuneRecommender({
           </Button>
         </div>
       }
-      open={open}
+      open={props.open}
       title={t('lobby.quickPlay.recommender')}
-      onOpenChange={onOpenChange}
+      onOpenChange={props.onOpenChange}
     >
-      {mapId === null || pagesQuery.isLoading || isLaneComing ? (
+      <Show when={props.mapId === null || pagesQuery.isLoading || isLaneComing()}>
         <Loader aria-label={t('common.loading')} style={styles.loader} />
-      ) : null}
+      </Show>
 
-      {pagesQuery.isError ? (
-        <div {...props(styles.error)}>
-          <p role="alert" {...props(text.body2, styles.errorText)}>
+      <Show when={pagesQuery.isError}>
+        <div {...attrs(styles.error)}>
+          <p role="alert" {...attrs(text.body2, styles.errorText)}>
             {t('errors.generic')}
           </p>
 
@@ -128,27 +157,29 @@ export function RuneRecommender({
             {t('common.retry')}
           </Button>
         </div>
-      ) : null}
+      </Show>
 
-      {pagesQuery.isSuccess && !isLaneComing && pages.length === 0 ? (
-        <p {...props(text.body2, styles.empty)}>{t('lobby.quickPlay.noRecommendations')}</p>
-      ) : null}
+      <Show when={pagesQuery.isSuccess && !isLaneComing() && pages().length === 0}>
+        <p {...attrs(text.body2, styles.empty)}>{t('lobby.quickPlay.noRecommendations')}</p>
+      </Show>
 
       <RadioGroup
         aria-label={t('lobby.quickPlay.recommender')}
         style={styles.list}
-        value={pickedPage?.id ?? ''}
+        value={pickedPage()?.id ?? ''}
         onValueChange={setPicked}
       >
-        {pages.map((page) => {
-          return (
-            <div key={page.id} {...props(styles.page)}>
-              <Radio label={page.descriptor} value={page.id} />
+        <For each={pages()}>
+          {(page) => {
+            return (
+              <div {...attrs(styles.page)}>
+                <Radio label={page.descriptor} value={page.id} />
 
-              <RecommendedRunePage page={page} perks={perks} spells={spells} styles={perkStyles} />
-            </div>
-          )
-        })}
+                <RecommendedRunePage page={page} perks={perks()} spells={spells()} styles={perkStyles()} />
+              </div>
+            )
+          }}
+        </For>
       </RadioGroup>
     </BottomSheet>
   )

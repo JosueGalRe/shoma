@@ -1,52 +1,61 @@
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { For, Show } from '@solidjs/web'
+import { createMemo } from 'solid-js'
+
+import { attrs, create } from '@stylexjs/stylex'
 
 import { readBanSlots } from '@/features/champ-select'
+import { useTranslation } from '@/i18n'
 import { getChampionName } from '@/lib/asset-resolver'
 
 import { BanRowSlot } from './ban-row-slot'
 
 import type { BanRowProps } from './champ-select-screen-types'
+import type { ChampionSummary } from '@/core/http/ddragon'
+import type { BanSlot } from '@/features/champ-select'
+
+function BanRowTeam(props: { champions: ChampionSummary[]; isAlly: boolean; slots: readonly BanSlot[] }) {
+  const { t } = useTranslation()
+
+  return (
+    <div
+      aria-label={t(props.isAlly ? 'champSelect.yourTeamBans' : 'champSelect.enemyTeamBans')}
+      role="group"
+      {...attrs(styles.team)}
+    >
+      <For each={props.slots}>
+        {(slot) => {
+          return (
+            <BanRowSlot
+              championId={slot.championId}
+              isAlly={props.isAlly}
+              isPending={slot.isPending}
+              name={slot.championId ? (getChampionName(slot.championId, props.champions) ?? '') : ''}
+            />
+          )
+        }}
+      </For>
+    </div>
+  )
+}
 
 // Both teams' bans in one row over the grid, the team's at the left and the enemy's at the right, as the client's top
 // Bar has them. It stays from planning to the lock in, so the grid never moves; the enemy's fill in once revealed
-export function BanRow({ champSelect }: BanRowProps) {
-  const { t } = useTranslation()
-  const allySlots = readBanSlots(champSelect.actions, true)
-  const enemySlots = readBanSlots(champSelect.actions, false)
-
-  if (allySlots.length === 0 && enemySlots.length === 0) {
-    return null
-  }
-
-  function renderTeam(isAlly: boolean) {
-    return (
-      <div
-        aria-label={t(isAlly ? 'champSelect.yourTeamBans' : 'champSelect.enemyTeamBans')}
-        role="group"
-        {...props(styles.team)}
-      >
-        {(isAlly ? allySlots : enemySlots).map((slot) => {
-          return (
-            <BanRowSlot
-              key={slot.id}
-              championId={slot.championId}
-              isAlly={isAlly}
-              isPending={slot.isPending}
-              name={slot.championId ? (getChampionName(slot.championId, champSelect.champions) ?? '') : ''}
-            />
-          )
-        })}
-      </div>
-    )
-  }
+export function BanRow(props: BanRowProps) {
+  const allySlots = createMemo(() => {
+    return readBanSlots(props.champSelect.actions, true)
+  })
+  const enemySlots = createMemo(() => {
+    return readBanSlots(props.champSelect.actions, false)
+  })
 
   return (
-    <div {...props(styles.row)}>
-      {renderTeam(true)}
+    <Show when={allySlots().length > 0 || enemySlots().length > 0}>
+      <div {...attrs(styles.row)}>
+        <BanRowTeam isAlly champions={props.champSelect.champions} slots={allySlots()} />
 
-      {renderTeam(false)}
-    </div>
+        <BanRowTeam champions={props.champSelect.champions} isAlly={false} slots={enemySlots()} />
+      </div>
+    </Show>
   )
 }
 

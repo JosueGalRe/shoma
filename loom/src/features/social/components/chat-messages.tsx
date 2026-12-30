@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createEffect, createSignal, onSettled } from 'solid-js'
 
 import { Avatar } from '@shoma/ui/avatar'
 import { MessageBubble } from '@shoma/ui/message-bubble'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { useLatestDdragonVersion } from '@/core/http/ddragon'
+import { readQueryData } from '@/core/query-utils'
+import { useTranslation } from '@/i18n'
 
 import { formatChatDay, formatMessageTime, startsChatDay } from '../lib/chat-utils'
 import { profileIconUrl } from '../lib/friend-utils'
@@ -21,35 +23,47 @@ const BOTTOM_SLACK_PX = 8
 
 // Figma "Grupo" (113:5170) for every chat, 1:1 included: each message by its sender's picture, the local player's own
 // On their side, newest at the bottom. Each bubble carries its time and each day opens under its name
-export function ChatMessages({ isLoading, messages, ownIconId }: ChatMessagesProps) {
+export function ChatMessages(props: ChatMessagesProps) {
   const { i18n, t } = useTranslation()
-  const ddragonVersion = useLatestDdragonVersion().data
-  const listRef = useRef<HTMLDivElement>(null)
-  const isAtBottomRef = useRef(true)
+  const [language, setLanguage] = createSignal(i18n.resolvedLanguage ?? i18n.language)
+  const ddragonVersionQuery = useLatestDdragonVersion()
+  const [listElement, setListElement] = createSignal<HTMLDivElement | null>(null)
+  let isAtBottom = true
   // "Hoy" and "Ayer" as of when the chat opened; one left open past midnight keeps them until it's opened again
-  // eslint-disable-next-line react/hook-use-state -- Never set
-  const [now] = useState(Date.now)
-  const messageCount = messages.length
+  const now = Date.now()
+
+  function onLanguageChanged(nextLanguage: string) {
+    setLanguage(nextLanguage)
+  }
+
+  onSettled(() => {
+    i18n.on('languageChanged', onLanguageChanged)
+
+    return () => {
+      i18n.off('languageChanged', onLanguageChanged)
+    }
+  })
 
   // Keeps the newest message in view as they come and when the chat opens
-  useEffect(() => {
-    const list = listRef.current
-
-    if (list && messageCount > 0) {
-      list.scrollTop = list.scrollHeight
-    }
-  }, [messageCount])
+  createEffect(
+    () => {
+      return { list: listElement(), messageCount: props.messages.length }
+    },
+    ({ list, messageCount }) => {
+      if (list && messageCount > 0) {
+        list.scrollTop = list.scrollHeight
+      }
+    },
+  )
 
   // The keyboard shrinks the list from below: the newest message stays in view if it was
-  useEffect(() => {
-    const list = listRef.current
-
+  createEffect(listElement, (list) => {
     if (!list || typeof ResizeObserver === 'undefined') {
       return undefined
     }
 
     const observer = new ResizeObserver(() => {
-      if (isAtBottomRef.current) {
+      if (isAtBottom) {
         list.scrollTop = list.scrollHeight
       }
     })
@@ -59,59 +73,77 @@ export function ChatMessages({ isLoading, messages, ownIconId }: ChatMessagesPro
     return () => {
       observer.disconnect()
     }
-  }, [])
+  })
 
   return (
     <div
-      ref={listRef}
+      ref={setListElement}
       onScroll={(event) => {
         const list = event.currentTarget
 
-        isAtBottomRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < BOTTOM_SLACK_PX
+        isAtBottom = list.scrollHeight - list.scrollTop - list.clientHeight < BOTTOM_SLACK_PX
       }}
-      {...props(styles.list)}
+      {...attrs(styles.list)}
     >
-      {messages.length === 0 && !isLoading ? (
+      <Show when={props.messages.length === 0 && !props.isLoading}>
         <SocialEmpty poro="question" style={styles.empty}>
           {t('social.chat.empty')}
         </SocialEmpty>
-      ) : null}
+      </Show>
 
-      <ol {...props(styles.messages)}>
-        {messages.map((message, index) => {
-          const previous = messages[index - 1]
-          const isNewDay = startsChatDay(previous?.timestamp, message.timestamp)
-          const dateTime = new Date(message.timestamp).toISOString()
+      <ol {...attrs(styles.messages)}>
+        <For
+          each={props.messages}
+          keyed={(message) => {
+            return message.id
+          }}
+        >
+          {(message, index) => {
+            const previous = () => {
+              return props.messages[index() - 1]
+            }
+            const isNewDay = () => {
+              return startsChatDay(previous()?.timestamp, message().timestamp)
+            }
+            const dateTime = () => {
+              return new Date(message().timestamp).toISOString()
+            }
 
-          return (
-            <li
-              key={message.id}
-              {...props(styles.message, previous && (isNewDay || previous.isOutgoing !== message.isOutgoing) && styles.turn)}
-            >
-              {isNewDay ? (
-                <time dateTime={dateTime} {...props(text.body4, styles.day)}>
-                  {formatChatDay(message.timestamp, now, i18n.language)}
-                </time>
-              ) : null}
-
-              <div {...props(styles.row, message.isOutgoing && styles.rowSent)}>
-                <Avatar
-                  image={profileIconUrl(ddragonVersion, message.isOutgoing ? ownIconId : message.senderIconId)}
-                  name={message.senderName ?? ''}
-                  size="small"
-                />
-
-                <MessageBubble variant={message.isOutgoing ? 'sent' : 'received'}>
-                  {message.text}
-
-                  <time dateTime={dateTime} {...props(styles.time)}>
-                    {formatMessageTime(message.timestamp, i18n.language)}
+            return (
+              <li
+                {...attrs(
+                  styles.message,
+                  previous() && (isNewDay() || previous()?.isOutgoing !== message().isOutgoing) && styles.turn,
+                )}
+              >
+                <Show when={isNewDay()}>
+                  <time datetime={dateTime()} {...attrs(text.body4, styles.day)}>
+                    {formatChatDay(message().timestamp, now, language())}
                   </time>
-                </MessageBubble>
-              </div>
-            </li>
-          )
-        })}
+                </Show>
+
+                <div {...attrs(styles.row, message().isOutgoing && styles.rowSent)}>
+                  <Avatar
+                    image={profileIconUrl(
+                      readQueryData(ddragonVersionQuery),
+                      message().isOutgoing ? props.ownIconId : message().senderIconId,
+                    )}
+                    name={message().senderName ?? ''}
+                    size="small"
+                  />
+
+                  <MessageBubble variant={message().isOutgoing ? 'sent' : 'received'}>
+                    {message().text}
+
+                    <time datetime={dateTime()} {...attrs(styles.time)}>
+                      {formatMessageTime(message().timestamp, language())}
+                    </time>
+                  </MessageBubble>
+                </div>
+              </li>
+            )
+          }}
+        </For>
       </ol>
     </div>
   )

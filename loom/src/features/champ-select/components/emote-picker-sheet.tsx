@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal, untrack } from 'solid-js'
 
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Button } from '@shoma/ui/button'
@@ -9,91 +10,108 @@ import { text } from '@shoma/ui/text'
 import { TextField } from '@shoma/ui/text-field'
 import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { isEquippable } from '@/features/champ-select/account-save'
 import { type EmoteSort, searchEmotes, sortEmotes } from '@/features/champ-select/cosmetic-utils'
+import { useTranslation } from '@/i18n'
 
 import type { EmotePickerSheetProps } from './picker-types'
 
 const NONE = 'none'
 
 // Figma "Emote/Bottom Sheet Selection" (390:23458): the player's emotes for one slot. CONFIRM leaves it in the draft
-export function EmotePickerSheet({
-  catalog,
-  championNames,
-  finalFocus,
-  hasError,
-  onOpenChange,
-  onPick,
-  onRetry,
-  open,
-  title,
-  value,
-}: EmotePickerSheetProps) {
+export function EmotePickerSheet(props: EmotePickerSheetProps) {
   const { t } = useTranslation()
-  const [draft, setDraft] = useState(value)
-  const [search, setSearch] = useState('')
-  const [sort, setSort] = useState<EmoteSort>('acquired')
-  const [wasOpen, setWasOpen] = useState(open)
-
-  if (open === null) {
-    return null
-  }
-
-  const owned = catalog?.filter(isEquippable) ?? []
-  const shown = searchEmotes(sortEmotes(owned, sort), search, championNames)
-  const canPick =
-    draft === null ||
-    draft === value ||
-    owned.some((emote) => {
-      return emote.itemId === draft
-    })
-
   // Each opening starts on the slot's emote; resetting on close would show while the sheet slides away
-  if (open !== wasOpen) {
-    setWasOpen(open)
-
-    if (open) {
-      setDraft(value)
-      setSearch('')
+  const [draft, setDraft] = createSignal<number | null>((prev) => {
+    if (props.open === true) {
+      return untrack(() => {
+        return props.value
+      })
     }
-  }
+
+    return prev !== undefined
+      ? prev
+      : untrack(() => {
+          return props.value
+        })
+  })
+  const [search, setSearch] = createSignal<string>((prev) => {
+    if (props.open === true) {
+      return ''
+    }
+
+    return prev ?? ''
+  })
+  const [sort, setSort] = createSignal<EmoteSort>('acquired')
+
+  const owned = createMemo(() => {
+    return props.catalog?.filter(isEquippable) ?? []
+  })
+  const shown = createMemo(() => {
+    return searchEmotes(sortEmotes(owned(), sort()), search(), props.championNames)
+  })
+  const canPick = createMemo(() => {
+    const currentDraft = draft()
+
+    return (
+      currentDraft === null ||
+      currentDraft === props.value ||
+      owned().some((emote) => {
+        return emote.itemId === currentDraft
+      })
+    )
+  })
 
   return (
-    <BottomSheet
-      fullHeight
-      closeLabel={t('common.back')}
-      finalFocus={finalFocus}
-      footer={
-        <Button
-          disabled={!catalog || !canPick}
-          style={styles.action}
-          onClick={() => {
-            onPick(draft)
-            onOpenChange(false)
-          }}
+    <Show when={props.open !== null}>
+      <BottomSheet
+        fullHeight
+        closeLabel={t('common.back')}
+        finalFocus={props.finalFocus}
+        footer={
+          <Button
+            disabled={!props.catalog || !canPick()}
+            style={styles.action}
+            onClick={() => {
+              props.onPick(draft())
+              props.onOpenChange(false)
+            }}
+          >
+            {t('createLobby.confirm')}
+          </Button>
+        }
+        open={props.open === true}
+        title={props.title}
+        onOpenChange={props.onOpenChange}
+      >
+        <Show
+          when={props.catalog}
+          fallback={
+            <div {...attrs(styles.pending)}>
+              <Show when={props.hasError} fallback={<Loader aria-label={t('common.loading')} />}>
+                <p role="alert" {...attrs(text.body2, styles.error)}>
+                  {t('champSelect.emotes.catalogError')}
+                </p>
+
+                <Button variant="secondary" onClick={props.onRetry}>
+                  {t('common.retry')}
+                </Button>
+              </Show>
+            </div>
+          }
         >
-          {t('createLobby.confirm')}
-        </Button>
-      }
-      open={open}
-      title={title}
-      onOpenChange={onOpenChange}
-    >
-      {catalog ? (
-        <>
-          <div {...props(styles.search)}>
+          <div {...attrs(styles.search)}>
             <TextField
               aria-label={t('champSelect.emotes.search')}
-              autoComplete="off"
+              autocomplete="off"
               clearLabel={t('lobby.quickPlay.clearSearch')}
-              enterKeyHint="search"
+              enterkeyhint="search"
               placeholder={t('lobby.quickPlay.searchSheet')}
               style={styles.field}
-              value={search}
+              value={search()}
               onValueChange={setSearch}
             />
 
@@ -104,7 +122,7 @@ export function EmotePickerSheet({
                 { icon: 'sort', label: t('champSelect.companions.sorts.acquired'), value: 'acquired' },
                 { icon: 'sort', label: t('lobby.quickPlay.sorts.name'), value: 'name' },
               ]}
-              value={sort}
+              value={sort()}
               onValueChange={(next) => {
                 setSort(next === 'name' ? 'name' : 'acquired')
               }}
@@ -112,8 +130,8 @@ export function EmotePickerSheet({
           </div>
 
           <RadioGroup
-            aria-label={title}
-            value={draft === null ? NONE : ''}
+            aria-label={props.title}
+            value={draft() === null ? NONE : ''}
             onValueChange={() => {
               setDraft(null)
             }}
@@ -121,14 +139,16 @@ export function EmotePickerSheet({
             <Radio label={t('champSelect.emotes.none')} value={NONE} />
           </RadioGroup>
 
-          <p role="status" {...props(text.body3, styles.empty)}>
-            {shown.length === 0 ? t(owned.length === 0 ? 'champSelect.emotes.noneOwned' : 'champSelect.emotes.noMatch') : null}
+          <p role="status" {...attrs(text.body3, styles.empty)}>
+            <Show when={shown().length === 0}>
+              {t(owned().length === 0 ? 'champSelect.emotes.noneOwned' : 'champSelect.emotes.noMatch')}
+            </Show>
           </p>
 
           <TileGroup
-            aria-label={title}
+            aria-label={props.title}
             style={styles.grid}
-            value={draft === null ? [] : [String(draft)]}
+            value={draft() === null ? [] : [String(draft())]}
             onValueChange={(values) => {
               // Tapping the picked one again keeps it
               if (values[0] !== undefined) {
@@ -136,39 +156,24 @@ export function EmotePickerSheet({
               }
             }}
           >
-            {shown.map((emote) => {
-              return (
-                <Tile
-                  key={emote.itemId}
-                  fallbackToLabel
-                  image={emote.imagePath ? communityDragonGameDataUrl(emote.imagePath) : ''}
-                  label={emote.name || t('champSelect.emotes.unknown', { id: emote.itemId })}
-                  loading="lazy"
-                  style={styles.tile}
-                  value={String(emote.itemId)}
-                />
-              )
-            })}
+            <For each={shown()}>
+              {(emote) => {
+                return (
+                  <Tile
+                    fallbackToLabel
+                    image={emote.imagePath ? communityDragonGameDataUrl(emote.imagePath) : ''}
+                    label={emote.name || t('champSelect.emotes.unknown', { id: emote.itemId })}
+                    loading="lazy"
+                    style={styles.tile}
+                    value={String(emote.itemId)}
+                  />
+                )
+              }}
+            </For>
           </TileGroup>
-        </>
-      ) : (
-        <div {...props(styles.pending)}>
-          {hasError ? (
-            <>
-              <p role="alert" {...props(text.body2, styles.error)}>
-                {t('champSelect.emotes.catalogError')}
-              </p>
-
-              <Button variant="secondary" onClick={onRetry}>
-                {t('common.retry')}
-              </Button>
-            </>
-          ) : (
-            <Loader aria-label={t('common.loading')} />
-          )}
-        </div>
-      )}
-    </BottomSheet>
+        </Show>
+      </BottomSheet>
+    </Show>
   )
 }
 

@@ -1,41 +1,52 @@
+import { Show } from '@solidjs/web'
+
 import { ScreenBackground } from '@shoma/ui/screen-background'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
+import { attrs, create } from '@stylexjs/stylex'
+import { useQuery } from '@tanstack/solid-query'
 
 import { TopBar } from '@/components/layout/top-bar'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { createLcuQueryOptions, gameflowSessionDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useLobbyQueueArt } from '@/features/lobby/hooks/use-lobby-queue-art'
+import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
 
 import type { MatchStatusScreenProps } from './lobby-screen-types'
 
 // Figma "Match in progress/finalized" (451:39005): one line over the game's map art while it runs and once it ends
-export function MatchStatusScreen({ backDisabled = false, error, message, onBack }: MatchStatusScreenProps) {
+export function MatchStatusScreen(props: MatchStatusScreenProps) {
   const transport = useSharedLCUTransport()
   // The game's queue: the client deletes the lobby when the game starts
-  const sessionQuery = useQuery(createLcuQueryOptions(gameflowSessionDescriptor, transport))
-  const { backgroundUrl } = useLobbyQueueArt(sessionQuery.data?.queue?.id ?? null)
+  const sessionQuery = useQuery(() => {
+    return createLcuQueryOptions(gameflowSessionDescriptor, transport())
+  })
+  const queueArt = useLobbyQueueArt(() => {
+    return readQueryData(sessionQuery)?.queue?.id ?? null
+  })
 
   useLcuObserverSync(gameflowSessionDescriptor, transport)
 
   return (
-    <div {...props(styles.screen)}>
-      <ScreenBackground image={backgroundUrl} />
+    <div {...attrs(styles.screen)}>
+      <ScreenBackground image={queueArt.backgroundUrl} />
 
-      <TopBar backDisabled={backDisabled} onBack={onBack} />
+      <TopBar backDisabled={props.backDisabled ?? false} onBack={props.onBack} />
 
       {/* Under the arrow it is about, over the screen: its line moves nothing */}
-      {error ? (
-        <p role="alert" {...props(text.body4, styles.error)}>
-          {error}
-        </p>
-      ) : null}
+      <Show when={props.error}>
+        {(error) => {
+          return (
+            <p role="alert" {...attrs(text.body4, styles.error)}>
+              {error()}
+            </p>
+          )
+        }}
+      </Show>
 
-      <main {...props(styles.content)}>
-        <h1 {...props(text.heading2, styles.message)}>{message}</h1>
+      <main {...attrs(styles.content)}>
+        <h1 {...attrs(text.heading2, styles.message)}>{props.message}</h1>
       </main>
     </div>
   )

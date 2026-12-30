@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { createEffect, createMemo } from 'solid-js'
 
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/solid-query'
 
 import { useAcceptReadyCheck, useDeclineReadyCheck } from '@/core/lcu/lcu-mutations'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { createLcuQueryOptions, readyCheckDescriptor } from '@/core/lcu/queries'
+import { readQueryData } from '@/core/query-utils'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
-import { relayStoreSelectors, useRelayStore } from '@/core/state/relay-store'
+import { useRelayStore } from '@/core/state/relay-store'
 import { useCountdown } from '@/hooks/use-countdown'
 
 import { useReadyCheckStore } from '../ready-check-store'
@@ -22,48 +23,66 @@ export type { UseReadyCheckResult } from '../ready-check-types'
 const STALE_GRACE_MS = 3000
 
 export function useReadyCheck(): UseReadyCheckResult {
-  const acceptState = useReadyCheckStore((state) => {
-    return state.accept
-  })
-  const declineState = useReadyCheckStore((state) => {
-    return state.decline
-  })
+  const readyCheckStore = useReadyCheckStore()
   const transport = useSharedLCUTransport()
-  const readyCheckQuery = useQuery(createLcuQueryOptions(readyCheckDescriptor, transport))
+  const readyCheckQuery = useQuery(() => {
+    return createLcuQueryOptions(readyCheckDescriptor, transport())
+  })
 
   useLcuObserverSync(readyCheckDescriptor, transport)
   useReadyCheckFreshnessSync()
 
   const queryClient = useQueryClient()
-  const { confirmations, drops, isStale } = useReadyCheckFreshness()
-  const isConnected = useRelayStore(relayStoreSelectors.status) === 'connected'
+  const freshness = useReadyCheckFreshness()
+  const relay = useRelayStore()
 
-  const canAccept = useCallback(() => {
+  function canAccept() {
     return readStatusNow(queryClient) === 'pending'
-  }, [queryClient])
-  const canDecline = useCallback(() => {
+  }
+
+  function canDecline() {
     const status = readStatusNow(queryClient)
 
     return status === 'pending' || status === 'accepted'
-  }, [queryClient])
+  }
 
   const acceptMutation = useAcceptReadyCheck(canAccept)
   const declineMutation = useDeclineReadyCheck(canDecline)
-  const isRespondingRef = useRef(false)
+  let isResponding = false
 
-  const readyCheckSnapshot = readyCheckQuery.data ?? null
-  const remainingTimer = readyCheckSnapshot ? readSecondsLeft(readyCheckSnapshot.timer) : 0
+  const readyCheckSnapshot = createMemo(() => {
+    return readQueryData(readyCheckQuery) ?? null
+  })
+  const remainingTimer = createMemo(() => {
+    const snapshot = readyCheckSnapshot()
+
+    return snapshot ? readSecondsLeft(snapshot.timer) : 0
+  })
   // Confirmed after a drop, it starts over: another match may be at the same second
-  const countdown = useCountdown(readyCheckSnapshot ? remainingTimer : 0, undefined, String(confirmations))
+  const countdown = useCountdown(
+    () => {
+      return readyCheckSnapshot() ? remainingTimer() : 0
+    },
+    undefined,
+    () => {
+      return String(freshness.confirmations)
+    },
+  )
   // Past its answers, nothing is left to answer
-  const derivedTimer = readyCheckSnapshot?.state === 'InProgress' ? countdown.remaining : 0
-  const derivedStatus = deriveReadyCheckStatus(readyCheckSnapshot, derivedTimer)
+  const derivedTimer = createMemo(() => {
+    return readyCheckSnapshot()?.state === 'InProgress' ? countdown.remaining : 0
+  })
+  const derivedStatus = createMemo(() => {
+    return deriveReadyCheckStatus(readyCheckSnapshot(), derivedTimer())
+  })
 
-  const isLeftOver = isStale && isConnected && readyCheckSnapshot !== null && derivedTimer <= 0
+  const isLeftOver = createMemo(() => {
+    return freshness.isStale && relay.status === 'connected' && readyCheckSnapshot() !== null && derivedTimer() <= 0
+  })
 
   // Back, but nothing says whether it's still there: it doesn't stay up for good
-  useEffect(() => {
-    if (!isLeftOver) {
+  createEffect(isLeftOver, (leftOver) => {
+    if (!leftOver) {
       return undefined
     }
 
@@ -74,61 +93,72 @@ export function useReadyCheck(): UseReadyCheckResult {
     return () => {
       clearTimeout(timeout)
     }
-  }, [isLeftOver])
+  })
 
-  const accept = useCallback(async () => {
-    if (!canAccept() || derivedStatus !== 'pending' || isRespondingRef.current) {
+  async function accept(): Promise<boolean> {
+    if (!canAccept() || derivedStatus() !== 'pending' || isResponding) {
       return false
     }
 
-    isRespondingRef.current = true
+    isResponding = true
 
     try {
-      await acceptMutation.mutateAsync()
-      acceptState()
+      await acceptMutation.mutate()
+      readyCheckStore.accept()
 
       return true
     } catch {
       return false
     } finally {
-      isRespondingRef.current = false
+      isResponding = false
     }
-  }, [acceptMutation, acceptState, canAccept, derivedStatus])
+  }
 
   // As in the client, accepting doesn't commit: the player can still decline while the countdown runs
-  const decline = useCallback(async () => {
-    if (
-      !canDecline() ||
-      (derivedStatus !== 'pending' && derivedStatus !== 'accepted') ||
-      derivedTimer <= 0 ||
-      isRespondingRef.current
-    ) {
+  async function decline(): Promise<boolean> {
+    const status = derivedStatus()
+
+    if (!canDecline() || (status !== 'pending' && status !== 'accepted') || derivedTimer() <= 0 || isResponding) {
       return false
     }
 
-    isRespondingRef.current = true
+    isResponding = true
 
     try {
-      await declineMutation.mutateAsync()
-      declineState()
+      await declineMutation.mutate()
+      readyCheckStore.decline()
 
       return true
     } catch {
       return false
     } finally {
-      isRespondingRef.current = false
+      isResponding = false
     }
-  }, [canDecline, declineMutation, declineState, derivedStatus, derivedTimer])
+  }
 
   return {
     accept,
-    clock: confirmations,
+    get clock() {
+      return freshness.confirmations
+    },
     decline,
-    drops,
-    elapsedSeconds: readyCheckSnapshot?.timer ?? 0,
-    isResponding: acceptMutation.isPending || declineMutation.isPending,
-    isUpdating: isStale,
-    status: derivedStatus,
-    timer: derivedTimer,
+    get drops() {
+      return freshness.drops
+    },
+    get elapsedSeconds() {
+      return readyCheckSnapshot()?.timer ?? 0
+    },
+    get isResponding() {
+      return acceptMutation.isPending || declineMutation.isPending
+    },
+    get isUpdating() {
+      return freshness.isStale
+    },
+    get status() {
+      return derivedStatus()
+    },
+    get timer() {
+      return derivedTimer()
+    },
   }
 }

@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Button } from '@shoma/ui/button'
@@ -7,13 +8,15 @@ import { Loader } from '@shoma/ui/loader'
 import { text } from '@shoma/ui/text'
 import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+import { useQuery } from '@tanstack/solid-query'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { championAbilitiesDescriptor, createLcuQueryOptions } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { useTranslation } from '@/i18n'
+
+import { readQueryData } from '../query-utils'
 
 import { toPlainText } from './picker-utils'
 
@@ -23,26 +26,38 @@ import type { AbilityKey } from '@/core/lcu/parsers/champion-abilities'
 // Figma "Abilities" (347:30082, 347:30363) and "Champion Details" (373:41021): the champion's passive and its spells, by
 // Key, and what the tapped one does. Only to read: it picks, hovers and bans nothing. In one full-height sheet, so what a
 // Tap opens moves nothing over it
-export function AbilitiesSheet({ championId, finalFocus, onOpenChange, open }: AbilitiesSheetProps) {
+export function AbilitiesSheet(props: AbilitiesSheetProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
   // Kept after closing, so the sheet that slides away keeps its content
-  const [shownId, setShownId] = useState(championId)
-  const [picked, setPicked] = useState<AbilityKey>('passive')
-  const isOpen = open && championId > 0
-
-  // Another champion starts from its passive
-  if (championId !== shownId && championId > 0) {
-    setShownId(championId)
-    setPicked('passive')
-  }
-
-  const { data, isError, isFetching, refetch } = useQuery({
-    ...createLcuQueryOptions(championAbilitiesDescriptor(shownId), transport),
-    enabled: Boolean(transport) && isOpen,
+  const shownId = createMemo<number>((prev) => {
+    return props.championId > 0 ? props.championId : (prev ?? props.championId)
   })
-  const ability = data?.abilities.find(({ key }) => {
-    return key === picked
+  // Another champion starts from its passive
+  const [picked, setPicked] = createSignal<AbilityKey>(() => {
+    shownId()
+
+    return 'passive' as const
+  })
+  const isOpen = createMemo(() => {
+    return props.open && props.championId > 0
+  })
+
+  const abilitiesQuery = useQuery(() => {
+    const currentTransport = transport()
+
+    return {
+      ...createLcuQueryOptions(championAbilitiesDescriptor(shownId()), currentTransport),
+      enabled: Boolean(currentTransport) && isOpen(),
+    }
+  })
+  const data = createMemo(() => {
+    return readQueryData(abilitiesQuery)
+  })
+  const ability = createMemo(() => {
+    return data()?.abilities.find(({ key }) => {
+      return key === picked()
+    })
   })
 
   function readKeyName(key: string) {
@@ -53,101 +68,117 @@ export function AbilitiesSheet({ championId, finalFocus, onOpenChange, open }: A
     <BottomSheet
       fullHeight
       closeLabel={t('common.close')}
-      finalFocus={finalFocus}
-      open={isOpen}
+      finalFocus={props.finalFocus}
+      open={isOpen()}
       title={t('champSelect.abilities.title')}
-      onOpenChange={onOpenChange}
+      onOpenChange={props.onOpenChange}
     >
-      {data ? (
-        <div {...props(styles.root)}>
-          <div {...props(styles.champion)}>
-            <FadeImage src={communityDragonGameDataUrl(data.portraitPath)} style={styles.portrait} />
-
-            <div {...props(styles.names)}>
-              <p {...props(text.heading3, styles.name)}>{data.name}</p>
-
-              <p {...props(text.body3, styles.title)}>{data.title}</p>
-            </div>
-          </div>
-
-          <TileGroup
-            aria-label={t('champSelect.abilities.title')}
-            style={styles.tiles}
-            value={[picked]}
-            onValueChange={(values) => {
-              const next = data.abilities.find(({ key }) => {
-                return key === values[0]
-              })
-
-              // Tapping the shown one again keeps it
-              if (next) {
-                setPicked(next.key)
-              }
-            }}
-          >
-            {data.abilities.map(({ iconPath, key, name }) => {
-              return (
-                <div key={key} {...props(styles.ability)}>
-                  <Tile
-                    labelHidden
-                    image={communityDragonGameDataUrl(iconPath)}
-                    label={`${readKeyName(key)}: ${name}`}
-                    style={styles.tile}
-                    value={key}
-                  />
-
-                  <span aria-hidden {...props(text.marcellus13, styles.key)}>
-                    {readKeyName(key)}
-                  </span>
-                </div>
-              )
-            })}
-          </TileGroup>
-
-          <div aria-live="polite" {...props(styles.detail)}>
-            {ability ? (
-              <>
-                <h3 {...props(text.heading3, styles.name)}>{ability.name}</h3>
-
-                <p {...props(text.marcellus16, styles.name)}>{readKeyName(ability.key)}</p>
-
-                <p {...props(text.body2, styles.description)}>{toPlainText(ability.description)}</p>
-
-                {ability.variants.map((variant) => {
-                  return (
-                    <div key={variant.key} {...props(styles.variant)}>
-                      <h4 {...props(text.marcellus16, styles.name)}>{`${readKeyName(variant.key)}: ${variant.name}`}</h4>
-
-                      <p {...props(text.body2, styles.description)}>{toPlainText(variant.description)}</p>
-                    </div>
-                  )
-                })}
-              </>
-            ) : null}
-          </div>
-        </div>
-      ) : (
-        <div {...props(styles.pending)}>
-          {isError && !isFetching ? (
-            <>
-              <p role="alert" {...props(text.body2, styles.description)}>
+      <Show
+        when={data()}
+        fallback={
+          <div {...attrs(styles.pending)}>
+            <Show
+              when={abilitiesQuery.isError && !abilitiesQuery.isFetching}
+              fallback={<Loader aria-label={t('common.loading')} />}
+            >
+              <p role="alert" {...attrs(text.body2, styles.description)}>
                 {t('champSelect.abilities.error')}
               </p>
 
               <Button
                 variant="secondary"
                 onClick={() => {
-                  void refetch()
+                  void abilitiesQuery.refetch()
                 }}
               >
                 {t('common.retry')}
               </Button>
-            </>
-          ) : (
-            <Loader aria-label={t('common.loading')} />
-          )}
-        </div>
-      )}
+            </Show>
+          </div>
+        }
+      >
+        {(abilitiesData) => {
+          return (
+            <div {...attrs(styles.root)}>
+              <div {...attrs(styles.champion)}>
+                <FadeImage src={communityDragonGameDataUrl(abilitiesData().portraitPath)} style={styles.portrait} />
+
+                <div {...attrs(styles.names)}>
+                  <p {...attrs(text.heading3, styles.name)}>{abilitiesData().name}</p>
+
+                  <p {...attrs(text.body3, styles.title)}>{abilitiesData().title}</p>
+                </div>
+              </div>
+
+              <TileGroup
+                aria-label={t('champSelect.abilities.title')}
+                style={styles.tiles}
+                value={[picked()]}
+                onValueChange={(values) => {
+                  const next = abilitiesData().abilities.find(({ key }) => {
+                    return key === values[0]
+                  })
+
+                  // Tapping the shown one again keeps it
+                  if (next) {
+                    setPicked(next.key)
+                  }
+                }}
+              >
+                <For each={abilitiesData().abilities}>
+                  {(item) => {
+                    return (
+                      <div {...attrs(styles.ability)}>
+                        <Tile
+                          labelHidden
+                          image={communityDragonGameDataUrl(item.iconPath)}
+                          label={`${readKeyName(item.key)}: ${item.name}`}
+                          style={styles.tile}
+                          value={item.key}
+                        />
+
+                        <span aria-hidden="true" {...attrs(text.marcellus13, styles.key)}>
+                          {readKeyName(item.key)}
+                        </span>
+                      </div>
+                    )
+                  }}
+                </For>
+              </TileGroup>
+
+              <div aria-live="polite" {...attrs(styles.detail)}>
+                <Show when={ability()}>
+                  {(currentAbility) => {
+                    return (
+                      <>
+                        <h3 {...attrs(text.heading3, styles.name)}>{currentAbility().name}</h3>
+
+                        <p {...attrs(text.marcellus16, styles.name)}>{readKeyName(currentAbility().key)}</p>
+
+                        <p {...attrs(text.body2, styles.description)}>{toPlainText(currentAbility().description)}</p>
+
+                        <For each={currentAbility().variants}>
+                          {(variant) => {
+                            return (
+                              <div {...attrs(styles.variant)}>
+                                <h4 {...attrs(text.marcellus16, styles.name)}>
+                                  {`${readKeyName(variant.key)}: ${variant.name}`}
+                                </h4>
+
+                                <p {...attrs(text.body2, styles.description)}>{toPlainText(variant.description)}</p>
+                              </div>
+                            )
+                          }}
+                        </For>
+                      </>
+                    )
+                  }}
+                </Show>
+              </div>
+            </div>
+          )
+        }}
+      </Show>
     </BottomSheet>
   )
 }

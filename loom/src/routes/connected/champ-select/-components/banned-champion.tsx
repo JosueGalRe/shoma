@@ -1,37 +1,44 @@
+import { Show } from '@solidjs/web'
+
 import { FadeImage } from '@shoma/ui/fade-image'
 import { Icon } from '@shoma/ui/icon'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
+import { useTranslation } from '@/i18n'
 
 import type { BannedChampionProps } from './champ-select-screen-types'
 
 // Figma "Champion card" in the bans: the champion's art with the ban mark on its bottom edge, or the empty frame with the
 // Mark in the middle when the ban was none. Five to a row, so the name goes to the label instead of under the card
-export function BannedChampion({ championId, name }: BannedChampionProps) {
+export function BannedChampion(props: BannedChampionProps) {
   const { t } = useTranslation()
 
-  if (!championId || championId <= 0) {
-    return (
-      <div aria-label={t('champSelect.noBan')} role="img" {...props(styles.frame, styles.empty)}>
-        <Icon name="block" />
-      </div>
-    )
-  }
-
   return (
-    <div aria-label={name} role="img" {...props(styles.frame)}>
-      <FadeImage
-        src={communityDragonGameDataUrl(`/lol-game-data/assets/v1/champion-icons/${championId}.png`)}
-        style={styles.image}
-      />
+    <Show
+      when={props.championId && props.championId > 0 ? props.championId : undefined}
+      fallback={
+        <div aria-label={t('champSelect.noBan')} role="img" {...attrs(styles.frame, styles.empty)}>
+          <Icon name="block" />
+        </div>
+      }
+    >
+      {(championId) => {
+        return (
+          <div aria-label={props.name} role="img" {...attrs(styles.frame)}>
+            <FadeImage
+              src={communityDragonGameDataUrl(`/lol-game-data/assets/v1/champion-icons/${championId()}.png`)}
+              style={styles.image}
+            />
 
-      <span aria-hidden {...props(styles.mark)}>
-        <Icon name="block" size={16} />
-      </span>
-    </div>
+            <span aria-hidden="true" {...attrs(styles.mark)}>
+              <Icon name="block" size={16} />
+            </span>
+          </div>
+        )
+      }}
+    </Show>
   )
 }
 

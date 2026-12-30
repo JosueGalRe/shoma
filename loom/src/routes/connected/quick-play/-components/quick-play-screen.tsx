@@ -1,53 +1,56 @@
+import { Show } from '@solidjs/web'
+
 import { Button } from '@shoma/ui/button'
 import { ScreenBackground } from '@shoma/ui/screen-background'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useNavigate } from '@tanstack/react-router'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { screenFoot } from '@/components/layout/toast-feet'
 import { TopBar } from '@/components/layout/top-bar'
+import { useNavigationStore } from '@/core/navigation'
+import { useTranslation } from '@/i18n'
 
 import type { QuickPlayScreenProps } from './quick-play-screen-types'
 
 // The pickers' frame, as Figma draws them: title, the picker, and CONFIRM in the "Bottom Action"
-export function QuickPlayScreen({ children, confirmDisabled, hasError, onConfirm, subtitle, title }: QuickPlayScreenProps) {
+export function QuickPlayScreen(props: QuickPlayScreenProps) {
   const { t } = useTranslation()
-  const navigate = useNavigate()
+  const navigation = useNavigationStore()
+  const footRef = screenFoot()
 
   return (
-    <div {...props(styles.screen)}>
+    <div {...attrs(styles.screen)}>
       <ScreenBackground />
 
       <TopBar
         onBack={() => {
-          void navigate({ to: '/connected/lobby' })
+          navigation.goBack({ screen: 'lobby' })
         }}
       />
 
-      <main {...props(styles.content)}>
-        <div {...props(styles.heading)}>
-          <h1 {...props(text.heading2, styles.title)}>{title}</h1>
+      <main {...attrs(styles.content)}>
+        <div {...attrs(styles.heading)}>
+          <h1 {...attrs(text.heading2, styles.title)}>{props.title}</h1>
 
-          {subtitle === undefined ? null : (
-            <p aria-live="polite" {...props(text.body3, styles.subtitle)}>
-              {subtitle}
+          <Show when={props.subtitle !== undefined}>
+            <p aria-live="polite" {...attrs(text.body3, styles.subtitle)}>
+              {props.subtitle}
             </p>
-          )}
+          </Show>
         </div>
 
-        {children}
+        {props.children}
       </main>
 
-      <footer ref={screenFoot} {...props(styles.footer)}>
-        {hasError ? (
-          <p role="alert" {...props(text.body4, styles.error)}>
+      <footer ref={footRef} {...attrs(styles.footer)}>
+        <Show when={props.hasError}>
+          <p role="alert" {...attrs(text.body4, styles.error)}>
             {t('lobby.quickPlay.saveFailed')}
           </p>
-        ) : null}
+        </Show>
 
-        <Button disabled={confirmDisabled} onClick={onConfirm}>
+        <Button disabled={props.confirmDisabled} onClick={props.onConfirm}>
           {t('createLobby.confirm')}
         </Button>
       </footer>

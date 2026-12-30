@@ -1,21 +1,22 @@
 import { Button } from '@shoma/ui/button'
 import { Modal } from '@shoma/ui/modal'
 import { create } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+
+import { useTranslation } from '@/i18n'
 
 import type { LeaveLobbyModalProps } from './leave-lobby-modal-types'
 
 // Leaving a party can't be undone without a new invite, so it asks first
-export function LeaveLobbyModal({ onLeave, onOpenChange, open }: LeaveLobbyModalProps) {
+export function LeaveLobbyModal(props: LeaveLobbyModalProps) {
   const { t } = useTranslation()
 
   return (
-    <Modal open={open} title={t('lobby.leaveConfirm')} onOpenChange={onOpenChange}>
+    <Modal open={props.open} title={t('lobby.leaveConfirm')} onOpenChange={props.onOpenChange}>
       <Button
         style={styles.fullWidth}
         onClick={() => {
-          onOpenChange(false)
-          onLeave()
+          props.onOpenChange(false)
+          props.onLeave()
         }}
       >
         {t('common.leave')}
@@ -25,7 +26,7 @@ export function LeaveLobbyModal({ onLeave, onOpenChange, open }: LeaveLobbyModal
         style={styles.fullWidth}
         variant="secondary"
         onClick={() => {
-          onOpenChange(false)
+          props.onOpenChange(false)
         }}
       >
         {t('common.cancel')}

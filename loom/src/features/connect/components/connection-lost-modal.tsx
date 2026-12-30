@@ -1,16 +1,16 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { createEffect, createMemo, createSignal, onSettled } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { Icon } from '@shoma/ui/icon'
 import { Modal } from '@shoma/ui/modal'
 import { OverlayContainer } from '@shoma/ui/overlay-container'
 import { create } from '@stylexjs/stylex'
-import { onlineManager, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
-import { useTranslation } from 'react-i18next'
+import { onlineManager, useQueryClient } from '@tanstack/solid-query'
 
-import { relayStoreSelectors, useRelayStore } from '@/core/state/relay-store'
-import { uiStoreSelectors, useUiStore } from '@/core/state/ui-store'
+import { useNavigationStore } from '@/core/navigation'
+import { useRelayStore } from '@/core/state/relay-store'
+import { useUiStore } from '@/core/state/ui-store'
+import { useTranslation } from '@/i18n'
 
 import { useIsLossShown } from '../hooks/use-is-loss-shown'
 import { useNoticeFocus } from '../hooks/use-notice-focus'
@@ -18,14 +18,6 @@ import { useNoticeFocus } from '../hooks/use-notice-focus'
 import { BlockBehind } from './block-behind'
 
 import type { RelayLostReason } from '@/core/state/relay-store'
-
-function subscribeToOnline(onChange: () => void): () => void {
-  return onlineManager.subscribe(onChange)
-}
-
-function readIsOnline(): boolean {
-  return onlineManager.isOnline()
-}
 
 function getMessageKey(isOnline: boolean, reason: RelayLostReason | null): string {
   if (!isOnline) {
@@ -35,47 +27,61 @@ function getMessageKey(isOnline: boolean, reason: RelayLostReason | null): strin
   return reason === 'client-closed' ? 'connection.lost.clientClosed' : 'connection.lost.pc'
 }
 
+function readRootOverlayContainer(): null {
+  return null
+}
+
 // Figma "Errors" (451:38940): over any connected screen while the relay is away. The session stays and its client
 // Tries again on its own; CLOSE leaves the dashboard DISCONNECTED until Conduit is back
 export function ConnectionLostModal() {
   const { t } = useTranslation()
-  const navigate = useNavigate()
+  const navigation = useNavigationStore()
   const queryClient = useQueryClient()
-  const isLost = useRelayStore(relayStoreSelectors.status) === 'lost'
-  const lostReason = useRelayStore(relayStoreSelectors.lostReason)
-  const isOnline = useSyncExternalStore(subscribeToOnline, readIsOnline)
-  const setDismissed = useUiStore(uiStoreSelectors.setLossDismissed)
+  const relay = useRelayStore()
+  const ui = useUiStore()
+  const isLost = createMemo(() => {
+    return relay.status === 'lost'
+  })
+  const [isOnline, setIsOnline] = createSignal(onlineManager.isOnline())
   const isOpen = useIsLossShown()
   const finalFocus = useNoticeFocus(isOpen)
 
+  onSettled(() => {
+    setIsOnline(onlineManager.isOnline())
+
+    return onlineManager.subscribe(() => {
+      setIsOnline(onlineManager.isOnline())
+    })
+  })
+
   // A new loss opens it again
-  useEffect(() => {
-    if (!isLost) {
-      setDismissed(false)
+  createEffect(isLost, (lost) => {
+    if (!lost) {
+      ui.setLossDismissed(false)
     }
-  }, [isLost, setDismissed])
+  })
 
   const close = () => {
-    const { openChat, setLobbyInviteOverlayOpen, setOpenChat } = useUiStore.getState()
+    const { openChat, setLobbyInviteOverlayOpen, setLossDismissed, setOpenChat } = useUiStore.getState()
 
-    setDismissed(true)
+    setLossDismissed(true)
     // Social stays, disconnected; its chat has no one to show
     setOpenChat({ ...openChat, open: false })
     setLobbyInviteOverlayOpen(false)
     // The screens' data is from before the loss: the dashboard waits without it, and the client's phase loads again
     // Once it's back, taking the screens where the client is
     queryClient.removeQueries({ queryKey: ['lcu'] })
-    void navigate({ to: '/connected/lobby' })
+    navigation.replaceScreen({ screen: 'lobby' })
   }
 
   return (
     // Over the whole window, Social's panel too
-    <OverlayContainer value={null}>
+    <OverlayContainer value={readRootOverlayContainer}>
       <Modal
-        description={t(getMessageKey(isOnline, lostReason))}
+        description={t(getMessageKey(isOnline(), relay.lostReason))}
         finalFocus={finalFocus}
-        icon={isOnline ? undefined : <Icon name="error" size={32} />}
-        open={isOpen}
+        icon={isOnline() ? undefined : <Icon name="error" size={32} />}
+        open={isOpen()}
         style={styles.panel}
         title={t('connection.lost.title')}
         onOpenChange={(open) => {
@@ -84,7 +90,7 @@ export function ConnectionLostModal() {
           }
         }}
       >
-        <BlockBehind active={isOpen} />
+        <BlockBehind active={isOpen()} />
 
         <Button style={styles.fullWidth} variant="secondary" onClick={close}>
           {t('common.close')}

@@ -1,22 +1,154 @@
+import { For, Show } from '@solidjs/web'
+import { createMemo } from 'solid-js'
+
 import { FadeImage } from '@shoma/ui/fade-image'
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { screenFoot } from '@/components/layout/toast-feet'
 import { readRole } from '@/core/lcu/parsers/lobby'
 import { ARENA_SUBTEAMS, arenaSubteamIconUrl, BRAVERY_CHAMPION_ID, championCircleUrl } from '@/features/champ-select/arena'
+import { useTranslation } from '@/i18n'
 
 import { groupBySubteam, readActingActions } from './champ-select-screen-utils'
 
 import type { TeamStripProps } from './champ-select-screen-types'
-import type { ChampSelectMember } from '@/features/champ-select'
+import type { ChampSelectTrade } from '@/core/lcu/parsers/champ-select'
+import type { ChampSelectAction, ChampSelectMember, UseChampSelectResult } from '@/features/champ-select'
 
 function readChampion(member: ChampSelectMember) {
   return member.championId || member.championPickIntent || 0
+}
+
+function SubteamIcon(props: { subteam: number }) {
+  const { t } = useTranslation()
+  const name = () => {
+    return ARENA_SUBTEAMS[props.subteam]
+  }
+
+  return (
+    <Show when={name()}>
+      {(subteamName) => {
+        return (
+          <FadeImage
+            alt={t(`champSelect.subteams.${subteamName()}`)}
+            src={arenaSubteamIconUrl(subteamName())}
+            style={styles.subteamIcon}
+          />
+        )
+      }}
+    </Show>
+  )
+}
+
+function MemberCircle(props: {
+  actingActions: ReadonlyMap<number, ChampSelectAction>
+  isEnemy: boolean
+  isStacked: boolean
+  member: ChampSelectMember
+}) {
+  const acting = () => {
+    return props.actingActions.get(props.member.cellId)
+  }
+  const isBanning = () => {
+    return acting()?.type === 'ban'
+  }
+  const championId = () => {
+    const currentActing = acting()
+
+    return currentActing?.type === 'ban' ? currentActing.championId : readChampion(props.member)
+  }
+
+  return (
+    <span
+      {...attrs(
+        styles.circle,
+        props.isEnemy ? styles.enemy : styles.ally,
+        props.isStacked && styles.stacked,
+        Boolean(acting()) && styles.acting,
+      )}
+    >
+      <Show when={championId() > 0 || championId() === BRAVERY_CHAMPION_ID}>
+        <span {...attrs(styles.art, (isBanning() || props.member.championId === 0) && styles.intent)}>
+          <FadeImage src={championCircleUrl(championId())} style={styles.image} />
+        </span>
+      </Show>
+
+      <span aria-hidden="true" {...attrs(styles.banMark, !isBanning() && styles.hidden)}>
+        <Icon name="block" size={20} />
+      </span>
+    </span>
+  )
+}
+
+function MemberRow(props: {
+  actingActions: ReadonlyMap<number, ChampSelectAction>
+  champSelect: UseChampSelectResult
+  isEnemy: boolean
+  member: ChampSelectMember
+  onTrade: (trade: ChampSelectTrade) => void
+}) {
+  const { t } = useTranslation()
+  const role = () => {
+    return readRole(props.member.assignedPosition?.toUpperCase())
+  }
+  const champion = () => {
+    const id = readChampion(props.member)
+
+    return (
+      props.champSelect.champions.find((each) => {
+        return each.id === id
+      })?.name ?? ''
+    )
+  }
+  const label = () => {
+    const currentRole = role()
+
+    return currentRole === 'UNSELECTED' ? champion() : t(`lobby.roles.${currentRole.toLowerCase()}`)
+  }
+  const trade = () => {
+    return props.champSelect.trades.find(({ cellId, state }) => {
+      return cellId === props.member.cellId && (state === 'AVAILABLE' || state === 'SENT')
+    })
+  }
+
+  return (
+    <li {...attrs(styles.row)}>
+      <MemberCircle actingActions={props.actingActions} isEnemy={props.isEnemy} isStacked={false} member={props.member} />
+
+      <span {...attrs(text.body3, styles.names)}>
+        <Show when={label()}>
+          {(currentLabel) => {
+            return <span {...attrs(styles.name, styles.position)}>{currentLabel()}</span>
+          }}
+        </Show>
+
+        <span {...attrs(styles.name)}>{props.member.gameName || t('champSelect.hiddenSummoner')}</span>
+      </span>
+
+      <Show when={trade()}>
+        {(currentTrade) => {
+          return (
+            <IconButton
+              aria-label={t(currentTrade().state === 'SENT' ? 'champSelect.trade.cancel' : 'champSelect.trade.ask', {
+                champion: champion(),
+              })}
+              style={styles.trade}
+              variant={currentTrade().state === 'SENT' ? 'filled' : 'default'}
+              onClick={() => {
+                props.onTrade(currentTrade())
+              }}
+            >
+              <Icon name="switch" />
+            </IconButton>
+          )
+        }}
+      </Show>
+    </li>
+  )
 }
 
 // Figma "Teams Picks": both teams' champions as overlapping circles, the player's on the left; the arrow opens them as
@@ -24,159 +156,134 @@ function readChampion(member: ChampSelectMember) {
 // Button by each ally that can trade, filled while the player's request waits on them. A ring marks whoever the turn
 // Waits on; while they ban, the client's ban mark covers the champion they hover to ban. The other team's circles stay
 // Empty under it, since the LCU hides their bans until the reveal. Arena's rivals go by team, each with the client's icon
-export function TeamStrip({ champSelect, onOpenChange, onTrade, open }: TeamStripProps) {
+export function TeamStrip(props: TeamStripProps) {
   const { t } = useTranslation()
-  const actingActions = readActingActions(champSelect.session)
-  const subteams = champSelect.subteamSize ? groupBySubteam(champSelect.enemyTeam, champSelect.subteamSize) : []
-
-  function renderSubteamIcon(subteam: number) {
-    const name = ARENA_SUBTEAMS[subteam]
-
-    return name ? (
-      <FadeImage alt={t(`champSelect.subteams.${name}`)} src={arenaSubteamIconUrl(name)} style={styles.subteamIcon} />
-    ) : null
-  }
-
-  function readChampionName(championId: number) {
-    return (
-      champSelect.champions.find(({ id }) => {
-        return id === championId
-      })?.name ?? ''
-    )
-  }
-
-  function renderCircle(member: ChampSelectMember, isEnemy: boolean, isStacked: boolean) {
-    const acting = actingActions.get(member.cellId)
-    const isBanning = acting?.type === 'ban'
-    const championId = isBanning ? acting.championId : readChampion(member)
-
-    return (
-      <span
-        key={member.cellId}
-        {...props(styles.circle, isEnemy ? styles.enemy : styles.ally, isStacked && styles.stacked, acting && styles.acting)}
-      >
-        {championId > 0 || championId === BRAVERY_CHAMPION_ID ? (
-          <span {...props(styles.art, (isBanning || member.championId === 0) && styles.intent)}>
-            <FadeImage src={championCircleUrl(championId)} style={styles.image} />
-          </span>
-        ) : null}
-
-        <span aria-hidden {...props(styles.banMark, !isBanning && styles.hidden)}>
-          <Icon name="block" size={20} />
-        </span>
-      </span>
-    )
-  }
-
-  function renderRow(member: ChampSelectMember, isEnemy: boolean) {
-    const role = readRole(member.assignedPosition?.toUpperCase())
-    const champion = readChampionName(readChampion(member))
-    const label = role === 'UNSELECTED' ? champion : t(`lobby.roles.${role.toLowerCase()}`)
-    const trade = champSelect.trades.find(({ cellId, state }) => {
-      return cellId === member.cellId && (state === 'AVAILABLE' || state === 'SENT')
-    })
-
-    return (
-      <li key={member.cellId} {...props(styles.row)}>
-        {renderCircle(member, isEnemy, false)}
-
-        <span {...props(text.body3, styles.names)}>
-          {label ? <span {...props(styles.name, styles.position)}>{label}</span> : null}
-
-          <span {...props(styles.name)}>{member.gameName || t('champSelect.hiddenSummoner')}</span>
-        </span>
-
-        {trade ? (
-          <IconButton
-            aria-label={t(trade.state === 'SENT' ? 'champSelect.trade.cancel' : 'champSelect.trade.ask', { champion })}
-            style={styles.trade}
-            variant={trade.state === 'SENT' ? 'filled' : 'default'}
-            onClick={() => {
-              onTrade(trade)
-            }}
-          >
-            <Icon name="switch" />
-          </IconButton>
-        ) : null}
-      </li>
-    )
-  }
+  const footRef = screenFoot()
+  const actingActions = createMemo(() => {
+    return readActingActions(props.champSelect.session)
+  })
+  const subteams = createMemo(() => {
+    return props.champSelect.subteamSize ? groupBySubteam(props.champSelect.enemyTeam, props.champSelect.subteamSize) : []
+  })
 
   return (
-    <div {...props(styles.root)}>
-      <div ref={screenFoot} {...props(styles.panel, open && styles.panelOpen, open && subteams.length > 5 && styles.panelTall)}>
-        <div aria-hidden={open} inert={open} {...props(styles.collapsed, open && styles.hidden)}>
-          <span {...props(styles.stack)}>
-            {champSelect.team.map((member) => {
-              return renderCircle(member, false, true)
-            })}
+    <div {...attrs(styles.root)}>
+      <div
+        ref={footRef}
+        {...attrs(styles.panel, props.open && styles.panelOpen, props.open && subteams().length > 5 && styles.panelTall)}
+      >
+        <div
+          aria-hidden={props.open ? 'true' : 'false'}
+          inert={props.open}
+          {...attrs(styles.collapsed, props.open && styles.hidden)}
+        >
+          <span {...attrs(styles.stack)}>
+            <For each={props.champSelect.team}>
+              {(member) => {
+                return <MemberCircle isStacked actingActions={actingActions()} isEnemy={false} member={member} />
+              }}
+            </For>
           </span>
 
-          {subteams.length > 0 ? (
-            <span {...props(styles.subteamIcons)}>
-              {subteams.map(({ subteam }) => {
-                return (
-                  <span key={subteam} {...props(styles.collapsedSubteam)}>
-                    {renderSubteamIcon(subteam)}
-                  </span>
-                )
-              })}
+          <Show
+            when={subteams().length > 0}
+            fallback={
+              <span {...attrs(styles.stack)}>
+                <For each={props.champSelect.enemyTeam}>
+                  {(member) => {
+                    return <MemberCircle isEnemy isStacked actingActions={actingActions()} member={member} />
+                  }}
+                </For>
+              </span>
+            }
+          >
+            <span {...attrs(styles.subteamIcons)}>
+              <For each={subteams()}>
+                {(entry) => {
+                  return (
+                    <span {...attrs(styles.collapsedSubteam)}>
+                      <SubteamIcon subteam={entry.subteam} />
+                    </span>
+                  )
+                }}
+              </For>
             </span>
-          ) : (
-            <span {...props(styles.stack)}>
-              {champSelect.enemyTeam.map((member) => {
-                return renderCircle(member, true, true)
-              })}
-            </span>
-          )}
+          </Show>
         </div>
 
         <IconButton
-          aria-expanded={open}
-          aria-label={t(open ? 'champSelect.hideTeams' : 'champSelect.showTeams')}
+          aria-expanded={props.open ? 'true' : 'false'}
+          aria-label={t(props.open ? 'champSelect.hideTeams' : 'champSelect.showTeams')}
           style={styles.toggle}
           onClick={() => {
-            onOpenChange(!open)
+            props.onOpenChange(!props.open)
           }}
         >
-          <Icon name={open ? 'arrow-down' : 'arrow-up'} />
+          <Icon name={props.open ? 'arrow-down' : 'arrow-up'} />
         </IconButton>
 
-        <div inert={!open} {...props(styles.lists, !open && styles.hidden)}>
-          <section {...props(styles.team)}>
-            <h2 {...props(text.body3, styles.heading, styles.allyHeading)}>{t('champSelect.yourTeam')}</h2>
+        <div inert={!props.open} {...attrs(styles.lists, !props.open && styles.hidden)}>
+          <section {...attrs(styles.team)}>
+            <h2 {...attrs(text.body3, styles.heading, styles.allyHeading)}>{t('champSelect.yourTeam')}</h2>
 
-            <ul {...props(styles.members)}>
-              {champSelect.team.map((member) => {
-                return renderRow(member, false)
-              })}
+            <ul {...attrs(styles.members)}>
+              <For each={props.champSelect.team}>
+                {(member) => {
+                  return (
+                    <MemberRow
+                      actingActions={actingActions()}
+                      champSelect={props.champSelect}
+                      isEnemy={false}
+                      member={member}
+                      onTrade={props.onTrade}
+                    />
+                  )
+                }}
+              </For>
             </ul>
           </section>
 
-          <section {...props(styles.team)}>
-            <h2 {...props(text.body3, styles.heading, styles.enemyHeading)}>{t('champSelect.enemyTeam')}</h2>
+          <section {...attrs(styles.team)}>
+            <h2 {...attrs(text.body3, styles.heading, styles.enemyHeading)}>{t('champSelect.enemyTeam')}</h2>
 
-            {subteams.length > 0 ? (
-              <ul {...props(styles.members, styles.subteams)}>
-                {subteams.map(({ members, subteam }) => {
-                  return (
-                    <li key={subteam} {...props(styles.row)}>
-                      {renderSubteamIcon(subteam)}
+            <Show
+              when={subteams().length > 0}
+              fallback={
+                <ul {...attrs(styles.members)}>
+                  <For each={props.champSelect.enemyTeam}>
+                    {(member) => {
+                      return (
+                        <MemberRow
+                          isEnemy
+                          actingActions={actingActions()}
+                          champSelect={props.champSelect}
+                          member={member}
+                          onTrade={props.onTrade}
+                        />
+                      )
+                    }}
+                  </For>
+                </ul>
+              }
+            >
+              <ul {...attrs(styles.members, styles.subteams)}>
+                <For each={subteams()}>
+                  {(entry) => {
+                    return (
+                      <li {...attrs(styles.row)}>
+                        <SubteamIcon subteam={entry.subteam} />
 
-                      {members.map((member) => {
-                        return renderCircle(member, true, false)
-                      })}
-                    </li>
-                  )
-                })}
+                        <For each={entry.members}>
+                          {(member) => {
+                            return <MemberCircle isEnemy actingActions={actingActions()} isStacked={false} member={member} />
+                          }}
+                        </For>
+                      </li>
+                    )
+                  }}
+                </For>
               </ul>
-            ) : (
-              <ul {...props(styles.members)}>
-                {champSelect.enemyTeam.map((member) => {
-                  return renderRow(member, true)
-                })}
-              </ul>
-            )}
+            </Show>
           </section>
         </div>
       </div>

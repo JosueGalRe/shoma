@@ -1,15 +1,16 @@
-import { useLayoutEffect, useRef } from 'react'
+import { createEffect, onCleanup } from 'solid-js'
 
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
 import { useToast } from '@shoma/ui/use-toast'
-import { useQuery } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
+import { useQuery } from '@tanstack/solid-query'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { createLcuQueryOptions, gameMapsDescriptor, gameQueuesDescriptor } from '@/core/lcu/queries'
+import { readQueryData } from '@/core/query-utils'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { findQueueMap } from '@/features/lobby/create-lobby-utils'
+import { useTranslation } from '@/i18n'
 
 import { useInvites } from '../use-invites'
 
@@ -21,85 +22,109 @@ export function ReceivedInvites() {
   const { t } = useTranslation()
   const toast = useToast()
   const transport = useSharedLCUTransport()
-  const { acceptInvite, declineInvite, invites } = useInvites()
-  const queuesQuery = useQuery(createLcuQueryOptions(gameQueuesDescriptor, transport))
-  const mapsQuery = useQuery(createLcuQueryOptions(gameMapsDescriptor, transport))
-  // What each shown invite's snackbar says, to add it again only when that changes (the queues load late)
-  const shownRef = useRef(new Map<InvitationId, string>())
-  // The latest callbacks, so the effect only runs when the invites or their names change
-  const latestRef = useRef({ acceptInvite, declineInvite, toast })
-
-  useLayoutEffect(() => {
-    latestRef.current = { acceptInvite, declineInvite, toast }
+  const invitesState = useInvites()
+  const queuesQuery = useQuery(() => {
+    return createLcuQueryOptions(gameQueuesDescriptor, transport())
   })
+  const mapsQuery = useQuery(() => {
+    return createLcuQueryOptions(gameMapsDescriptor, transport())
+  })
+  // What each shown invite's snackbar says, to add it again only when that changes (the queues load late)
+  const shown = new Map<InvitationId, string>()
 
-  useLayoutEffect(() => {
-    const shown = shownRef.current
-    const answer = async (id: InvitationId, call: 'accept' | 'decline') => {
-      const { acceptInvite: accept, declineInvite: decline, toast: toasts } = latestRef.current
-      const ok = await (call === 'accept' ? accept(id) : decline(id))
+  async function answer(id: InvitationId, call: 'accept' | 'decline') {
+    const ok = await (call === 'accept' ? invitesState.acceptInvite(id) : invitesState.declineInvite(id))
 
-      if (ok === false && shown.has(id)) {
-        toasts.add({ title: t('errors.generic'), type: 'error' })
-      }
+    if (ok === false && shown.has(id)) {
+      toast.add({ title: t('errors.generic'), type: 'error' })
     }
+  }
 
-    for (const invite of invites) {
-      const queue = queuesQuery.data?.find(({ id }) => {
-        return id === invite.queueId
-      })
-      const icon = queue ? findQueueMap(queue, mapsQuery.data ?? [])?.assets['game-select-icon-active'] : undefined
-      const image = icon ? communityDragonGameDataUrl(icon) : undefined
-      const title = t('invites.received', { inviterName: invite.inviterName, match: queue?.description ?? invite.gameMode })
-      const key = `${title}${image}`
+  createEffect(
+    () => {
+      const currentInvites = invitesState.invites
+      const queues = readQueryData(queuesQuery)
+      const maps = readQueryData(mapsQuery) ?? []
 
-      if (shown.get(invite.id) !== key) {
-        shown.set(invite.id, key)
+      return currentInvites.map((invite) => {
+        const queue = queues?.find(({ id }) => {
+          return id === invite.queueId
+        })
+        const icon = queue ? findQueueMap(queue, maps)?.assets['game-select-icon-active'] : undefined
+        const image = icon ? communityDragonGameDataUrl(icon) : undefined
+        const title = t('invites.received', {
+          inviterName: invite.inviterName,
+          match: queue?.description ?? invite.gameMode,
+        })
 
-        latestRef.current.toast.add({
-          buttons: (
-            <>
-              <IconButton
-                aria-label={t('invites.accept')}
-                size="small"
-                onClick={() => {
-                  void answer(invite.id, 'accept')
-                }}
-              >
-                <Icon name="checkmark" />
-              </IconButton>
-
-              <IconButton
-                aria-label={t('invites.decline')}
-                size="small"
-                onClick={() => {
-                  void answer(invite.id, 'decline')
-                }}
-              >
-                <Icon name="close" />
-              </IconButton>
-            </>
-          ),
-          id: `invite:${invite.id}`,
+        return {
+          id: invite.id,
           image,
+          key: `${title}${image}`,
           title,
-          type: 'info',
-        })
+        }
+      })
+    },
+    (items) => {
+      for (const item of items) {
+        if (shown.get(item.id) !== item.key) {
+          shown.set(item.id, item.key)
+
+          toast.add({
+            buttons: () => {
+              return (
+                <>
+                  <IconButton
+                    aria-label={t('invites.accept')}
+                    size="small"
+                    onClick={() => {
+                      void answer(item.id, 'accept')
+                    }}
+                  >
+                    <Icon name="checkmark" />
+                  </IconButton>
+
+                  <IconButton
+                    aria-label={t('invites.decline')}
+                    size="small"
+                    onClick={() => {
+                      void answer(item.id, 'decline')
+                    }}
+                  >
+                    <Icon name="close" />
+                  </IconButton>
+                </>
+              )
+            },
+            id: `invite:${item.id}`,
+            image: item.image,
+            title: item.title,
+            type: 'info',
+          })
+        }
       }
+
+      // Answered, expired or no longer available in this phase
+      for (const id of shown.keys()) {
+        if (
+          !items.some((item) => {
+            return item.id === id
+          })
+        ) {
+          toast.close(`invite:${id}`)
+          shown.delete(id)
+        }
+      }
+    },
+  )
+
+  onCleanup(() => {
+    for (const id of shown.keys()) {
+      toast.close(`invite:${id}`)
     }
 
-    // Answered, expired or no longer available in this phase
-    for (const id of shown.keys()) {
-      if (
-        !invites.some((invite) => {
-          return invite.id === id
-        })
-      ) {
-        latestRef.current.toast.close(`invite:${id}`)
-        shown.delete(id)
-      }
-    }
-  }, [invites, mapsQuery.data, queuesQuery.data, t])
+    shown.clear()
+  })
 
   return null
 }

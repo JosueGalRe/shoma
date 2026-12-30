@@ -1,15 +1,15 @@
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
 import { text } from '@shoma/ui/text'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 // Mirrors the Figma UI KIT icon buttons, then the icons the screens actually use
 export function IconButtonShowcase() {
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>IconButton</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>IconButton</h2>
 
-      <div {...props(styles.row)}>
+      <div {...attrs(styles.row)}>
         <IconButton aria-label="Chat" size="large">
           <Icon name="chat" size={32} />
         </IconButton>
@@ -31,7 +31,7 @@ export function IconButtonShowcase() {
         </IconButton>
       </div>
 
-      <div {...props(styles.row)}>
+      <div {...attrs(styles.row)}>
         <IconButton aria-label="Back">
           <Icon name="arrow-left" />
         </IconButton>

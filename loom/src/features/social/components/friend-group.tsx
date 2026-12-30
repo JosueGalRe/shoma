@@ -1,43 +1,52 @@
-import { useState } from 'react'
+import { Show } from '@solidjs/web'
+import { createSignal } from 'solid-js'
 
-import { Collapsible } from '@base-ui/react/collapsible'
+import { Collapsible } from '@kobalte/core/collapsible'
 import { Icon } from '@shoma/ui/icon'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
 
 import { UnreadBadge } from './unread-badge'
 
 import type { FriendGroupProps } from '../social-types'
 
 // Figma "Group": a list of friends that folds under its name, as the lobby's invite folders do
-export function FriendGroup({ children, title, unread = 0 }: FriendGroupProps) {
-  const [isOpen, setIsOpen] = useState(true)
+export function FriendGroup(props: FriendGroupProps) {
+  const [isOpen, setIsOpen] = createSignal(true)
+  const unread = () => {
+    return props.unread ?? 0
+  }
 
   return (
-    <Collapsible.Root open={isOpen} onOpenChange={setIsOpen} {...props(styles.root)}>
-      <Collapsible.Trigger {...props(text.heading3Medium, styles.trigger)}>
-        {title}
+    <Collapsible open={isOpen()} onOpenChange={setIsOpen} {...attrs(styles.root)}>
+      <Collapsible.Trigger {...attrs(text.heading3Medium, styles.trigger)}>
+        {props.title}
 
-        <Icon name="arrow-down" size={20} style={[styles.chevron, !isOpen && styles.chevronClosed]} />
+        <Icon name="arrow-down" size={20} style={[styles.chevron, !isOpen() && styles.chevronClosed]} />
 
         {/* The client counts them on the name only while the friends are hidden */}
-        {!isOpen && unread > 0 ? <UnreadBadge count={unread} /> : null}
+        <Show when={!isOpen() && unread() > 0}>
+          <UnreadBadge count={unread()} />
+        </Show>
       </Collapsible.Trigger>
 
-      <Collapsible.Panel
-        className={(state) => {
-          return props(
-            styles.panel,
-            (state.transitionStatus === 'starting' || state.transitionStatus === 'ending') && styles.folded,
-          ).className
-        }}
-      >
-        <ul {...props(styles.list)}>{children}</ul>
-      </Collapsible.Panel>
-    </Collapsible.Root>
+      <Collapsible.Content {...attrs(styles.panel)}>
+        <ul {...attrs(styles.list)}>{props.children}</ul>
+      </Collapsible.Content>
+    </Collapsible>
   )
 }
+
+const slideDown = keyframes({
+  from: { height: 0 },
+  to: { height: 'var(--kb-collapsible-content-height)' },
+})
+
+const slideUp = keyframes({
+  from: { height: 'var(--kb-collapsible-content-height)' },
+  to: { height: 0 },
+})
 
 const styles = create({
   chevron: {
@@ -46,9 +55,6 @@ const styles = create({
   },
   chevronClosed: {
     transform: 'rotate(-90deg)',
-  },
-  folded: {
-    height: 0,
   },
   // Figma: 8 under the name and between the 72px rows
   list: {
@@ -61,11 +67,10 @@ const styles = create({
     paddingInline: 0,
   },
   panel: {
-    height: 'var(--collapsible-panel-height)',
+    animationDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
+    animationName: { ':is([data-closed])': slideUp, ':is([data-expanded])': slideDown, default: 'none' },
+    animationTimingFunction: 'ease-out',
     overflow: 'hidden',
-    transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
-    transitionProperty: 'height',
-    transitionTimingFunction: 'ease-out',
   },
   root: {
     display: 'flex',

@@ -1,11 +1,11 @@
-import type { ReactNode } from 'react'
+import type { JSX } from '@solidjs/web'
 
 import type { SummonerSpell } from '@/core/lcu/queries/summoner'
 import type { QuickPlaySlots } from '@/features/lobby/hooks/use-quick-play-slots'
 import type { RoleSlot } from '@/features/lobby/utils/compute-role-preferences'
 
 export interface QuickPlayScreenProps {
-  children: ReactNode
+  children: JSX.Element
   confirmDisabled: boolean
   hasError: boolean
   onConfirm: () => void

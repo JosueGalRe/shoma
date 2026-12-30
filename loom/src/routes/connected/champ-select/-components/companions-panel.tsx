@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { Icon } from '@shoma/ui/icon'
@@ -11,9 +12,8 @@ import { TextField } from '@shoma/ui/text-field'
 import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { useToast } from '@shoma/ui/use-toast'
-import { create, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+import { useQuery } from '@tanstack/solid-query'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
@@ -36,9 +36,10 @@ import {
   searchCompanions,
   sortCompanions,
 } from '@/features/champ-select/cosmetic-utils'
-import { useOpenIn } from '@/features/champ-select/hooks/use-champ-select-context'
 import { focusSectionTab, useReturnFocus } from '@/features/champ-select/hooks/use-return-focus'
 import { canChangeLoadout } from '@/features/champ-select/loadout-access'
+import { readQueryData } from '@/features/champ-select/query-utils'
+import { useTranslation } from '@/i18n'
 
 import { ChampSelectAction } from './champ-select-action'
 import { readSaveNote } from './save-note'
@@ -49,67 +50,175 @@ const NONE = '0'
 // An event is newer than what was asked for before it
 const inventoryUpdates = { ...companionInventoryDescriptor, supersedesReads: true }
 
+interface CompanionTileProps {
+  disabledIds: ReadonlySet<string> | null
+  isSaving: boolean
+  onInfo: (companionId: number, opener: HTMLElement) => void
+  owner: OwnedCompanion
+  selectedId: number | null
+}
+
+function CompanionTile(props: CompanionTileProps) {
+  const { t } = useTranslation()
+  const allowed = createMemo(() => {
+    return props.owner.levels.filter(({ contentId }) => {
+      return !props.disabledIds?.has(contentId)
+    })
+  })
+  const shown = createMemo(() => {
+    return (
+      props.owner.levels.find(({ itemId }) => {
+        return itemId === props.selectedId
+      }) ??
+      allowed().at(-1) ??
+      props.owner.companion
+    )
+  })
+
+  return (
+    <Tile
+      disabled={props.isSaving || allowed().length === 0}
+      image={shown().loadoutsIcon ? communityDragonGameDataUrl(shown().loadoutsIcon) : ''}
+      infoLabel={t('champSelect.companions.about', { name: shown().name })}
+      label={shown().name}
+      loading="lazy"
+      style={styles.tile}
+      value={String(shown().itemId)}
+      onInfoClick={(event) => {
+        if (event.currentTarget instanceof HTMLElement) {
+          props.onInfo(props.owner.companion.itemId, event.currentTarget)
+        }
+      }}
+    />
+  )
+}
+
 // Figma "Tacticians" (343:28111, 345:28907): the player's own companions by family, each at its highest level the queue
 // Takes; its info has the others. Other modes share the one picked, which CONFIRM says before it's saved
-export function CompanionsPanel({ actionSlot, contextId, editor }: CompanionsPanelProps) {
+export function CompanionsPanel(props: CompanionsPanelProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
   const toast = useToast()
-  const hasLastAcquired = useQuery(createLcuQueryOptions(companionLastAcquiredDescriptor, transport)).data === true
-  const hasRarityTags = useQuery(createLcuQueryOptions(companionRarityTagsDescriptor, transport)).data === true
-  const [search, setSearch] = useState('')
-  const [sort, setSort] = useState<CompanionSort>('default')
-  const [isSortOpen, setIsSortOpen] = useState(false)
-  const [infoId, setInfoId] = useState<number | null>(null)
-  // Null suspends an open sheet until this context's inventory tells us which levels are still available.
-  const [isInfoOpen, setIsInfoOpen] = useState<boolean | null>(false)
-  const [decision, setDecision] = useState<CompanionDecision | null>(null)
-  const [isDeciding, setIsDeciding] = useOpenIn(contextId)
+  const lastAcquiredQuery = useQuery(() => {
+    return createLcuQueryOptions(companionLastAcquiredDescriptor, transport())
+  })
+  const rarityTagsQuery = useQuery(() => {
+    return createLcuQueryOptions(companionRarityTagsDescriptor, transport())
+  })
+  const hasLastAcquired = () => {
+    return readQueryData(lastAcquiredQuery) === true
+  }
+  const hasRarityTags = () => {
+    return readQueryData(rarityTagsQuery) === true
+  }
+
+  const [search, setSearch] = createSignal<string>((prev) => {
+    return props.editor.inventory ? (prev ?? '') : ''
+  })
+  const [sort, setSort] = createSignal<CompanionSort>((prev) => {
+    return props.editor.inventory ? (prev ?? 'default') : 'default'
+  })
+  const [isSortOpen, setIsSortOpen] = createSignal<boolean>((prev) => {
+    return props.editor.inventory ? (prev ?? false) : false
+  })
+  const [infoId, setInfoId] = createSignal<number | null>(null)
+  const [decision, setDecision] = createSignal<CompanionDecision | null>((prev) => {
+    return props.editor.inventory ? (prev ?? null) : null
+  })
   const sorted = useReturnFocus()
   const informed = useReturnFocus()
   const decided = useReturnFocus()
-  const { disabledIds, inventory, isModeClear, isOpen, isSaving, selectedId } = editor
-  const owned = inventory ? readOwnedCompanions(inventory.groups, inventory.defaultItemId) : []
-  const info = owned
-    .flatMap(({ companions }) => {
-      return companions
-    })
-    .find(({ companion }) => {
-      return companion.itemId === infoId
-    })
-  const canSortByDate = hasLastAcquired && hasAcquiredDates(owned)
-  const groups = searchCompanions(sortCompanions(owned, canSortByDate ? sort : 'default', hasRarityTags), search)
+
+  const owned = createMemo(() => {
+    const currentInventory = props.editor.inventory
+
+    return currentInventory ? readOwnedCompanions(currentInventory.groups, currentInventory.defaultItemId) : []
+  })
+  const info = createMemo(() => {
+    const currentInfoId = infoId()
+
+    return owned()
+      .flatMap(({ companions }) => {
+        return companions
+      })
+      .find(({ companion }) => {
+        return companion.itemId === currentInfoId
+      })
+  })
+  const canSortByDate = createMemo(() => {
+    return hasLastAcquired() && hasAcquiredDates(owned())
+  })
+  const groups = createMemo(() => {
+    return searchCompanions(sortCompanions(owned(), canSortByDate() ? sort() : 'default', hasRarityTags()), search())
+  })
   // There's nothing to do then but ask again what the queue takes
-  const isBlocked = disabledIds === null && !editor.isLoading
-  const canSave = editor.isChanged && editor.isKnown && isModeClear && isOpen && !isSaving && disabledIds !== null
-  const note = readSaveNote({ ...editor, isBlocked })
+  const isBlocked = () => {
+    return props.editor.disabledIds === null && !props.editor.isLoading
+  }
+  const canSave = createMemo(() => {
+    return (
+      props.editor.isChanged &&
+      props.editor.isKnown &&
+      props.editor.isModeClear &&
+      props.editor.isOpen &&
+      !props.editor.isSaving &&
+      props.editor.disabledIds !== null
+    )
+  })
+  const note = createMemo(() => {
+    return readSaveNote({
+      isBlocked: isBlocked(),
+      isKnown: props.editor.isKnown,
+      isModeClear: props.editor.isModeClear,
+      isOpen: props.editor.isOpen,
+      isSaving: props.editor.isSaving,
+      problem: props.editor.problem,
+    })
+  })
+
+  // Null suspends an open sheet until this context's inventory tells us which levels are still available.
+  const [isInfoOpen, setIsInfoOpen] = createSignal<boolean | null>((prev: boolean | null = false) => {
+    const currentInventory = props.editor.inventory
+    const currentInfo = info()
+
+    if (prev && !currentInfo) {
+      return currentInventory ? false : null
+    }
+
+    if (prev === null && currentInventory && !props.editor.isLoading) {
+      const allowed = currentInfo?.levels.some(({ contentId }) => {
+        return props.editor.disabledIds && !props.editor.disabledIds.has(contentId)
+      })
+
+      return Boolean(allowed) && props.editor.isModeClear && props.editor.isOpen && !props.editor.hasError
+    }
+
+    return prev
+  })
+
+  // What can't be saved anymore isn't asked about, nor is it once it can be again
+  const [isDecidingState, setIsDecidingState] = createSignal<{ contextId: number; open: boolean }>((prev) => {
+    const currentContextId = props.contextId
+
+    if (!prev || prev.contextId !== currentContextId || !canSave()) {
+      return { contextId: currentContextId, open: false }
+    }
+
+    return prev
+  })
+  const isDeciding = () => {
+    return isDecidingState().open
+  }
+
+  function setIsDeciding(open: boolean) {
+    setIsDecidingState({ contextId: props.contextId, open })
+  }
 
   useLcuObserverSync(inventoryUpdates, transport)
 
-  if (isInfoOpen && !info) {
-    setIsInfoOpen(inventory ? false : null)
-  } else if (isInfoOpen === null && inventory && !editor.isLoading) {
-    const allowed = info?.levels.some(({ contentId }) => {
-      return disabledIds && !disabledIds.has(contentId)
-    })
-
-    setIsInfoOpen(Boolean(allowed) && isModeClear && isOpen && !editor.hasError)
-  }
-
-  if (!inventory && (search || sort !== 'default' || isSortOpen || decision)) {
-    setSearch('')
-    setSort('default')
-    setIsSortOpen(false)
-    setDecision(null)
-  }
-
-  // What can't be saved anymore isn't asked about, nor is it once it can be again
-  if (isDeciding && !canSave) {
-    setIsDeciding(false)
-  }
-
   function readName(itemId: number) {
-    const level = inventory ? findCompanionLevel(inventory, itemId) : undefined
+    const currentInventory = props.editor.inventory
+    const level = currentInventory ? findCompanionLevel(currentInventory, itemId) : undefined
 
     if (itemId === 0) {
       return t('champSelect.companions.none')
@@ -118,229 +227,224 @@ export function CompanionsPanel({ actionSlot, contextId, editor }: CompanionsPan
     return level ? t('champSelect.companions.nameLevel', { level: level.level, name: level.name }) : `#${itemId}`
   }
 
-  function renderCompanion(owner: OwnedCompanion) {
-    const { companion, levels } = owner
-    const allowed = levels.filter(({ contentId }) => {
-      return !disabledIds?.has(contentId)
-    })
-    const shown =
-      levels.find(({ itemId }) => {
-        return itemId === selectedId
-      }) ??
-      allowed.at(-1) ??
-      companion
-
-    return (
-      <Tile
-        key={companion.itemId}
-        disabled={isSaving || allowed.length === 0}
-        image={shown.loadoutsIcon ? communityDragonGameDataUrl(shown.loadoutsIcon) : ''}
-        infoLabel={t('champSelect.companions.about', { name: shown.name })}
-        label={shown.name}
-        loading="lazy"
-        style={styles.tile}
-        value={String(shown.itemId)}
-        onInfoClick={({ currentTarget }) => {
-          informed.keepOpener(currentTarget)
-          setInfoId(companion.itemId)
-          setIsInfoOpen(true)
-        }}
-      />
-    )
-  }
-
   return (
-    <div key={inventory ? contextId : 'pending'} {...props(styles.root)}>
-      <div {...props(styles.searchRow)}>
-        <TextField
-          aria-label={t('champSelect.companions.search')}
-          autoComplete="off"
-          clearLabel={t('lobby.quickPlay.clearSearch')}
-          enterKeyHint="search"
-          placeholder={t('lobby.quickPlay.searchSheet')}
-          style={styles.search}
-          value={search}
-          onValueChange={setSearch}
-        />
+    <Show keyed when={props.editor.inventory ? `ctx-${props.contextId}` : 'pending'}>
+      <div {...attrs(styles.root)}>
+        <div {...attrs(styles.searchRow)}>
+          <TextField
+            aria-label={t('champSelect.companions.search')}
+            autocomplete="off"
+            clearLabel={t('lobby.quickPlay.clearSearch')}
+            enterkeyhint="search"
+            placeholder={t('lobby.quickPlay.searchSheet')}
+            style={styles.search}
+            value={search()}
+            onValueChange={setSearch}
+          />
 
-        <IconButton
-          aria-label={t('lobby.quickPlay.sortBy')}
-          disabled={!canSortByDate}
-          onClick={({ currentTarget }) => {
-            sorted.keepOpener(currentTarget)
-            setIsSortOpen(true)
-          }}
-        >
-          <Icon name="sort" />
-        </IconButton>
-      </div>
+          <IconButton
+            aria-label={t('lobby.quickPlay.sortBy')}
+            disabled={!canSortByDate()}
+            onClick={(event: MouseEvent) => {
+              if (event.currentTarget instanceof HTMLElement) {
+                sorted.keepOpener(event.currentTarget)
+              }
 
-      <ScrollArea contentStyle={styles.content} style={styles.scroll}>
-        {inventory ? (
-          <>
+              setIsSortOpen(true)
+            }}
+          >
+            <Icon name="sort" />
+          </IconButton>
+        </div>
+
+        <ScrollArea contentStyle={styles.content} style={styles.scroll}>
+          <Show
+            when={props.editor.inventory}
+            fallback={
+              <div {...attrs(styles.pending)}>
+                <Show
+                  when={props.editor.hasError && !props.editor.isLoading}
+                  fallback={<Loader aria-label={t('common.loading')} />}
+                >
+                  <p role="alert" {...attrs(text.body2, styles.subtitle)}>
+                    {t('champSelect.companions.error')}
+                  </p>
+
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      props.editor.readAgain()
+                    }}
+                  >
+                    {t('common.retry')}
+                  </Button>
+                </Show>
+              </div>
+            }
+          >
             <RadioGroup
               aria-label={t('champSelect.companions.title')}
-              disabled={isSaving}
-              value={selectedId === 0 ? NONE : ''}
+              disabled={props.editor.isSaving}
+              value={props.editor.selectedId === 0 ? NONE : ''}
               onValueChange={() => {
-                editor.pick(0)
+                props.editor.pick(0)
               }}
             >
               <Radio
-                disabled={disabledIds?.has(NO_COMPANION_CONTENT_ID)}
+                disabled={props.editor.disabledIds?.has(NO_COMPANION_CONTENT_ID)}
                 label={t('champSelect.companions.none')}
                 value={NONE}
               />
             </RadioGroup>
 
-            <p role="status" {...props(text.body3, styles.empty)}>
-              {groups.length === 0
-                ? t(owned.length === 0 ? 'champSelect.companions.noneOwned' : 'champSelect.companions.noMatch')
-                : null}
+            <p role="status" {...attrs(text.body3, styles.empty)}>
+              <Show when={groups().length === 0}>
+                {t(owned().length === 0 ? 'champSelect.companions.noneOwned' : 'champSelect.companions.noMatch')}
+              </Show>
             </p>
 
-            {groups.map((group) => {
-              return (
-                <section key={group.id} aria-label={group.name} {...props(styles.group)}>
-                  <h2 {...props(text.heading2, styles.subtitle)}>{group.name}</h2>
+            <For each={groups()}>
+              {(group) => {
+                return (
+                  <section aria-label={group.name} {...attrs(styles.group)}>
+                    <h2 {...attrs(text.heading2, styles.subtitle)}>{group.name}</h2>
 
-                  <TileGroup
-                    aria-label={group.name}
-                    style={styles.grid}
-                    value={selectedId === null ? [] : [String(selectedId)]}
-                    onValueChange={(values) => {
-                      const picked = values.find((value) => {
-                        return value !== String(selectedId)
-                      })
+                    <TileGroup
+                      aria-label={group.name}
+                      style={styles.grid}
+                      value={props.editor.selectedId === null ? [] : [String(props.editor.selectedId)]}
+                      onValueChange={(values) => {
+                        const currentSelected = props.editor.selectedId
+                        const picked = values.find((value) => {
+                          return value !== String(currentSelected)
+                        })
 
-                      // Tapping the picked one again keeps it
-                      if (picked !== undefined) {
-                        editor.pick(Number(picked))
-                      }
-                    }}
-                  >
-                    {group.companions.map(renderCompanion)}
-                  </TileGroup>
-                </section>
-              )
-            })}
-          </>
-        ) : (
-          <div {...props(styles.pending)}>
-            {editor.hasError && !editor.isLoading ? (
-              <>
-                <p role="alert" {...props(text.body2, styles.subtitle)}>
-                  {t('champSelect.companions.error')}
-                </p>
+                        // Tapping the picked one again keeps it
+                        if (picked !== undefined) {
+                          props.editor.pick(Number(picked))
+                        }
+                      }}
+                    >
+                      <For each={group.companions}>
+                        {(owner) => {
+                          return (
+                            <CompanionTile
+                              disabledIds={props.editor.disabledIds}
+                              isSaving={props.editor.isSaving}
+                              owner={owner}
+                              selectedId={props.editor.selectedId}
+                              onInfo={(companionId, opener) => {
+                                informed.keepOpener(opener)
+                                setInfoId(companionId)
+                                setIsInfoOpen(true)
+                              }}
+                            />
+                          )
+                        }}
+                      </For>
+                    </TileGroup>
+                  </section>
+                )
+              }}
+            </For>
+          </Show>
+        </ScrollArea>
 
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    editor.readAgain()
-                  }}
-                >
-                  {t('common.retry')}
-                </Button>
-              </>
-            ) : (
-              <Loader aria-label={t('common.loading')} />
-            )}
-          </div>
-        )}
-      </ScrollArea>
+        <SortSheet
+          finalFocus={sorted.finalFocus}
+          open={isSortOpen()}
+          sort={sort()}
+          sorts={[
+            { label: t('champSelect.companions.sorts.default'), value: 'default' },
+            { label: t('champSelect.companions.sorts.acquired'), value: 'acquired' },
+          ]}
+          onApply={setSort}
+          onOpenChange={setIsSortOpen}
+        />
 
-      <SortSheet
-        finalFocus={sorted.finalFocus}
-        open={isSortOpen}
-        sort={sort}
-        sorts={[
-          { label: t('champSelect.companions.sorts.default'), value: 'default' },
-          { label: t('champSelect.companions.sorts.acquired'), value: 'acquired' },
-        ]}
-        onApply={setSort}
-        onOpenChange={setIsSortOpen}
-      />
-
-      <CompanionSheet
-        companion={info ?? null}
-        disabledIds={disabledIds}
-        finalFocus={informed.finalFocus}
-        open={isInfoOpen ?? false}
-        value={selectedId}
-        onOpenChange={setIsInfoOpen}
-        onPick={(itemId) => {
-          // Not from one on its way out, which may be of another account
-          if (isInfoOpen) {
-            editor.pick(itemId)
-          }
-        }}
-      />
-
-      <SaveConfirmModal
-        changes={
-          decision
-            ? [
-                {
-                  from: readName(decision.from),
-                  id: 'companion',
-                  label: t('champSelect.companions.title'),
-                  to: readName(decision.to),
-                },
-              ]
-            : []
-        }
-        description={t('champSelect.companions.accountNote')}
-        finalFocus={decided.finalFocus}
-        isAllowed={canChangeLoadout}
-        open={isDeciding && canSave}
-        onConfirm={() => {
-          // CONFIRM stays disabled once it's saved
-          decided.keepOpener(null)
-
-          if (!decision) {
-            return
-          }
-
-          void editor.save(decision).then((outcome) => {
-            if (outcome === 'saved') {
-              toast.add({ title: t('champSelect.companions.saved'), type: 'success' })
+        <CompanionSheet
+          companion={info() ?? null}
+          disabledIds={props.editor.disabledIds}
+          finalFocus={informed.finalFocus}
+          open={isInfoOpen() ?? false}
+          value={props.editor.selectedId}
+          onOpenChange={setIsInfoOpen}
+          onPick={(itemId) => {
+            // Not from one on its way out, which may be of another account
+            if (isInfoOpen()) {
+              props.editor.pick(itemId)
             }
-          })
-        }}
-        onOpenChange={setIsDeciding}
-      />
+          }}
+        />
 
-      <ChampSelectAction
-        disabled={isBlocked ? editor.isLoading : !canSave}
-        label={t(isBlocked ? 'common.retry' : 'createLobby.confirm')}
-        note={note ? { isError: note.isError, text: t(note.key) } : undefined}
-        secondary={{
-          disabled: !editor.isChanged || isSaving,
-          label: t('common.cancel'),
-          // Which disables it
-          onClick: () => {
-            editor.discard()
-            focusSectionTab()
-          },
-        }}
-        slot={actionSlot}
-        onClick={(button) => {
-          if (isBlocked) {
-            editor.readAgain()
-
-            return
+        <SaveConfirmModal
+          changes={
+            decision()
+              ? [
+                  {
+                    from: readName(decision()?.from ?? 0),
+                    id: 'companion',
+                    label: t('champSelect.companions.title'),
+                    to: readName(decision()?.to ?? 0),
+                  },
+                ]
+              : []
           }
+          description={t('champSelect.companions.accountNote')}
+          finalFocus={decided.finalFocus}
+          isAllowed={canChangeLoadout}
+          open={isDeciding() && canSave()}
+          onConfirm={() => {
+            // CONFIRM stays disabled once it's saved
+            decided.keepOpener(null)
 
-          const next = editor.decide()
+            const currentDecision = decision()
 
-          if (next) {
-            setDecision(next)
-            decided.keepOpener(button)
-            setIsDeciding(true)
-          }
-        }}
-      />
-    </div>
+            if (!currentDecision) {
+              return
+            }
+
+            void props.editor.save(currentDecision).then((outcome) => {
+              if (outcome === 'saved') {
+                toast.add({ title: t('champSelect.companions.saved'), type: 'success' })
+              }
+            })
+          }}
+          onOpenChange={setIsDeciding}
+        />
+
+        <ChampSelectAction
+          disabled={isBlocked() ? props.editor.isLoading : !canSave()}
+          label={t(isBlocked() ? 'common.retry' : 'createLobby.confirm')}
+          note={note() ? { isError: note()?.isError, text: t(note()?.key ?? '') } : undefined}
+          secondary={{
+            disabled: !props.editor.isChanged || props.editor.isSaving,
+            label: t('common.cancel'),
+            // Which disables it
+            onClick: () => {
+              props.editor.discard()
+              focusSectionTab()
+            },
+          }}
+          slot={props.actionSlot}
+          onClick={(button) => {
+            if (isBlocked()) {
+              props.editor.readAgain()
+
+              return
+            }
+
+            const next = props.editor.decide()
+
+            if (next) {
+              setDecision(next)
+              decided.keepOpener(button)
+              setIsDeciding(true)
+            }
+          }}
+        />
+      </div>
+    </Show>
   )
 }
 

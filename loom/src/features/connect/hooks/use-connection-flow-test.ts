@@ -1,13 +1,13 @@
-import React, { act, useEffect } from 'react'
+import { type Accessor, createRoot, createSignal, flush } from 'solid-js'
 
 import { MobileOpcode } from '@shoma/protocol-contract'
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RelayClientState } from '@/core/relay/relay-client'
 
 import type { RecentSession } from '../recent-sessions-store'
 import type { RelayClientState as RelayClientStateValue } from '@/core/relay/relay-client'
+import type { RelayStatus } from '@/core/state/relay-store'
 
 interface FakeRelayClient {
   emit: (payload: string) => void
@@ -16,46 +16,49 @@ interface FakeRelayClient {
 }
 
 interface ConnectionFlowResult {
-  code: string
+  code: Accessor<string>
   fillAndConnect: (code: string) => void
   handleConnect: (code: string) => void
   onRemoveRecent: (code: string) => void
-  recentSessions: RecentSession[]
+  recentSessions: Accessor<RecentSession[]>
 }
+
+const [clientSignal, setClientSignal] = createSignal<FakeRelayClient | null>(null)
+const [clientStateSignal, setClientStateSignal] = createSignal<RelayClientStateValue>(RelayClientState.DISCONNECTED)
+const [errorSignal, setErrorSignal] = createSignal<string | null>(null)
+const [pairingCodeSignal, setPairingCodeSignal] = createSignal<string | undefined>(undefined)
+const [recentSessionsSignal, setRecentSessionsSignal] = createSignal<RecentSession[]>([{ code: '111111', deviceName: null }])
+const [statusSignal, setStatusSignal] = createSignal<RelayStatus>('idle')
 
 interface ConnectionFlowMocks {
   addRecentSession: (code: string) => void
-  client: FakeRelayClient | null
-  clientState: RelayClientStateValue
+  clearPairingCode: () => void
   code: string
   connect: (code: string) => void
   disconnect: () => void
   error: string | null
-  navigate: (options: unknown) => void
-  recentSessions: RecentSession[]
+  pairingCode: string | undefined
   removeRecentSession: (code: string) => void
+  replaceScreen: (next: unknown, options?: unknown) => void
   requestNotificationPermission: () => void
-  searchCode: string | undefined
   setConnected: () => void
   setError: (error: string | null) => void
   setRecentSessionDeviceName: (code: string, deviceName: string) => void
-  status: string
+  status: RelayStatus
 }
 
 const mocks = vi.hoisted<ConnectionFlowMocks>(() => {
   return {
     addRecentSession: vi.fn(),
-    client: null,
-    clientState: 'DISCONNECTED',
+    clearPairingCode: vi.fn(),
     code: '',
     connect: vi.fn(),
     disconnect: vi.fn(),
     error: null,
-    navigate: vi.fn(),
-    recentSessions: [{ code: '111111', deviceName: null }],
+    pairingCode: undefined,
     removeRecentSession: vi.fn(),
+    replaceScreen: vi.fn(),
     requestNotificationPermission: vi.fn(),
-    searchCode: undefined,
     setConnected: vi.fn(),
     setError: vi.fn(),
     setRecentSessionDeviceName: vi.fn(),
@@ -63,71 +66,95 @@ const mocks = vi.hoisted<ConnectionFlowMocks>(() => {
   }
 })
 
-vi.mock('@tanstack/react-router', () => {
+function setError(nextError: string | null): void {
+  mocks.error = nextError
+  setErrorSignal(nextError)
+}
+
+function setPairingCode(nextCode: string | undefined): void {
+  mocks.pairingCode = nextCode
+  setPairingCodeSignal(nextCode)
+}
+
+function setStatus(nextStatus: RelayStatus): void {
+  mocks.status = nextStatus
+  setStatusSignal(nextStatus)
+}
+
+vi.mock('@/core/navigation', () => {
+  const nav = {
+    clearPairingCode: mocks.clearPairingCode,
+    get pairingCode() {
+      return pairingCodeSignal()
+    },
+    replaceScreen: mocks.replaceScreen,
+  }
+
   return {
-    useNavigate: () => {
-      return mocks.navigate
-    },
-    useSearch: () => {
-      return { code: mocks.searchCode }
-    },
+    useNavigationStore: Object.assign(
+      () => {
+        return nav
+      },
+      {
+        getState: () => {
+          return {
+            clearPairingCode: mocks.clearPairingCode,
+            pairingCode: mocks.pairingCode,
+            replaceScreen: mocks.replaceScreen,
+          }
+        },
+      },
+    ),
   }
 })
 
 vi.mock('@/core/relay/use-relay-client', () => {
   return {
     useSharedRelayClient: () => {
-      return { client: mocks.client, state: mocks.clientState }
+      return {
+        client: clientSignal,
+        state: clientStateSignal,
+      }
     },
   }
 })
 
 vi.mock('@/core/state/relay-store', () => {
+  const store = {
+    get code() {
+      return mocks.code
+    },
+    connect: mocks.connect,
+    disconnect: mocks.disconnect,
+    get error() {
+      return errorSignal()
+    },
+    setConnected: mocks.setConnected,
+    setError: mocks.setError,
+    get status() {
+      return statusSignal()
+    },
+  }
+
   return {
-    relayStoreSelectors: {
-      code: (state: { code: string }) => {
-        return state.code
+    useRelayStore: Object.assign(
+      () => {
+        return store
       },
-      connect: (state: { connect: typeof mocks.connect }) => {
-        return state.connect
+      {
+        getState: () => {
+          return {
+            code: mocks.code,
+            connect: mocks.connect,
+            disconnect: mocks.disconnect,
+            error: mocks.error,
+            setConnected: mocks.setConnected,
+            setError: mocks.setError,
+            status: mocks.status,
+          }
+        },
       },
-      disconnect: (state: { disconnect: typeof mocks.disconnect }) => {
-        return state.disconnect
-      },
-      error: (state: { error: string | null }) => {
-        return state.error
-      },
-      setConnected: (state: { setConnected: typeof mocks.setConnected }) => {
-        return state.setConnected
-      },
-      setError: (state: { setError: typeof mocks.setError }) => {
-        return state.setError
-      },
-      status: (state: { status: string }) => {
-        return state.status
-      },
-    },
-    useRelayStore: <T>(
-      selector: (state: {
-        code: string
-        connect: typeof mocks.connect
-        disconnect: typeof mocks.disconnect
-        error: string | null
-        setConnected: typeof mocks.setConnected
-        setError: typeof mocks.setError
-        status: string
-      }) => T,
-    ) => {
-      return selector({
-        code: mocks.code,
-        connect: mocks.connect,
-        disconnect: mocks.disconnect,
-        error: mocks.error,
-        setConnected: mocks.setConnected,
-        setError: mocks.setError,
-        status: mocks.status,
-      })
-    },
+    ),
   }
 })
 
@@ -140,6 +167,12 @@ vi.mock('@/features/notifications/notification-manager', () => {
 })
 
 vi.mock('../recent-sessions-store', () => {
+  const store = {
+    get recentSessions() {
+      return recentSessionsSignal()
+    },
+  }
+
   return {
     addRecentSession: (code: string) => {
       mocks.addRecentSession(code)
@@ -150,55 +183,27 @@ vi.mock('../recent-sessions-store', () => {
     setRecentSessionDeviceName: (code: string, deviceName: string) => {
       mocks.setRecentSessionDeviceName(code, deviceName)
     },
-    useRecentSessionsStore: <T>(selector: (state: { recentSessions: RecentSession[] }) => T) => {
-      return selector({ recentSessions: mocks.recentSessions })
+    useRecentSessionsStore: () => {
+      return store
     },
   }
 })
 
 const { useConnectionFlow } = await import('./use-connection-flow')
 
-let container: HTMLDivElement | null = null
-let root: ReturnType<typeof createRoot> | null = null
+let dispose: (() => void) | null = null
 let result: ConnectionFlowResult | null = null
 
-function TestHarness() {
-  const connectionFlow = useConnectionFlow()
+function mountHook(): ConnectionFlowResult {
+  dispose?.()
 
-  useEffect(() => {
-    result = connectionFlow
+  result = createRoot((stop) => {
+    dispose = stop
+
+    return useConnectionFlow()
   })
 
-  return null
-}
-
-function renderHook(): void {
-  if (!container) {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    root = createRoot(container)
-  }
-
-  act(() => {
-    root?.render(React.createElement(TestHarness))
-  })
-}
-
-function cleanup(): void {
-  act(() => {
-    root?.unmount()
-  })
-
-  root = null
-  container?.remove()
-  container = null
-  result = null
-}
-
-function requireResult(): ConnectionFlowResult {
-  if (!result) {
-    throw new Error('Connection flow hook did not render')
-  }
+  flush()
 
   return result
 }
@@ -228,102 +233,109 @@ function createFakeRelayClient(): FakeRelayClient {
 describe('useConnectionFlow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.client = null
-    mocks.clientState = RelayClientState.DISCONNECTED
     mocks.code = ''
-    mocks.error = null
-    mocks.recentSessions = [{ code: '111111', deviceName: null }]
-    mocks.searchCode = undefined
-    mocks.status = 'idle'
+    setClientSignal(null)
+    setClientStateSignal(RelayClientState.DISCONNECTED)
+    setError(null)
+    setPairingCode(undefined)
+    setRecentSessionsSignal([{ code: '111111', deviceName: null }])
+    setStatus('idle')
+    flush()
   })
 
   afterEach(() => {
-    cleanup()
+    dispose?.()
+    dispose = null
+    result = null
   })
 
   it('prefills the URL code without auto-connecting', () => {
     mocks.code = '123456'
-    mocks.searchCode = '336077'
+    setPairingCode('336077')
+    flush()
 
-    renderHook()
+    const flow = mountHook()
 
-    expect(requireResult().code).toBe('336077')
+    expect(flow.code()).toBe('336077')
     expect(mocks.connect).not.toHaveBeenCalled()
   })
 
   it('does not prefill the persisted relay code', () => {
     mocks.code = '123456'
 
-    renderHook()
+    const flow = mountHook()
 
-    expect(requireResult().code).toBe('')
+    expect(flow.code()).toBe('')
     expect(mocks.connect).not.toHaveBeenCalled()
   })
 
-  it('adds a manual connection code to recents only after the client connects', () => {
-    renderHook()
-    vi.clearAllMocks()
+  it('updates the form code when a pairing code arrives later', () => {
+    const flow = mountHook()
 
-    act(() => {
-      requireResult().handleConnect('336077')
-    })
+    expect(flow.code()).toBe('')
+
+    setPairingCode('654321')
+    flush()
+
+    expect(flow.code()).toBe('654321')
+  })
+
+  it('adds a manual connection code to recents and navigates to lobby only after the client connects', () => {
+    const flow = mountHook()
+
+    vi.clearAllMocks()
+    flow.handleConnect('336077')
+    flush()
 
     expect(mocks.connect).toHaveBeenCalledWith('336077')
     expect(mocks.addRecentSession).not.toHaveBeenCalled()
 
-    mocks.clientState = RelayClientState.CONNECTED
-    renderHook()
+    setClientStateSignal(RelayClientState.CONNECTED)
+    flush()
 
     expect(mocks.addRecentSession).toHaveBeenCalledWith('336077')
+    expect(mocks.clearPairingCode).toHaveBeenCalledTimes(1)
+    expect(mocks.replaceScreen).toHaveBeenCalledWith({ screen: 'lobby' })
   })
 
   it('connects from recent sessions filling the form too', () => {
-    renderHook()
+    const flow = mountHook()
+
     vi.clearAllMocks()
+    flow.fillAndConnect('111111')
+    flush()
 
-    act(() => {
-      requireResult().fillAndConnect('111111')
-    })
-
-    expect(requireResult().code).toBe('111111')
+    expect(flow.code()).toBe('111111')
     expect(mocks.connect).toHaveBeenCalledWith('111111')
-    expect(requireResult().recentSessions).toEqual([{ code: '111111', deviceName: null }])
+    expect(flow.recentSessions()).toEqual([{ code: '111111', deviceName: null }])
   })
 
   it('removes a recent session through the exposed remove handler', () => {
-    renderHook()
-    vi.clearAllMocks()
+    const flow = mountHook()
 
-    act(() => {
-      requireResult().onRemoveRecent('111111')
-    })
+    vi.clearAllMocks()
+    flow.onRemoveRecent('111111')
 
     expect(mocks.removeRecentSession).toHaveBeenCalledWith('111111')
   })
 
   it('removes the pending session when the code no longer exists on the relay', () => {
-    renderHook()
+    const flow = mountHook()
 
-    act(() => {
-      requireResult().fillAndConnect('111111')
-    })
-
-    mocks.clientState = RelayClientState.FAILED_INVALID_CODE
-    renderHook()
+    flow.fillAndConnect('111111')
+    setClientStateSignal(RelayClientState.FAILED_INVALID_CODE)
+    flush()
 
     expect(mocks.removeRecentSession).toHaveBeenCalledWith('111111')
     expect(mocks.addRecentSession).not.toHaveBeenCalled()
   })
 
   it('removes the pending session when the session expired on the relay', () => {
-    renderHook()
+    const flow = mountHook()
 
-    act(() => {
-      requireResult().fillAndConnect('111111')
-    })
-
-    mocks.clientState = RelayClientState.FAILED_SESSION_EXPIRED
-    renderHook()
+    flow.fillAndConnect('111111')
+    setClientStateSignal(RelayClientState.FAILED_SESSION_EXPIRED)
+    flush()
 
     expect(mocks.removeRecentSession).toHaveBeenCalledWith('111111')
   })
@@ -331,28 +343,22 @@ describe('useConnectionFlow', () => {
   it('stores the desktop device name once the version response arrives', () => {
     const client = createFakeRelayClient()
 
-    mocks.client = client
+    setClientSignal(client)
+    flush()
 
-    renderHook()
+    const flow = mountHook()
 
-    act(() => {
-      requireResult().handleConnect('336077')
-    })
-
-    mocks.clientState = RelayClientState.CONNECTED
-    renderHook()
+    flow.handleConnect('336077')
+    setClientStateSignal(RelayClientState.CONNECTED)
+    flush()
 
     expect(client.send).toHaveBeenCalledWith(JSON.stringify([MobileOpcode.VERSION]))
 
-    act(() => {
-      client.emit(JSON.stringify([MobileOpcode.VERSION_RESPONSE, '0.1.0', 'GAMING-PC']))
-    })
+    client.emit(JSON.stringify([MobileOpcode.VERSION_RESPONSE, '0.1.0', 'GAMING-PC']))
 
     expect(mocks.setRecentSessionDeviceName).toHaveBeenCalledWith('336077', 'GAMING-PC')
 
-    act(() => {
-      client.emit(JSON.stringify([MobileOpcode.VERSION_RESPONSE, '0.1.0', 'OTHER-PC']))
-    })
+    client.emit(JSON.stringify([MobileOpcode.VERSION_RESPONSE, '0.1.0', 'OTHER-PC']))
 
     expect(mocks.setRecentSessionDeviceName).toHaveBeenCalledTimes(1)
   })

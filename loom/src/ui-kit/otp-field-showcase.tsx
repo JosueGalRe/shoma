@@ -1,27 +1,27 @@
-import { useState } from 'react'
+import { createSignal } from 'solid-js'
 
 import { OtpField } from '@shoma/ui/otp-field'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 // Mirrors the Figma UI KIT "Segmented Input" frame, then the pairing screen with its invalid-code error
 export function OtpFieldShowcase() {
-  const [code, setCode] = useState('')
-  const [invalidCode, setInvalidCode] = useState('124155')
+  const [code, setCode] = createSignal('')
+  const [invalidCode, setInvalidCode] = createSignal('124155')
 
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>OtpField</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>OtpField</h2>
 
-      <div {...props(styles.grid)}>
-        <OtpField label="Code" length={6} value={code} onValueChange={setCode} />
+      <div {...attrs(styles.grid)}>
+        <OtpField label="Code" length={6} value={code()} onValueChange={setCode} />
 
         <OtpField disabled label="Code" length={6} value="124155" />
       </div>
 
-      <div {...props(styles.screen)}>
-        <p id="pairing-instructions" {...props(text.body2, styles.instructions)}>
+      <div {...attrs(styles.screen)}>
+        <p id="pairing-instructions" {...attrs(text.body2, styles.instructions)}>
           Enter your 6-digit code from Conduit
         </p>
 
@@ -29,7 +29,7 @@ export function OtpFieldShowcase() {
           aria-labelledby="pairing-instructions"
           error="Invalid Code. Please make sure you are entering the correct code"
           length={6}
-          value={invalidCode}
+          value={invalidCode()}
           onValueChange={setInvalidCode}
         />
       </div>

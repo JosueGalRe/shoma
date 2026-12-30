@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { type Accessor, createEffect, createMemo, createSignal } from 'solid-js'
 
-import { hashKey, useQueryClient } from '@tanstack/react-query'
+import { hashKey, useQueryClient } from '@tanstack/solid-query'
 
 import { champSelectSessionDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
@@ -26,40 +26,44 @@ export interface ChampSelectContextIds {
 
 // Another number for each account and champ select the player is in, for what's picked or open in one not to go on in the
 // Next: the screen stays through a lost connection, which may come back to any other
-export function useChampSelectContext({
-  gameMode,
-  isAram,
-  isArena,
-  session,
-}: Pick<UseChampSelectResult, 'gameMode' | 'isAram' | 'isArena' | 'session'>): ChampSelectContextIds {
+export function useChampSelectContext(
+  game: Pick<UseChampSelectResult, 'gameMode' | 'isAram' | 'isArena' | 'session'>,
+): ChampSelectContextIds {
   const transport = useSharedLCUTransport()
   const queryClient = useQueryClient()
-  const account = useAccountStore((state) => {
-    return state.puuid
+  const account = useAccountStore()
+  const needsSummoner = createMemo(() => {
+    return game.isAram || game.isArena || supportsCompanions(game.gameMode ?? '')
   })
-  const needsSummoner = isAram || isArena || supportsCompanions(gameMode ?? '')
-  const summoner = useLocalSummoner(session, needsSummoner)
-  const puuid = readPuuid(summoner)
-  const [hadOwner, setHadOwner] = useState(false)
-  const isIdentified = puuid === account && isLocalPlayer(session, summoner)
-  const [reconnections, setReconnections] = useState(0)
-  const [waitingForSession, setWaitingForSession] = useState(false)
-  const isChecking = (hadOwner || (needsSummoner && reconnections > 0)) && (!isIdentified || waitingForSession)
-  const [tracked, setTracked] = useState<{ context: ChampSelectContext | null; id: number; placeId: number }>({
-    context: null,
-    id: 0,
-    placeId: 0,
+  const summoner = useLocalSummoner(() => {
+    return game.session
+  }, needsSummoner)
+  const puuid = createMemo(() => {
+    return readPuuid(summoner())
   })
-  const now = session && findLocalMember(session) ? { puuid, reconnections, session } : null
-
+  const isIdentified = createMemo(() => {
+    return puuid() === account.puuid && isLocalPlayer(game.session, summoner())
+  })
   // A first preview can wait for its owner. After that, never show the last owner's data while identifying the next.
-  if (isIdentified && !hadOwner) {
-    setHadOwner(true)
-  }
+  const hadOwner = createMemo<boolean>((prev) => {
+    return Boolean(prev) || isIdentified()
+  })
+  const [reconnections, setReconnections] = createSignal(0)
+  const [waitingForSession, setWaitingForSession] = createSignal(false)
+  const isChecking = createMemo(() => {
+    return (hadOwner() || (needsSummoner() && reconnections() > 0)) && (!isIdentified() || waitingForSession())
+  })
+  const now = createMemo<ChampSelectContext | null>(() => {
+    const currentSession = game.session
+
+    return currentSession && findLocalMember(currentSession)
+      ? { puuid: puuid(), reconnections: reconnections(), session: currentSession }
+      : null
+  })
 
   // The account can answer before the cached session even starts refetching. Wait for a new read or update.
-  useEffect(() => {
-    const stopReconnect = transport?.onReconnect(() => {
+  createEffect(transport, (currentTransport) => {
+    const stopReconnect = currentTransport?.onReconnect(() => {
       setWaitingForSession(true)
 
       setReconnections((count) => {
@@ -76,35 +80,63 @@ export function useChampSelectContext({
       stopReconnect?.()
       stopSession()
     }
-  }, [queryClient, transport])
+  })
 
-  if (tracked.context && now && isSameContext(tracked.context, now)) {
-    const context = learnContext(tracked.context, now)
+  const tracked = createMemo<{ context: ChampSelectContext | null; id: number; placeId: number }>((prev) => {
+    const current = prev ?? { context: null, id: 0, placeId: 0 }
+    const next = now()
 
-    if (context !== tracked.context) {
-      setTracked({ ...tracked, context })
+    if (current.context && next && isSameContext(current.context, next)) {
+      const learned = learnContext(current.context, next)
+
+      return learned === current.context ? current : { ...current, context: learned }
     }
-  } else if (tracked.context || now) {
-    const isLike = tracked.context && now && isLikeContext(tracked.context, now)
 
-    setTracked({ context: now, id: tracked.id + 1, placeId: isLike ? tracked.placeId : tracked.placeId + 1 })
+    if (current.context || next) {
+      const isLike = Boolean(current.context && next && isLikeContext(current.context, next))
+
+      return { context: next, id: current.id + 1, placeId: isLike ? current.placeId : current.placeId + 1 }
+    }
+
+    return current
+  })
+
+  return {
+    get id() {
+      return tracked().id
+    },
+    get isChecking() {
+      return isChecking()
+    },
+    get placeId() {
+      return tracked().placeId
+    },
+    get summoner() {
+      return isChecking() ? null : summoner()
+    },
   }
-
-  return { ...tracked, isChecking, summoner: isChecking ? null : summoner }
 }
 
 // Something open over the screen, which closes in another context
-export function useOpenIn(contextId: number): [boolean, (open: boolean) => void] {
-  const [openedIn, setOpenedIn] = useState<number | null>(null)
-
-  if (openedIn !== null && openedIn !== contextId) {
-    setOpenedIn(null)
+export function useOpenIn(contextId: Accessor<number> | number): [Accessor<boolean>, (open: boolean) => void] {
+  const readContextId = () => {
+    return typeof contextId === 'function' ? contextId() : contextId
   }
 
+  const [openedIn, setOpenedIn] = createSignal<number | null>((prev) => {
+    const currentContextId = readContextId()
+
+    return prev !== null && prev === currentContextId ? prev : null
+  })
+
+  const isOpen = createMemo(() => {
+    return openedIn() === readContextId()
+  })
+
   return [
-    openedIn === contextId,
+    isOpen,
     (open) => {
-      setOpenedIn(open ? contextId : null)
+      setOpenedIn(open ? readContextId() : null)
     },
   ]
 }

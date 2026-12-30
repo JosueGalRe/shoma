@@ -1,4 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
+import { createMemo } from 'solid-js'
+
+import { useQuery } from '@tanstack/solid-query'
 
 import {
   companionInventoryDescriptor,
@@ -16,6 +18,7 @@ import {
   type SaveProblem,
 } from '../account-save'
 import { canChangeLoadout, hasLoadout, supportsCompanions } from '../loadout-access'
+import { readQueryData } from '../query-utils'
 import { readSaveTarget } from '../save-context'
 
 import { useAccountDraft } from './use-account-draft'
@@ -53,78 +56,143 @@ export interface CompanionEditor {
 }
 
 // The companion taken into ARAM and the one the player is about to take, which outlives the section it's picked in
-export function useCompanionEditor(
-  { gameMode, isArena, isModeClear, session }: UseChampSelectResult,
-  { id, isChecking, placeId, summoner }: ChampSelectContextIds,
-): CompanionEditor {
+export function useCompanionEditor(champSelect: UseChampSelectResult, context: ChampSelectContextIds): CompanionEditor {
   const transport = useSharedLCUTransport()
   // Arena by its queue has none, whatever mode the game says
-  const isOffered = supportsCompanions(gameMode ?? '') && !isArena
-  const picker = useQuery({
-    ...createLcuQueryOptions(companionPickerDescriptor, transport),
-    enabled: Boolean(transport) && isOffered,
+  const isOffered = createMemo(() => {
+    return supportsCompanions(champSelect.gameMode ?? '') && !champSelect.isArena
   })
-  const isEnabled = isOffered && hasLoadout(session) && picker.data === true
-  const inventory = useQuery({
-    ...createLcuQueryOptions(companionInventoryDescriptor, transport),
-    enabled: Boolean(transport) && isEnabled,
+  const picker = useQuery(() => {
+    const currentTransport = transport()
+
+    return {
+      ...createLcuQueryOptions(companionPickerDescriptor, currentTransport),
+      enabled: Boolean(currentTransport) && isOffered(),
+    }
   })
-  const disabled = useQuery({
-    ...createLcuQueryOptions(disabledCompanionsDescriptor, transport),
-    enabled: Boolean(transport) && isEnabled,
+  const isEnabled = createMemo(() => {
+    return isOffered() && hasLoadout(champSelect.session) && readQueryData(picker) === true
   })
-  const followedInventory = useFollowedLcu(companionInventoryDescriptor, isEnabled, placeId)
-  const followedDisabled = useFollowedLcu(disabledCompanionsDescriptor, isEnabled, placeId)
-  const { forgetProblem, isSaving, problem, save } = useAccountSave(isOffered, placeId)
-  const draft = useAccountDraft<number>(id)
-  const savedId = !isChecking && inventory.data ? readSelectedCompanionId(inventory.data) : null
-  const selectedId = savedId === null ? null : (draft.value ?? savedId)
-  const isOpen = canChangeLoadout(session)
-  const target = readSaveTarget(session, summoner, gameMode)
+  const inventory = useQuery(() => {
+    const currentTransport = transport()
+
+    return {
+      ...createLcuQueryOptions(companionInventoryDescriptor, currentTransport),
+      enabled: Boolean(currentTransport) && isEnabled(),
+    }
+  })
+  const disabled = useQuery(() => {
+    const currentTransport = transport()
+
+    return {
+      ...createLcuQueryOptions(disabledCompanionsDescriptor, currentTransport),
+      enabled: Boolean(currentTransport) && isEnabled(),
+    }
+  })
+  const followedInventory = useFollowedLcu(companionInventoryDescriptor, isEnabled, () => {
+    return context.placeId
+  })
+  const followedDisabled = useFollowedLcu(disabledCompanionsDescriptor, isEnabled, () => {
+    return context.placeId
+  })
+  const accountSave = useAccountSave(isOffered, () => {
+    return context.placeId
+  })
+  const draft = useAccountDraft<number>(() => {
+    return context.id
+  })
+  const savedId = createMemo(() => {
+    const currentInventory = readQueryData(inventory)
+
+    return !context.isChecking && currentInventory ? readSelectedCompanionId(currentInventory) : null
+  })
+  const selectedId = createMemo(() => {
+    const currentSaved = savedId()
+
+    return currentSaved === null ? null : (draft.value ?? currentSaved)
+  })
+  const isOpen = createMemo(() => {
+    return canChangeLoadout(champSelect.session)
+  })
+  const target = createMemo(() => {
+    return readSaveTarget(champSelect.session, context.summoner, champSelect.gameMode)
+  })
+  const disabledIds = createMemo<ReadonlySet<string> | null>(() => {
+    const currentDisabled = readQueryData(disabled)
+
+    return currentDisabled ? new Set(currentDisabled[champSelect.session?.queueId ?? 0]) : null
+  })
   const reads = [inventory, disabled]
 
   return {
     decide: () => {
-      return target &&
-        savedId !== null &&
-        selectedId !== null &&
-        selectedId !== savedId &&
+      const currentTarget = target()
+      const currentSaved = savedId()
+      const currentSelected = selectedId()
+
+      return currentTarget &&
+        currentSaved !== null &&
+        currentSelected !== null &&
+        currentSelected !== currentSaved &&
         disabled.isSuccess &&
-        isOpen &&
-        isModeClear &&
-        !isSaving
-        ? { from: savedId, target, to: selectedId }
+        isOpen() &&
+        champSelect.isModeClear &&
+        !accountSave.isSaving
+        ? { from: currentSaved, target: currentTarget, to: currentSelected }
         : null
     },
-    disabledIds: disabled.data ? new Set(disabled.data[session?.queueId ?? 0]) : null,
+    get disabledIds() {
+      return disabledIds()
+    },
     discard: () => {
       draft.clear()
-      forgetProblem()
+      accountSave.forgetProblem()
     },
-    hasError: reads.some(({ isError }) => {
-      return isError
-    }),
-    inventory: isChecking ? null : (inventory.data ?? null),
-    isChanged: selectedId !== savedId,
-    isEnabled,
-    isKnown: target !== null,
-    isLoading:
-      isChecking ||
-      reads.some(({ isFetching }) => {
-        return isFetching
-      }),
-    isModeClear,
-    isOpen,
-    isSaving,
+    get hasError() {
+      return reads.some((read) => {
+        return read.isError
+      })
+    },
+    get inventory() {
+      return context.isChecking ? null : (readQueryData(inventory) ?? null)
+    },
+    get isChanged() {
+      return selectedId() !== savedId()
+    },
+    get isEnabled() {
+      return isEnabled()
+    },
+    get isKnown() {
+      return target() !== null
+    },
+    get isLoading() {
+      return (
+        context.isChecking ||
+        reads.some((read) => {
+          return read.isFetching
+        })
+      )
+    },
+    get isModeClear() {
+      return champSelect.isModeClear
+    },
+    get isOpen() {
+      return isOpen()
+    },
+    get isSaving() {
+      return accountSave.isSaving
+    },
     pick: (itemId) => {
       draft.edit(() => {
         return itemId
       })
 
-      forgetProblem()
+      accountSave.forgetProblem()
     },
     // It's about the one picked
-    problem: selectedId === savedId ? null : problem,
+    get problem() {
+      return selectedId() === savedId() ? null : accountSave.problem
+    },
     readAgain: () => {
       for (const read of reads) {
         if (read.isError) {
@@ -133,12 +201,15 @@ export function useCompanionEditor(
       }
     },
     save: async (decision) => {
-      if (!followedDisabled || !followedInventory) {
+      const currentDisabled = followedDisabled()
+      const currentInventory = followedInventory()
+
+      if (!currentDisabled || !currentInventory) {
         return null
       }
 
-      const outcome = await save((tools) => {
-        return saveCompanion(decision, { disabled: followedDisabled, inventory: followedInventory }, tools)
+      const outcome = await accountSave.save((tools) => {
+        return saveCompanion(decision, { disabled: currentDisabled, inventory: currentInventory }, tools)
       })
 
       if (outcome === 'saved' && draft.value !== null) {
@@ -147,6 +218,8 @@ export function useCompanionEditor(
 
       return outcome
     },
-    selectedId,
+    get selectedId() {
+      return selectedId()
+    },
   }
 }

@@ -1,6 +1,6 @@
 import { Avatar } from '@shoma/ui/avatar'
 import { text } from '@shoma/ui/text'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 const icon = (id: number) => {
   return `https://ddragon.leagueoflegends.com/cdn/14.24.1/img/profileicon/${id}.png`
@@ -9,16 +9,16 @@ const icon = (id: number) => {
 // The Social list rows, the chat header's small avatar, the lobby's large one, and the initials fallback
 export function AvatarShowcase() {
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>Avatar</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>Avatar</h2>
 
-      <div {...props(styles.list)}>
+      <div {...attrs(styles.list)}>
         <Avatar image={icon(588)} name="Bryan Galdamez" online status="En partida" />
 
         <Avatar image={icon(4568)} name="Dylan Siliezar" status="Desconectado" />
       </div>
 
-      <div {...props(styles.row)}>
+      <div {...attrs(styles.row)}>
         <Avatar image={icon(588)} name="Bryan Galdamez" online size="small" />
 
         <Avatar image={icon(588)} name="Bryan Galdamez" size="large" />

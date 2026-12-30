@@ -1,13 +1,13 @@
-import { useId, useState } from 'react'
+import { createEffect, createMemo, createSignal, createUniqueId, Show } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { OtpField } from '@shoma/ui/otp-field'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { Logo } from '@/components/logo'
+import { useTranslation } from '@/i18n'
 
 import { CONNECT_CODE_LENGTH, isCompleteConnectCode } from '../connect-utils'
 import { focusOnMount } from '../focus-utils'
@@ -19,37 +19,75 @@ import type { PairingFormProps } from './pairing-form-types'
 // Figma "Pairing Screen" (65:324): logo, instructions, code and the way to the scanner, centered, with the recent sessions
 // At the bottom. Typing or pasting the last digit connects; a code that came complete (a link, a failed try) has CONNECT,
 // Which the Figma doesn't draw
-export function PairingForm({ closedView, code, error, hasRecentSessions, onCodeChange, onConnect, onOpen }: PairingFormProps) {
+export function PairingForm(props: PairingFormProps) {
   const { t } = useTranslation()
-  const instructionsId = useId()
-  const [hasFormatError, setHasFormatError] = useState(false)
-  const isComplete = isCompleteConnectCode(code)
-  const errorMessage = hasFormatError ? t('connection.errors.invalidFormat') : error && t(error)
+  const instructionsId = createUniqueId()
+  const [hasFormatError, setHasFormatError] = createSignal(false)
+  const [scanLink, setScanLink] = createSignal<HTMLButtonElement | null>(null)
+  const [sessionsLink, setSessionsLink] = createSignal<HTMLButtonElement | null>(null)
+
+  const isComplete = createMemo(() => {
+    return isCompleteConnectCode(props.code)
+  })
+
+  const errorMessage = createMemo(() => {
+    if (hasFormatError()) {
+      return t('connection.errors.invalidFormat')
+    }
+
+    return props.error ? t(props.error) : undefined
+  })
+
   // The last session may have been removed there
-  const focusedView = closedView === 'sessions' && !hasRecentSessions ? 'scan' : closedView
+  const focusedView = createMemo(() => {
+    return props.closedView === 'sessions' && !props.hasRecentSessions ? 'scan' : props.closedView
+  })
+
+  createEffect(
+    () => {
+      const target = focusedView()
+
+      if (target === 'scan') {
+        return scanLink()
+      }
+
+      if (target === 'sessions') {
+        return sessionsLink()
+      }
+
+      return null
+    },
+    (element) => {
+      if (element) {
+        focusOnMount(element)
+      }
+    },
+  )
 
   return (
-    <main {...props(styles.root)}>
-      <div {...props(styles.pairing)}>
+    <main {...attrs(styles.root)}>
+      <div {...attrs(styles.pairing)}>
         <h1>
           <Logo />
         </h1>
 
-        <p id={instructionsId} {...props(text.heading3, styles.instructions)}>
+        <p id={instructionsId} {...attrs(text.heading3, styles.instructions)}>
           {t('connection.instructions')}
         </p>
 
         <OtpField
           aria-labelledby={instructionsId}
-          error={errorMessage || undefined}
+          error={errorMessage()}
           length={CONNECT_CODE_LENGTH}
           style={styles.code}
-          value={code}
+          value={props.code}
           onValueChange={(value) => {
             setHasFormatError(false)
-            onCodeChange(value)
+            props.onCodeChange(value)
           }}
-          onValueComplete={onConnect}
+          onValueComplete={(value) => {
+            props.onConnect(value)
+          }}
           onValueInvalid={() => {
             setHasFormatError(true)
           }}
@@ -57,38 +95,38 @@ export function PairingForm({ closedView, code, error, hasRecentSessions, onCode
       </div>
 
       <ConnectLink
-        ref={focusedView === 'scan' ? focusOnMount : undefined}
+        ref={setScanLink}
         onClick={() => {
-          onOpen('scan')
+          props.onOpen('scan')
         }}
       >
         {t('connection.openScan')}
       </ConnectLink>
 
-      <div {...props(styles.actions)}>
-        <div inert={!isComplete} {...props(styles.connect, isComplete && styles.connectShown)}>
+      <div {...attrs(styles.actions)}>
+        <div inert={!isComplete()} {...attrs(styles.connect, isComplete() && styles.connectShown)}>
           <Button
             style={styles.fullWidth}
             onClick={() => {
-              onConnect(code)
+              props.onConnect(props.code)
             }}
           >
             {t('connection.connect')}
           </Button>
         </div>
 
-        {hasRecentSessions ? (
-          <div {...props(styles.sessions)}>
+        <Show when={props.hasRecentSessions}>
+          <div {...attrs(styles.sessions)}>
             <ConnectLink
-              ref={focusedView === 'sessions' ? focusOnMount : undefined}
+              ref={setSessionsLink}
               onClick={() => {
-                onOpen('sessions')
+                props.onOpen('sessions')
               }}
             >
               {t('connection.openRecentSessions')}
             </ConnectLink>
           </div>
-        ) : null}
+        </Show>
       </div>
     </main>
   )

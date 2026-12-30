@@ -1,13 +1,14 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { FadeImage } from '@shoma/ui/fade-image'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { isSkinOwned } from '@/core/lcu/parsers/skins'
+import { useTranslation } from '@/i18n'
 
 import type { ChromaPickerProps } from './champ-select-screen-types'
 
@@ -28,83 +29,108 @@ function readSwatch(colors: string[]): string | undefined {
 // The client's chroma flyout, under the carousel: a swatch per chroma of the skin in the middle after the skin itself,
 // The owned ones first, over the model of the one in view. An owned one is picked on tap; one the player doesn't own
 // Only shows
-export function ChromaPicker({ onPick, skin, value }: ChromaPickerProps) {
+export function ChromaPicker(props: ChromaPickerProps) {
   const { t } = useTranslation()
-  const [viewedId, setViewedId] = useState<number>()
-  const isOwned = isSkinOwned(skin)
-  const chromas = skin.chromas.toSorted((left, right) => {
-    return Number(right.ownership.owned) - Number(left.ownership.owned) || left.id - right.id
+  const skinId = createMemo(() => {
+    return props.skin.id
   })
-  const options: ChromaOption[] = [
-    { colors: [], id: skin.id, image: skin.chromaPath, isOwned, name: skin.name },
-    ...chromas.map((chroma) => {
-      return {
-        colors: chroma.colors,
-        id: chroma.id,
-        image: chroma.chromaPath,
-        isOwned: isOwned && chroma.ownership.owned,
-        name: chroma.name,
-      }
-    }),
-  ]
-  const viewed =
-    options.find(({ id }) => {
-      return id === (viewedId ?? value)
-    }) ?? options[0]
+  // Reset the viewed chroma whenever the carousel moves to another skin
+  const [viewedId, setViewedId] = createSignal<number | undefined>(() => {
+    skinId()
 
-  function renderName() {
+    return undefined
+  })
+  const options = createMemo<ChromaOption[]>(() => {
+    const { skin } = props
+    const isOwned = isSkinOwned(skin)
+    const chromas = skin.chromas.toSorted((left, right) => {
+      return Number(right.ownership.owned) - Number(left.ownership.owned) || left.id - right.id
+    })
+
+    return [
+      { colors: [], id: skin.id, image: skin.chromaPath, isOwned, name: skin.name },
+      ...chromas.map((chroma) => {
+        return {
+          colors: chroma.colors,
+          id: chroma.id,
+          image: chroma.chromaPath,
+          isOwned: isOwned && chroma.ownership.owned,
+          name: chroma.name,
+        }
+      }),
+    ]
+  })
+  const viewed = createMemo(() => {
+    const currentOptions = options()
+
+    return (
+      currentOptions.find(({ id }) => {
+        return id === (viewedId() ?? props.value)
+      }) ?? currentOptions[0]
+    )
+  })
+
+  const viewedName = () => {
+    const current = viewed()
+
     // The skin's own option needs no line: the carousel names it
-    if (!viewed || viewed.id === skin.id) {
+    if (!current || current.id === props.skin.id) {
       return null
     }
 
-    return viewed.isOwned ? viewed.name : t('champSelect.skinNotOwned', { name: viewed.name })
+    return current.isOwned ? current.name : t('champSelect.skinNotOwned', { name: current.name })
   }
 
   return (
-    <div {...props(styles.root)}>
-      <div aria-label={t('champSelect.chromas')} role="group" {...props(styles.swatches)}>
-        {options.map((option) => {
-          const swatch = readSwatch(option.colors)
+    <div {...attrs(styles.root)}>
+      <div aria-label={t('champSelect.chromas')} role="group" {...attrs(styles.swatches)}>
+        <For each={options()}>
+          {(option) => {
+            const swatch = readSwatch(option.colors)
 
-          return (
-            <button
-              key={option.id}
-              aria-label={option.name}
-              aria-pressed={option.id === value}
-              type="button"
-              {...props(
-                styles.swatch,
-                swatch !== undefined && styles.colors(swatch),
-                option.id === viewed?.id && styles.viewed,
-                option.id === value && styles.picked,
-                !option.isOwned && styles.notOwned,
-              )}
-              onClick={() => {
-                setViewedId(option.id)
+            return (
+              <button
+                aria-label={option.name}
+                aria-pressed={option.id === props.value ? 'true' : 'false'}
+                type="button"
+                {...attrs(
+                  styles.swatch,
+                  swatch !== undefined && styles.colors(swatch),
+                  option.id === viewed()?.id && styles.viewed,
+                  option.id === props.value && styles.picked,
+                  !option.isOwned && styles.notOwned,
+                )}
+                onClick={() => {
+                  setViewedId(option.id)
 
-                if (option.isOwned && option.id !== value) {
-                  onPick(option.id)
-                }
-              }}
-            >
-              {option.id === skin.id && skin.tilePath ? (
-                <FadeImage src={communityDragonGameDataUrl(skin.tilePath)} style={styles.tile} />
-              ) : null}
-            </button>
-          )
-        })}
+                  if (option.isOwned && option.id !== props.value) {
+                    props.onPick(option.id)
+                  }
+                }}
+              >
+                <Show when={option.id === props.skin.id && props.skin.tilePath ? props.skin.tilePath : undefined}>
+                  {(tilePath) => {
+                    return <FadeImage src={communityDragonGameDataUrl(tilePath())} style={styles.tile} />
+                  }}
+                </Show>
+              </button>
+            )
+          }}
+        </For>
       </div>
 
-      <p {...props(text.body3, styles.name)}>{renderName()}</p>
+      <p {...attrs(text.body3, styles.name)}>{viewedName()}</p>
 
-      {viewed?.image ? (
-        <FadeImage
-          key={viewed.id}
-          src={communityDragonGameDataUrl(viewed.image)}
-          style={[styles.model, !viewed.isOwned && styles.notOwned]}
-        />
-      ) : null}
+      <Show when={viewed()?.image ? viewed() : undefined}>
+        {(current) => {
+          return (
+            <FadeImage
+              src={communityDragonGameDataUrl(current().image)}
+              style={[styles.model, !current().isOwned && styles.notOwned]}
+            />
+          )
+        }}
+      </Show>
     </div>
   )
 }

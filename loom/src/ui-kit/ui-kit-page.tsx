@@ -1,6 +1,6 @@
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { AvatarShowcase } from './avatar-showcase'
 import { BackgroundShowcase } from './background-showcase'
@@ -24,8 +24,8 @@ import { ToastShowcase } from './toast-showcase'
 
 export function UiKitPage() {
   return (
-    <main {...props(styles.page)}>
-      <h1 {...props(text.heading1, styles.title)}>@shoma/ui</h1>
+    <main {...attrs(styles.page)}>
+      <h1 {...attrs(text.heading1, styles.title)}>@shoma/ui</h1>
 
       <BackgroundShowcase />
 

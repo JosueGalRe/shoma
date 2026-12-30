@@ -1,17 +1,17 @@
-import { useState } from 'react'
+import { createSignal } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { Chip } from '@shoma/ui/chip'
 import { ScreenBackground } from '@shoma/ui/screen-background'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useNavigate } from '@tanstack/react-router'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { TopBar } from '@/components/layout/top-bar'
 import { Logo } from '@/components/logo'
-import { relayStoreSelectors, useRelayStore } from '@/core/state/relay-store'
+import { useNavigationStore } from '@/core/navigation'
+import { useRelayStore } from '@/core/state/relay-store'
+import { useTranslation } from '@/i18n'
 
 import { SettingsSheet } from './settings-sheet'
 
@@ -19,12 +19,15 @@ import { SettingsSheet } from './settings-sheet'
 // While the relay is away, until the session comes back by itself
 export function DashboardScreen() {
   const { t } = useTranslation()
-  const navigate = useNavigate()
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false)
-  const isLost = useRelayStore(relayStoreSelectors.status) === 'lost'
+  const navigation = useNavigationStore()
+  const relay = useRelayStore()
+  const [isSettingsOpen, setIsSettingsOpen] = createSignal(false)
+  const isLost = () => {
+    return relay.status === 'lost'
+  }
 
   return (
-    <div {...props(styles.screen)}>
+    <div {...attrs(styles.screen)}>
       <ScreenBackground image="/backgrounds/dashboard.webp" />
 
       <TopBar
@@ -34,30 +37,30 @@ export function DashboardScreen() {
         }}
       />
 
-      <main {...props(styles.content)}>
-        <Chip style={isLost ? styles.lostChip : undefined}>
-          {t(isLost ? 'connection.status.disconnected' : 'connection.status.connected')}
+      <main {...attrs(styles.content)}>
+        <Chip style={isLost() ? styles.lostChip : undefined}>
+          {t(isLost() ? 'connection.status.disconnected' : 'connection.status.connected')}
         </Chip>
 
-        <hr {...props(styles.divider)} />
+        <hr {...attrs(styles.divider)} />
 
         <div>
-          <h1 {...props(text.heading2, styles.welcome)}>{t('dashboard.welcome')}</h1>
+          <h1 {...attrs(text.heading2, styles.welcome)}>{t('dashboard.welcome')}</h1>
 
-          <p {...props(text.heading2, styles.welcome)}>{t('dashboard.ready')}</p>
+          <p {...attrs(text.heading2, styles.welcome)}>{t('dashboard.ready')}</p>
         </div>
 
         <Button
-          disabled={isLost}
+          disabled={isLost()}
           onClick={() => {
-            void navigate({ to: '/connected/create-lobby' })
+            navigation.pushScreen({ screen: 'create-lobby' })
           }}
         >
           {t('dashboard.createLobby')}
         </Button>
       </main>
 
-      <SettingsSheet open={isSettingsOpen} onOpenChange={setIsSettingsOpen} />
+      <SettingsSheet open={isSettingsOpen()} onOpenChange={setIsSettingsOpen} />
     </div>
   )
 }

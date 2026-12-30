@@ -1,15 +1,16 @@
-import { useRef, useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
 import { text } from '@shoma/ui/text'
 import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { findSkinOf, isSkinOwned } from '@/core/lcu/parsers/skins'
+import { useTranslation } from '@/i18n'
 
 import { ChromaPicker } from './chroma-picker'
 
@@ -25,19 +26,37 @@ const SWIPE_PX = 40
 // Figma "Carrousel": every skin of the champion, the one in view in the middle with its neighbors at the sides. The
 // Arrows, a swipe or a tap on a neighbor bring the next one to the middle, and an owned one is picked on arrival. As in
 // The client, one the player doesn't own can be looked at, greyed, while the pick stays on the last owned one
-export function SkinCarousel({ label, onPick, skins, value }: SkinCarouselProps) {
+export function SkinCarousel(props: SkinCarouselProps) {
   const { t } = useTranslation()
-  const swipeStart = useRef<number | null>(null)
-  const [viewedId, setViewedId] = useState<number>()
+  let swipeStart: number | null = null
+  const [viewedId, setViewedId] = createSignal<number | undefined>(undefined)
+
   // A picked chroma keeps its skin in the middle
-  const pickedId = findSkinOf(skins, value)?.id ?? value
-  const index = skins.findIndex(({ id }) => {
-    return id === (viewedId ?? pickedId)
+  const pickedId = createMemo(() => {
+    return findSkinOf(props.skins, props.value)?.id ?? props.value
   })
-  const position = Math.max(index, 0)
-  const viewed = skins[position]
-  const previous = skins[position - 1]
-  const next = skins[position + 1]
+  const position = createMemo(() => {
+    const targetId = viewedId() ?? pickedId()
+    const index = props.skins.findIndex(({ id }) => {
+      return id === targetId
+    })
+
+    return Math.max(index, 0)
+  })
+  const viewed = createMemo(() => {
+    return props.skins[position()]
+  })
+  const previous = createMemo(() => {
+    return props.skins[position() - 1]
+  })
+  const next = createMemo(() => {
+    return props.skins[position() + 1]
+  })
+  const unownedViewed = createMemo(() => {
+    const current = viewed()
+
+    return current && !isSkinOwned(current) ? current : undefined
+  })
 
   function show(skin: ChampionSkin | undefined) {
     if (!skin) {
@@ -46,105 +65,110 @@ export function SkinCarousel({ label, onPick, skins, value }: SkinCarouselProps)
 
     setViewedId(skin.id)
 
-    if (isSkinOwned(skin) && skin.id !== pickedId) {
-      onPick(skin.id)
+    if (isSkinOwned(skin) && skin.id !== pickedId()) {
+      props.onPick(skin.id)
     }
   }
 
   function readSwipe(distance: number) {
     if (distance > SWIPE_PX) {
-      return previous
+      return previous()
     }
 
-    return distance < -SWIPE_PX ? next : undefined
+    return distance < -SWIPE_PX ? next() : undefined
   }
 
   // Nothing until the skins arrive, so the row opens on the picked one instead of sliding there
-  if (skins.length === 0) {
-    return null
-  }
-
   return (
-    <div {...props(styles.root)}>
-      <div {...props(styles.stage)}>
-        <div
-          {...props(styles.viewport)}
-          onPointerCancel={() => {
-            swipeStart.current = null
-          }}
-          onPointerDown={(event) => {
-            swipeStart.current = event.clientX
-          }}
-          onPointerUp={(event) => {
-            const target = swipeStart.current === null ? undefined : readSwipe(event.clientX - swipeStart.current)
+    <Show when={props.skins.length > 0}>
+      <div {...attrs(styles.root)}>
+        <div {...attrs(styles.stage)}>
+          <div
+            {...attrs(styles.viewport)}
+            onPointerCancel={() => {
+              swipeStart = null
+            }}
+            onPointerDown={(event) => {
+              swipeStart = event.clientX
+            }}
+            onPointerUp={(event) => {
+              const target = swipeStart === null ? undefined : readSwipe(event.clientX - swipeStart)
 
-            swipeStart.current = null
-            show(target)
-          }}
-        >
-          <div {...props(styles.track, styles.offset(position * (SKIN_WIDTH + SKIN_GAP) + SKIN_WIDTH / 2))}>
-            <TileGroup
-              aria-label={label}
-              style={styles.group}
-              value={[String(pickedId)]}
-              // Tapping the picked skin again leaves no value; a skin not owned stays unpressed, only in view
-              onValueChange={(values) => {
-                show(
-                  skins.find(({ id }) => {
-                    return String(id) === values[0]
-                  }),
-                )
-              }}
-            >
-              {skins.map((skin) => {
-                return (
-                  <Tile
-                    key={skin.id}
-                    image={communityDragonGameDataUrl(skin.splashPath)}
-                    label={skin.name}
-                    size="large"
-                    style={!isSkinOwned(skin) && styles.notOwned}
-                    value={String(skin.id)}
-                  />
-                )
-              })}
-            </TileGroup>
+              swipeStart = null
+              show(target)
+            }}
+          >
+            <div {...attrs(styles.track, styles.offset(position() * (SKIN_WIDTH + SKIN_GAP) + SKIN_WIDTH / 2))}>
+              <TileGroup
+                aria-label={props.label}
+                style={styles.group}
+                value={[String(pickedId())]}
+                // Tapping the picked skin again leaves no value; a skin not owned stays unpressed, only in view
+                onValueChange={(values) => {
+                  show(
+                    props.skins.find(({ id }) => {
+                      return String(id) === values[0]
+                    }),
+                  )
+                }}
+              >
+                <For each={props.skins}>
+                  {(skin) => {
+                    return (
+                      <Tile
+                        image={communityDragonGameDataUrl(skin.splashPath)}
+                        label={skin.name}
+                        size="large"
+                        style={!isSkinOwned(skin) && styles.notOwned}
+                        value={String(skin.id)}
+                      />
+                    )
+                  }}
+                </For>
+              </TileGroup>
+            </div>
           </div>
+
+          <IconButton
+            aria-label={t('champSelect.previousSkin')}
+            disabled={!previous()}
+            style={[styles.arrow, styles.previous]}
+            variant="filled"
+            onClick={() => {
+              show(previous())
+            }}
+          >
+            <Icon name="arrow-left" />
+          </IconButton>
+
+          <IconButton
+            aria-label={t('champSelect.nextSkin')}
+            disabled={!next()}
+            style={[styles.arrow, styles.next]}
+            variant="filled"
+            onClick={() => {
+              show(next())
+            }}
+          >
+            <Icon name="arrow-right" />
+          </IconButton>
         </div>
 
-        <IconButton
-          aria-label={t('champSelect.previousSkin')}
-          disabled={!previous}
-          style={[styles.arrow, styles.previous]}
-          variant="filled"
-          onClick={() => {
-            show(previous)
-          }}
-        >
-          <Icon name="arrow-left" />
-        </IconButton>
+        <p aria-live="polite" {...attrs(text.body3, styles.caption, Boolean(unownedViewed()) && styles.captionShown)}>
+          <Show when={unownedViewed()}>
+            {(unowned) => {
+              return t('champSelect.skinNotOwned', { name: unowned().name })
+            }}
+          </Show>
+        </p>
 
-        <IconButton
-          aria-label={t('champSelect.nextSkin')}
-          disabled={!next}
-          style={[styles.arrow, styles.next]}
-          variant="filled"
-          onClick={() => {
-            show(next)
+        <Show when={viewed() && (viewed()?.chromas.length ?? 0) > 0 ? viewed() : undefined}>
+          {(skin) => {
+            return <ChromaPicker skin={skin()} value={props.value} onPick={props.onPick} />
           }}
-        >
-          <Icon name="arrow-right" />
-        </IconButton>
+        </Show>
       </div>
-
-      <p aria-live="polite" {...props(text.body3, styles.caption, viewed && !isSkinOwned(viewed) && styles.captionShown)}>
-        {viewed && !isSkinOwned(viewed) ? t('champSelect.skinNotOwned', { name: viewed.name }) : null}
-      </p>
-
-      {viewed && viewed.chromas.length > 0 ? (
-        <ChromaPicker key={viewed.id} skin={viewed} value={value} onPick={onPick} />
-      ) : null}
-    </div>
+    </Show>
   )
 }
 

@@ -1,43 +1,49 @@
-import { useState } from 'react'
+import { For } from '@solidjs/web'
+import { createSignal, untrack } from 'solid-js'
 
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Button } from '@shoma/ui/button'
 import { Radio, RadioGroup } from '@shoma/ui/radio-group'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import type { SortSheetProps } from './picker-types'
 
 // Figma "Sort by" (159:16771, 345:28907): the client's orders, applied on APPLY. CLEAR goes back to the first one
-export function SortSheet<Sort extends string>({ finalFocus, onApply, onOpenChange, open, sort, sorts }: SortSheetProps<Sort>) {
+export function SortSheet<Sort extends string>(props: SortSheetProps<Sort>) {
   const { t } = useTranslation()
-  const [draft, setDraft] = useState(sort)
-  const [wasOpen, setWasOpen] = useState(open)
-
   // Each opening starts on the applied order; resetting on close would move the mark while the sheet slides away
-  if (open !== wasOpen) {
-    setWasOpen(open)
-
-    if (open) {
-      setDraft(sort)
+  const [draft, setDraft] = createSignal<Sort>((prev) => {
+    if (props.open) {
+      return untrack(() => {
+        return props.sort
+      })
     }
-  }
+
+    return (
+      prev ??
+      untrack(() => {
+        return props.sort
+      })
+    )
+  })
 
   function apply(next: Sort) {
-    onApply(next)
-    onOpenChange(false)
+    props.onApply(next)
+    props.onOpenChange(false)
   }
 
   return (
     <BottomSheet
       fullHeight
       closeLabel={t('common.back')}
-      finalFocus={finalFocus}
+      finalFocus={props.finalFocus}
       footer={
-        <div {...props(styles.actions)}>
+        <div {...attrs(styles.actions)}>
           <Button
             onClick={() => {
-              apply(draft)
+              apply(draft())
             }}
           >
             {t('lobby.quickPlay.apply')}
@@ -46,7 +52,7 @@ export function SortSheet<Sort extends string>({ finalFocus, onApply, onOpenChan
           <Button
             variant="secondary"
             onClick={() => {
-              const [first] = sorts
+              const [first] = props.sorts
 
               apply(first.value)
             }}
@@ -55,21 +61,31 @@ export function SortSheet<Sort extends string>({ finalFocus, onApply, onOpenChan
           </Button>
         </div>
       }
-      open={open}
+      open={props.open}
       title={t('lobby.quickPlay.sortBy')}
-      onOpenChange={onOpenChange}
+      onOpenChange={props.onOpenChange}
     >
       <RadioGroup
         aria-label={t('lobby.quickPlay.sortBy')}
         style={styles.list}
-        value={draft}
-        onValueChange={(value: Sort) => {
-          setDraft(value)
+        value={draft()}
+        onValueChange={(value) => {
+          const matched = props.sorts.find((option) => {
+            return option.value === value
+          })
+
+          if (matched) {
+            setDraft(() => {
+              return matched.value
+            })
+          }
         }}
       >
-        {sorts.map(({ label, value }) => {
-          return <Radio key={value} label={label} value={value} />
-        })}
+        <For each={props.sorts}>
+          {(option) => {
+            return <Radio label={option.label} value={option.value} />
+          }}
+        </For>
       </RadioGroup>
     </BottomSheet>
   )

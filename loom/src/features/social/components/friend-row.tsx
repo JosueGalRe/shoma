@@ -1,19 +1,29 @@
+import { Show } from '@solidjs/web'
+
 import { Avatar } from '@shoma/ui/avatar'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { UnreadBadge } from './unread-badge'
 
 import type { FriendRowProps } from '../social-types'
 
 // Figma "Avatar" row in the Social list: the friend's picture, name and what they're doing; a tap opens the chat
-export function FriendRow({ iconUrl, name, online, onSelect, status, unread }: FriendRowProps) {
+export function FriendRow(props: FriendRowProps) {
   return (
     <li>
-      <button type="button" onClick={onSelect} {...props(styles.row)}>
-        <Avatar image={iconUrl} name={name} online={online} status={status} />
+      <button
+        type="button"
+        onClick={() => {
+          props.onSelect()
+        }}
+        {...attrs(styles.row)}
+      >
+        <Avatar image={props.iconUrl} name={props.name} online={props.online} status={props.status} />
 
-        {unread > 0 ? <UnreadBadge count={unread} /> : null}
+        <Show when={props.unread > 0}>
+          <UnreadBadge count={props.unread} />
+        </Show>
       </button>
     </li>
   )

@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { Icon } from '@shoma/ui/icon'
 import { ScrollArea } from '@shoma/ui/scroll-area'
@@ -6,11 +7,11 @@ import { Tab, Tabs, TabsList, TabsPanel } from '@shoma/ui/tabs'
 import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { useToast } from '@shoma/ui/use-toast'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { ChampionId } from '@/core/types/branded'
+import { useTranslation } from '@/i18n'
 import { resolveChampionLoading } from '@/lib/asset-resolver'
 
 import { SkinPanel } from './skin-panel'
@@ -35,126 +36,143 @@ const PLACEHOLDER_CARDS = [0, 1]
 // It at once, as the client's does: ARAM has no CONFIRM. Once picked, the other cards go grey and a tap on one swaps to
 // It, as the client lets until the picks end; the bench opens in finalization. Cosmetics waits for the champion. Figma's
 // Search isn't drawn: there's nothing to search
-export function AramPanel({ champSelect }: AramPanelProps) {
+export function AramPanel(props: AramPanelProps) {
   const { t } = useTranslation()
   const toast = useToast()
-  const [tab, setTab] = useState<AramTab>('champion')
+  const [tab, setTab] = createSignal<AramTab>('champion')
   // The card on its way, shown picked until the session says so
-  const [picking, setPicking] = useState<number>()
-  const [isSending, setIsSending] = useState(false)
-  const { aram, champions } = champSelect
-  const local = champSelect.team.find((member) => {
-    return member.cellId === champSelect.localPlayerCellId
-  })
-  const championId = local?.championId ?? 0
-  const hasPicked = championId > 0
-  const isPicking = champSelect.session?.timer?.phase === 'BAN_PICK'
-  const cards = new Set<number>(aram.cards)
-  // The player's own cards stay in their row
-  const bench = aram.bench.filter((benchId) => {
-    return !cards.has(benchId)
-  })
-  const cardValue = hasPicked ? championId : (picking ?? 0)
+  const [picking, setPicking] = createSignal<number | undefined>(undefined)
+  const [isSending, setIsSending] = createSignal(false)
 
-  async function send(action: () => Promise<boolean>) {
+  const local = createMemo(() => {
+    return props.champSelect.team.find((member) => {
+      return member.cellId === props.champSelect.localPlayerCellId
+    })
+  })
+  const championId = createMemo(() => {
+    return local()?.championId ?? 0
+  })
+  const hasPicked = createMemo(() => {
+    return championId() > 0
+  })
+  const isPicking = createMemo(() => {
+    return props.champSelect.session?.timer?.phase === 'BAN_PICK'
+  })
+  // The player's own cards stay in their row
+  const bench = createMemo(() => {
+    const cards = new Set<number>(props.champSelect.aram.cards)
+
+    return props.champSelect.aram.bench.filter((benchId) => {
+      return !cards.has(benchId)
+    })
+  })
+  const cardValue = createMemo(() => {
+    return hasPicked() ? championId() : (picking() ?? 0)
+  })
+
+  async function send(pending: Promise<boolean>) {
     setIsSending(true)
 
-    const ok = await action()
+    const ok = await pending
 
     setIsSending(false)
 
     if (!ok) {
       toast.add({ title: t('errors.generic'), type: 'error' })
     }
+
+    return ok
   }
 
   function pick(cardId: number) {
     setPicking(cardId)
 
-    void send(async () => {
-      const ok = await aram.pickCard(ChampionId(cardId))
-
+    void send(props.champSelect.aram.pickCard(ChampionId(cardId))).then((ok) => {
       if (!ok) {
         setPicking(undefined)
       }
-
-      return ok
     })
   }
 
   function swapTo(benchId: number) {
-    if (benchId !== championId && aram.bench.includes(ChampionId(benchId))) {
-      void send(() => {
-        return aram.swapBench(ChampionId(benchId))
-      })
+    if (benchId !== championId() && props.champSelect.aram.bench.includes(ChampionId(benchId))) {
+      void send(props.champSelect.aram.swapBench(ChampionId(benchId)))
     }
   }
 
   return (
     <Tabs
       style={styles.root}
-      value={hasPicked ? tab : 'champion'}
-      onValueChange={(value: AramTab) => {
-        setTab(value)
+      value={hasPicked() ? tab() : 'champion'}
+      onValueChange={(value) => {
+        if (value === 'champion' || value === 'cosmetics') {
+          setTab(value)
+        }
       }}
     >
       <TabsList style={styles.list}>
         <Tab value="champion">{t('champSelect.champion')}</Tab>
 
-        <Tab disabled={!hasPicked} value="cosmetics">
+        <Tab disabled={!hasPicked()} value="cosmetics">
           {t('champSelect.cosmetics')}
         </Tab>
       </TabsList>
 
       <TabsPanel style={styles.panel} value="champion">
         <ScrollArea contentStyle={styles.content} style={styles.scroll}>
-          {aram.cards.length === 0 ? (
-            <div {...props(styles.cards)}>
-              {PLACEHOLDER_CARDS.map((index) => {
-                return (
-                  <span key={index} aria-hidden {...props(styles.card, styles.placeholder)}>
-                    <Icon name="champion" />
-                  </span>
-                )
-              })}
+          <Show
+            when={props.champSelect.aram.cards.length === 0}
+            fallback={
+              <TileGroup
+                aria-label={t('champSelect.cards')}
+                style={styles.cards}
+                value={cardValue() > 0 ? [String(cardValue())] : []}
+                onValueChange={(values) => {
+                  const picked = Number(values[0])
+
+                  if (picked <= 0) {
+                    return
+                  }
+
+                  if (hasPicked()) {
+                    swapTo(picked)
+
+                    return
+                  }
+
+                  pick(picked)
+                }}
+              >
+                <For each={props.champSelect.aram.cards}>
+                  {(cardId) => {
+                    return (
+                      <Tile
+                        disabled={isSending()}
+                        image={resolveChampionLoading(cardId, props.champSelect.champions) ?? ''}
+                        label={readChampionName(props.champSelect.champions, cardId)}
+                        style={[styles.card, hasPicked() && cardId !== championId() && styles.unpicked]}
+                        value={String(cardId)}
+                      />
+                    )
+                  }}
+                </For>
+              </TileGroup>
+            }
+          >
+            <div {...attrs(styles.cards)}>
+              <For each={PLACEHOLDER_CARDS}>
+                {() => {
+                  return (
+                    <span aria-hidden="true" {...attrs(styles.card, styles.placeholder)}>
+                      <Icon name="champion" />
+                    </span>
+                  )
+                }}
+              </For>
             </div>
-          ) : (
-            <TileGroup
-              aria-label={t('champSelect.cards')}
-              style={styles.cards}
-              value={cardValue > 0 ? [String(cardValue)] : []}
-              onValueChange={(values) => {
-                const picked = Number(values[0])
+          </Show>
 
-                if (picked <= 0) {
-                  return
-                }
-
-                if (hasPicked) {
-                  swapTo(picked)
-
-                  return
-                }
-
-                pick(picked)
-              }}
-            >
-              {aram.cards.map((cardId) => {
-                return (
-                  <Tile
-                    key={cardId}
-                    disabled={isSending}
-                    image={resolveChampionLoading(cardId, champions) ?? ''}
-                    label={readChampionName(champions, cardId)}
-                    style={[styles.card, hasPicked && cardId !== championId && styles.unpicked]}
-                    value={String(cardId)}
-                  />
-                )
-              })}
-            </TileGroup>
-          )}
-
-          {bench.length > 0 ? (
+          <Show when={bench().length > 0}>
             <TileGroup
               aria-label={t('champSelect.bench')}
               style={styles.bench}
@@ -163,25 +181,26 @@ export function AramPanel({ champSelect }: AramPanelProps) {
                 swapTo(Number(values[0]))
               }}
             >
-              {bench.map((benchId) => {
-                return (
-                  <Tile
-                    key={benchId}
-                    disabled={!hasPicked || isPicking || isSending}
-                    image={communityDragonGameDataUrl(`/lol-game-data/assets/v1/champion-icons/${benchId}.png`)}
-                    label={readChampionName(champions, benchId)}
-                    style={styles.benchTile}
-                    value={String(benchId)}
-                  />
-                )
-              })}
+              <For each={bench()}>
+                {(benchId) => {
+                  return (
+                    <Tile
+                      disabled={!hasPicked() || isPicking() || isSending()}
+                      image={communityDragonGameDataUrl(`/lol-game-data/assets/v1/champion-icons/${benchId}.png`)}
+                      label={readChampionName(props.champSelect.champions, benchId)}
+                      style={styles.benchTile}
+                      value={String(benchId)}
+                    />
+                  )
+                }}
+              </For>
             </TileGroup>
-          ) : null}
+          </Show>
         </ScrollArea>
       </TabsPanel>
 
       <TabsPanel style={styles.panel} value="cosmetics">
-        <SkinPanel champSelect={champSelect} />
+        <SkinPanel champSelect={props.champSelect} />
       </TabsPanel>
     </Tabs>
   )

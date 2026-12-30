@@ -1,46 +1,39 @@
-import React, { act, useEffect } from 'react'
+import { createRoot, createSignal, flush } from 'solid-js'
 
-import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useLobbyGracePeriod } from './use-lobby-support'
 
-let container: HTMLDivElement | null = null
-let root: ReturnType<typeof createRoot> | null = null
-let result: boolean | null = null
+let dispose: (() => void) | null = null
+let setSearchingSignal: ((next: boolean) => void) | null = null
+let graceAccessor: (() => boolean) | null = null
 
-interface TestHarnessProps {
-  isSearching: boolean
-}
+function renderHook(isSearching: boolean): void {
+  if (!setSearchingSignal) {
+    createRoot((stop) => {
+      dispose = stop
 
-function TestHarness({ isSearching }: TestHarnessProps) {
-  const isInGracePeriod = useLobbyGracePeriod(isSearching)
+      const [searching, setSearching] = createSignal(isSearching)
 
-  useEffect(() => {
-    result = isInGracePeriod
-  })
+      setSearchingSignal = setSearching
+      graceAccessor = useLobbyGracePeriod(searching)
+    })
 
-  return null
-}
+    flush()
 
-function renderHook(props: TestHarnessProps): void {
-  if (!container) {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    root = createRoot(container)
+    return
   }
 
-  act(() => {
-    root?.render(React.createElement(TestHarness, props))
-  })
+  setSearchingSignal(isSearching)
+  flush()
 }
 
-function requireResult(): boolean {
-  if (result === null) {
-    throw new Error('useLobbyGracePeriod did not render')
+function readResult(): boolean {
+  if (!graceAccessor) {
+    throw new Error('useLobbyGracePeriod did not initialize')
   }
 
-  return result
+  return graceAccessor()
 }
 
 describe('useLobbyGracePeriod', () => {
@@ -49,83 +42,72 @@ describe('useLobbyGracePeriod', () => {
   })
 
   afterEach(() => {
-    act(() => {
-      root?.unmount()
-    })
-
-    root = null
-    container?.remove()
-    container = null
-    result = null
+    dispose?.()
+    dispose = null
+    setSearchingSignal = null
+    graceAccessor = null
     vi.useRealTimers()
   })
 
   it('stays inactive while searching', () => {
-    renderHook({ isSearching: true })
+    renderHook(true)
 
-    act(() => {
-      vi.advanceTimersByTime(1000)
-    })
+    vi.advanceTimersByTime(1000)
+    flush()
 
-    expect(requireResult()).toBe(false)
+    expect(readResult()).toBe(false)
   })
 
   it('activates when the search stops and expires after the grace period', () => {
-    renderHook({ isSearching: true })
+    renderHook(true)
 
-    act(() => {
-      vi.advanceTimersByTime(1000)
-    })
+    vi.advanceTimersByTime(1000)
+    flush()
 
-    renderHook({ isSearching: false })
+    renderHook(false)
 
-    act(() => {
-      vi.advanceTimersByTime(500)
-    })
+    vi.advanceTimersByTime(500)
+    flush()
 
-    expect(requireResult()).toBe(true)
+    expect(readResult()).toBe(true)
 
-    act(() => {
-      vi.advanceTimersByTime(3000)
-    })
+    vi.advanceTimersByTime(3000)
+    flush()
 
-    expect(requireResult()).toBe(false)
+    expect(readResult()).toBe(false)
   })
 
-  it('activates on the very render where the search stops', () => {
-    renderHook({ isSearching: true })
+  it('activates on the very update where the search stops', () => {
+    renderHook(true)
 
-    act(() => {
-      vi.advanceTimersByTime(1000)
-    })
+    vi.advanceTimersByTime(1000)
+    flush()
 
-    renderHook({ isSearching: false })
+    renderHook(false)
 
-    expect(requireResult()).toBe(true)
+    expect(readResult()).toBe(true)
   })
 
-  it('deactivates on the very render where the search resumes mid-grace', () => {
-    renderHook({ isSearching: true })
-    renderHook({ isSearching: false })
+  it('deactivates on the very update where the search resumes mid-grace', () => {
+    renderHook(true)
+    renderHook(false)
 
-    act(() => {
-      vi.advanceTimersByTime(500)
-    })
+    vi.advanceTimersByTime(500)
+    flush()
 
-    expect(requireResult()).toBe(true)
+    expect(readResult()).toBe(true)
 
-    renderHook({ isSearching: true })
+    renderHook(true)
 
-    expect(requireResult()).toBe(false)
+    expect(readResult()).toBe(false)
   })
 
   it('does not activate when never searching', () => {
-    renderHook({ isSearching: false })
+    renderHook(false)
 
-    act(() => {
-      vi.advanceTimersByTime(1000)
-    })
+    vi.advanceTimersByTime(1000)
+    flush()
 
-    expect(requireResult()).toBe(false)
+    expect(readResult()).toBe(false)
   })
 })

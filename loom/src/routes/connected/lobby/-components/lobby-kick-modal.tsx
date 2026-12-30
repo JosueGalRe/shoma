@@ -1,21 +1,22 @@
 import { Button } from '@shoma/ui/button'
 import { Modal } from '@shoma/ui/modal'
 import { create } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+
+import { useTranslation } from '@/i18n'
 
 import type { LobbyKickModalProps } from './lobby-screen-types'
 
 // The client's kick dialog: KICK or CANCEL
-export function LobbyKickModal({ name, onKick, onOpenChange, open }: LobbyKickModalProps) {
+export function LobbyKickModal(props: LobbyKickModalProps) {
   const { t } = useTranslation()
 
   return (
-    <Modal open={open} title={t('lobby.memberMenu.kickConfirm', { name })} onOpenChange={onOpenChange}>
+    <Modal open={props.open} title={t('lobby.memberMenu.kickConfirm', { name: props.name })} onOpenChange={props.onOpenChange}>
       <Button
         style={styles.fullWidth}
         onClick={() => {
-          onOpenChange(false)
-          onKick()
+          props.onOpenChange(false)
+          props.onKick()
         }}
       >
         {t('lobby.memberMenu.kick')}
@@ -25,7 +26,7 @@ export function LobbyKickModal({ name, onKick, onOpenChange, open }: LobbyKickMo
         style={styles.fullWidth}
         variant="secondary"
         onClick={() => {
-          onOpenChange(false)
+          props.onOpenChange(false)
         }}
       >
         {t('common.cancel')}

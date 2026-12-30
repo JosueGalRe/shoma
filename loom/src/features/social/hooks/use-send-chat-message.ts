@@ -1,5 +1,7 @@
+import type { Accessor } from 'solid-js'
+
 import { LcuHttpMethod, LcuPaths } from '@shoma/protocol-contract'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/solid-query'
 
 import { conversationMessagesDescriptor, conversationsDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
@@ -14,49 +16,53 @@ interface SendChatMessageVariables {
   isNew?: boolean
 }
 
-export function useSendChatMessage(mutationKey?: readonly unknown[]) {
+export function useSendChatMessage(mutationKey?: Accessor<readonly unknown[] | undefined> | readonly unknown[]) {
   const queryClient = useQueryClient()
   const transport = useSharedLCUTransport()
 
-  return useMutation({
-    mutationFn: async ({ account, body, conversationId, isNew = false }: SendChatMessageVariables) => {
-      if (!transport) {
-        throw new Error('No transport')
-      }
+  return useMutation(() => {
+    return {
+      mutationFn: async ({ account, body, conversationId, isNew = false }: SendChatMessageVariables) => {
+        const activeTransport = transport()
 
-      if (isNew) {
-        const opened = await transport.request(LcuPaths.social.conversations, LcuHttpMethod.POST, {
-          id: conversationId,
-          type: 'chat',
-        })
-
-        if (opened.status < 200 || opened.status >= 300) {
-          throw new Error(`LCU open conversation failed (${opened.status})`)
+        if (!activeTransport) {
+          throw new Error('No transport')
         }
-      }
 
-      // Opening the conversation took a while, and another account may be there now
-      if (useAccountStore.getState().puuid !== account) {
-        throw new Error('The account changed')
-      }
+        if (isNew) {
+          const opened = await activeTransport.request(LcuPaths.social.conversations, LcuHttpMethod.POST, {
+            id: conversationId,
+            type: 'chat',
+          })
 
-      const path = LcuPaths.social.conversationMessages(conversationId)
-      const result = await transport.request(path, LcuHttpMethod.POST, { body, type: 'chat' })
+          if (opened.status < 200 || opened.status >= 300) {
+            throw new Error(`LCU open conversation failed (${opened.status})`)
+          }
+        }
 
-      if (result.status < 200 || result.status >= 300) {
-        throw new Error(`LCU send failed (${result.status})`)
-      }
+        // Opening the conversation took a while, and another account may be there now
+        if (useAccountStore.getState().puuid !== account) {
+          throw new Error('The account changed')
+        }
 
-      return result
-    },
-    mutationKey,
-    // Offline it fails now, instead of leaving later from whichever account is back
-    networkMode: 'always',
-    onSuccess: async (_, variables) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: [...conversationMessagesDescriptor(variables.conversationId).queryKey] }),
-        queryClient.invalidateQueries({ queryKey: conversationsDescriptor.queryKey }),
-      ])
-    },
+        const path = LcuPaths.social.conversationMessages(conversationId)
+        const result = await activeTransport.request(path, LcuHttpMethod.POST, { body, type: 'chat' })
+
+        if (result.status < 200 || result.status >= 300) {
+          throw new Error(`LCU send failed (${result.status})`)
+        }
+
+        return result
+      },
+      mutationKey: typeof mutationKey === 'function' ? mutationKey() : mutationKey,
+      // Offline it fails now, instead of leaving later from whichever account is back
+      networkMode: 'always',
+      onSuccess: async (_, variables) => {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: [...conversationMessagesDescriptor(variables.conversationId).queryKey] }),
+          queryClient.invalidateQueries({ queryKey: conversationsDescriptor.queryKey }),
+        ])
+      },
+    }
   })
 }

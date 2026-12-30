@@ -1,12 +1,14 @@
-import { useState } from 'react'
+import { createMemo, createSignal } from 'solid-js'
 
 import { LcuHttpMethod, LcuPaths } from '@shoma/protocol-contract'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/solid-query'
 import { boolean, object, string } from 'valibot'
 
 import { finiteNumber, parseObjectOrNull, parseOrNull } from '@/core/lcu/parsers/base'
 import { createLcuQueryOptions, type LcuQueryDescriptor } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+
+import { readQueryData } from './use-lobby-support'
 
 const ActivityIdRecordSchema = object({
   activityId: string(),
@@ -64,68 +66,81 @@ export type ShareInviteResult = 'cancelled' | 'copied' | 'error' | 'shared'
 export function useLobbyJoinCode() {
   const transport = useSharedLCUTransport()
   const queryClient = useQueryClient()
-  const activityIdQuery = useQuery(createLcuQueryOptions(agsActivityIdDescriptor, transport))
-  const activityId = activityIdQuery.data ?? null
-  // Prefetch the existing join code so the native share sheet can fire inside the click's user-activation window.
-  const joinCodeQuery = useQuery({
-    enabled: Boolean(transport && activityId),
-    queryFn: async () => {
-      if (!transport || !activityId) {
-        return null
-      }
-
-      const result = await transport.request(LcuPaths.lobby.agsJoinCode(activityId)).catch(() => {
-        return null
-      })
-
-      return result ? parseObjectOrNull(JoinCodeSchema, result.content) : null
-    },
-    queryKey: ['lcu', 'lobby', 'join-code', activityId] as const,
-    staleTime: 60_000,
+  const activityIdQuery = useQuery(() => {
+    return createLcuQueryOptions(agsActivityIdDescriptor, transport())
   })
-  const [copied, setCopied] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const activityId = createMemo(() => {
+    return readQueryData(activityIdQuery) ?? null
+  })
+  // Prefetch the existing join code so the native share sheet can fire inside the click's user-activation window.
+  const joinCodeQuery = useQuery(() => {
+    return {
+      enabled: Boolean(transport() && activityId()),
+      queryFn: async () => {
+        const currentTransport = transport()
+        const currentActivityId = activityId()
 
-  const joinCodeMutation = useMutation({
-    mutationFn: async () => {
-      if (!transport) {
-        throw new Error('No transport')
-      }
+        if (!currentTransport || !currentActivityId) {
+          return null
+        }
 
-      const freshActivityId = await fetchActivityIdWithRetry(() => {
-        return activityIdQuery.refetch()
-      })
+        const result = await currentTransport.request(LcuPaths.lobby.agsJoinCode(currentActivityId)).catch(() => {
+          return null
+        })
 
-      if (!freshActivityId) {
-        throw new Error('No lobby activity yet — try again in a moment')
-      }
+        return result ? parseObjectOrNull(JoinCodeSchema, result.content) : null
+      },
+      queryKey: ['lcu', 'lobby', 'join-code', activityId()] as const,
+      staleTime: 60_000,
+    }
+  })
+  const [copied, setCopied] = createSignal(false)
+  const [failed, setFailed] = createSignal(false)
 
-      const joinCodePath = LcuPaths.lobby.agsJoinCode(freshActivityId)
-      const existing = await transport.request(joinCodePath).catch(() => {
-        return null
-      })
-      let code = existing ? parseObjectOrNull(JoinCodeSchema, existing.content) : null
+  const joinCodeMutation = useMutation(() => {
+    return {
+      mutationFn: async () => {
+        const currentTransport = transport()
 
-      if (!code) {
-        const created = await transport.request(joinCodePath, LcuHttpMethod.POST)
+        if (!currentTransport) {
+          throw new Error('No transport')
+        }
 
-        code = parseObjectOrNull(JoinCodeSchema, created.content)
-      }
+        const freshActivityId = await fetchActivityIdWithRetry(() => {
+          return activityIdQuery.refetch()
+        })
 
-      if (!code) {
-        throw new Error('Failed to generate the invite link')
-      }
+        if (!freshActivityId) {
+          throw new Error('No lobby activity yet — try again in a moment')
+        }
 
-      return code
-    },
-    onSuccess: () => {
-      return queryClient.invalidateQueries({ queryKey: ['lcu', 'lobby', 'join-code'] })
-    },
+        const joinCodePath = LcuPaths.lobby.agsJoinCode(freshActivityId)
+        const existing = await currentTransport.request(joinCodePath).catch(() => {
+          return null
+        })
+        let code = existing ? parseObjectOrNull(JoinCodeSchema, existing.content) : null
+
+        if (!code) {
+          const created = await currentTransport.request(joinCodePath, LcuHttpMethod.POST)
+
+          code = parseObjectOrNull(JoinCodeSchema, created.content)
+        }
+
+        if (!code) {
+          throw new Error('Failed to generate the invite link')
+        }
+
+        return code
+      },
+      onSuccess: () => {
+        return queryClient.invalidateQueries({ queryKey: ['lcu', 'lobby', 'join-code'] })
+      },
+    }
   })
 
   const share = async (): Promise<ShareInviteResult> => {
     try {
-      const code = joinCodeQuery.data ?? joinCodeMutation.data ?? (await joinCodeMutation.mutateAsync())
+      const code = readQueryData(joinCodeQuery) ?? joinCodeMutation.data ?? (await joinCodeMutation.mutate())
 
       if (typeof navigator.share === 'function') {
         try {
@@ -162,9 +177,15 @@ export function useLobbyJoinCode() {
   }
 
   return {
-    copied,
-    failed,
-    isSharing: joinCodeMutation.isPending,
+    get copied() {
+      return copied()
+    },
+    get failed() {
+      return failed()
+    },
+    get isSharing() {
+      return joinCodeMutation.isPending
+    },
     share,
   }
 }

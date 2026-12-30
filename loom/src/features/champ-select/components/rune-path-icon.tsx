@@ -1,5 +1,7 @@
+import { For, Show } from '@solidjs/web'
+
 import { FadeImage } from '@shoma/ui/fade-image'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { RUNE_PATHS } from './rune-paths'
 
@@ -10,19 +12,25 @@ export interface RunePathIconProps {
 
 // A rune path's emblem from its vector in the path's color, sharp at any size.
 // A path without one keeps game data's icon
-export function RunePathIcon({ iconUrl, styleId }: RunePathIconProps) {
-  const path = RUNE_PATHS[styleId]
-
-  if (!path) {
-    return <FadeImage src={iconUrl} style={styles.fallback} />
+export function RunePathIcon(props: RunePathIconProps) {
+  const path = () => {
+    return RUNE_PATHS[props.styleId]
   }
 
   return (
-    <svg aria-hidden fill={path.color} viewBox="0 0 24 30" {...props(styles.icon)}>
-      {path.icon.map((d) => {
-        return <path key={d} d={d} />
-      })}
-    </svg>
+    <Show when={path()} fallback={<FadeImage src={props.iconUrl} style={styles.fallback} />}>
+      {(currentPath) => {
+        return (
+          <svg aria-hidden="true" fill={currentPath().color} viewBox="0 0 24 30" {...attrs(styles.icon)}>
+            <For each={currentPath().icon}>
+              {(d) => {
+                return <path d={d} />
+              }}
+            </For>
+          </svg>
+        )
+      }}
+    </Show>
   )
 }
 

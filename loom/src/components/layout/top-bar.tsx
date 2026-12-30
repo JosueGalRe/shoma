@@ -1,7 +1,10 @@
+import { Show } from 'solid-js'
+
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import { ChatButton } from './chat-button'
 
@@ -9,29 +12,42 @@ import type { TopBarProps } from './top-bar-types'
 
 // Figma "Title" and "Top Nav": the back arrow and the screen's title (the dashboard's is the logo) on the left; on the
 // Right the dashboard's gear and the chat button
-export function TopBar({ backDisabled = false, onBack, onOpenSettings, title }: TopBarProps) {
+export function TopBar(props: TopBarProps) {
   const { t } = useTranslation()
 
   return (
-    <header {...props(styles.bar)}>
-      <div {...props(styles.start)}>
-        {onBack ? (
-          <IconButton aria-label={t('common.back')} disabled={backDisabled} onClick={onBack}>
+    <header {...attrs(styles.bar)}>
+      <div {...attrs(styles.start)}>
+        <Show when={Boolean(props.onBack)}>
+          <IconButton
+            aria-label={t('common.back')}
+            disabled={props.backDisabled ?? false}
+            onClick={() => {
+              props.onBack?.()
+            }}
+          >
             <Icon name="arrow-left" />
           </IconButton>
-        ) : null}
+        </Show>
 
-        {title}
+        {props.title}
       </div>
 
-      <div {...props(styles.actions)}>
-        {onOpenSettings ? (
-          <IconButton aria-haspopup="dialog" aria-label={t('settings.open')} size="small" onClick={onOpenSettings}>
+      <div {...attrs(styles.actions)}>
+        <Show when={Boolean(props.onOpenSettings)}>
+          <IconButton
+            aria-haspopup="dialog"
+            aria-label={t('settings.open')}
+            size="small"
+            onClick={() => {
+              props.onOpenSettings?.()
+            }}
+          >
             <Icon name="settings" />
           </IconButton>
-        ) : null}
+        </Show>
 
-        <ChatButton size={onBack ? 'medium' : 'small'} />
+        <ChatButton size={props.onBack ? 'medium' : 'small'} />
       </div>
     </header>
   )

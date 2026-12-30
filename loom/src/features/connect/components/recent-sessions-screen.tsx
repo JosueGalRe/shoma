@@ -1,10 +1,12 @@
+import { flush, For, Show } from 'solid-js'
+
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { flushSync } from 'react-dom'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import { getRecentSessions } from '../recent-sessions-store'
 
@@ -14,67 +16,95 @@ import type { RecentSessionsScreenProps } from './recent-sessions-screen-types'
 
 // Figma "Recent Sessions" (480:15302): the Conduits paired before, to reconnect with a tap. The code under the name and
 // The button that removes the row aren't in the Figma
-export function RecentSessionsScreen({ onClose, onReconnect, onRemove, sessions }: RecentSessionsScreenProps) {
+export function RecentSessionsScreen(props: RecentSessionsScreenProps) {
   const { t } = useTranslation()
-
-  const remove = (code: string, button: HTMLElement) => {
-    const row = button.closest('li')
-    const list = row?.parentElement
-    const neighbor = row?.nextElementSibling ?? row?.previousElementSibling
-
-    slideUpAfter(row, () => {
-      onRemove(code)
-    })
-
-    // What's left, not what was on screen: another tab may have removed or added some
-    if (getRecentSessions().length === 0) {
-      onClose()
-
-      return
-    }
-
-    // Not on the next remove button, which a second press would hit
-    const focusedRow = neighbor?.isConnected ? neighbor : list?.firstElementChild
-
-    focusedRow?.querySelector('button')?.focus()
-  }
 
   return (
     <>
-      <ConnectHeader title={t('connection.recentSessions')} onBack={onClose} />
+      <ConnectHeader
+        title={t('connection.recentSessions')}
+        onBack={() => {
+          props.onClose()
+        }}
+      />
 
-      <main {...props(styles.root)}>
-        <ul {...props(styles.list)}>
-          {sessions.map(({ code, deviceName }) => {
-            return (
-              <li key={code} {...props(styles.item)}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onReconnect(code)
-                  }}
-                  {...props(styles.reconnect)}
-                >
-                  <span {...props(text.heading3, styles.name)}>{deviceName ?? code}</span>
+      <main {...attrs(styles.root)}>
+        <ul {...attrs(styles.list)}>
+          <For
+            each={props.sessions}
+            keyed={(session) => {
+              return session.code
+            }}
+          >
+            {(session) => {
+              return (
+                <li {...attrs(styles.item)}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      props.onReconnect(session().code)
+                    }}
+                    {...attrs(styles.reconnect)}
+                  >
+                    <span {...attrs(text.heading3, styles.name)}>{session().deviceName ?? session().code}</span>
 
-                  {deviceName ? <span {...props(text.body4, styles.code)}>{code}</span> : null}
-                </button>
+                    <Show when={session().deviceName}>
+                      <span {...attrs(text.body4, styles.code)}>{session().code}</span>
+                    </Show>
+                  </button>
 
-                <IconButton
-                  aria-label={t('connection.removeRecentSession', { name: deviceName ?? code })}
-                  onClick={(event) => {
-                    remove(code, event.currentTarget)
-                  }}
-                >
-                  <Icon name="close" />
-                </IconButton>
-              </li>
-            )
-          })}
+                  <IconButton
+                    aria-label={t('connection.removeRecentSession', { name: session().deviceName ?? session().code })}
+                    onClick={(event: MouseEvent) => {
+                      if (event.currentTarget instanceof HTMLElement) {
+                        removeSession({
+                          button: event.currentTarget,
+                          code: session().code,
+                          onClose: props.onClose,
+                          onRemove: props.onRemove,
+                        })
+                      }
+                    }}
+                  >
+                    <Icon name="close" />
+                  </IconButton>
+                </li>
+              )
+            }}
+          </For>
         </ul>
       </main>
     </>
   )
+}
+
+interface RemoveSessionOptions {
+  button: HTMLElement
+  code: string
+  onClose: () => void
+  onRemove: (code: string) => void
+}
+
+function removeSession({ button, code, onClose, onRemove }: RemoveSessionOptions): void {
+  const row = button.closest('li')
+  const list = row?.parentElement
+  const neighbor = row?.nextElementSibling ?? row?.previousElementSibling
+
+  slideUpAfter(row, () => {
+    onRemove(code)
+  })
+
+  // What's left, not what was on screen: another tab may have removed or added some
+  if (getRecentSessions().length === 0) {
+    onClose()
+
+    return
+  }
+
+  // Not on the next remove button, which a second press would hit
+  const focusedRow = neighbor?.isConnected ? neighbor : list?.firstElementChild
+
+  focusedRow?.querySelector('button')?.focus()
 }
 
 // The rows under the removed one slide into its place instead of jumping
@@ -83,7 +113,8 @@ function slideUpAfter(row: Element | null, removeRow: () => void): void {
   const following = row ? rows.slice(rows.indexOf(row) + 1) : []
   const height = row?.getBoundingClientRect().height ?? 0
 
-  flushSync(removeRow)
+  removeRow()
+  flush()
 
   if (typeof Element.prototype.animate !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) {
     return

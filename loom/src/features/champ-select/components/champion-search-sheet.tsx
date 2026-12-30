@@ -1,12 +1,14 @@
-import { useState } from 'react'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal, untrack } from 'solid-js'
 
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Button } from '@shoma/ui/button'
 import { text } from '@shoma/ui/text'
 import { TextField } from '@shoma/ui/text-field'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+
+import { useTranslation } from '@/i18n'
 
 import { searchChampions } from './picker-utils'
 
@@ -16,24 +18,30 @@ const MAX_SUGGESTIONS = 8
 
 // Figma "Search" (159:12738): the champions whose name matches, under the field. One of them, or SEARCH with what's
 // Typed, takes its name to the grid's own search
-export function ChampionSearchSheet({ champions, isLoaded, onOpenChange, onSearch, open, search }: ChampionSearchSheetProps) {
+export function ChampionSearchSheet(props: ChampionSearchSheetProps) {
   const { t } = useTranslation()
-  const [draft, setDraft] = useState(search)
-  const [wasOpen, setWasOpen] = useState(open)
-  const suggestions = searchChampions(champions, draft).slice(0, MAX_SUGGESTIONS)
-
   // Each opening starts on the grid's search; resetting on close would change the list while the sheet slides away
-  if (open !== wasOpen) {
-    setWasOpen(open)
-
-    if (open) {
-      setDraft(search)
+  const [draft, setDraft] = createSignal<string>((prev) => {
+    if (props.open) {
+      return untrack(() => {
+        return props.search
+      })
     }
-  }
+
+    return (
+      prev ??
+      untrack(() => {
+        return props.search
+      })
+    )
+  })
+  const suggestions = createMemo(() => {
+    return searchChampions(props.champions, draft()).slice(0, MAX_SUGGESTIONS)
+  })
 
   function apply(next: string) {
-    onSearch(next)
-    onOpenChange(false)
+    props.onSearch(next)
+    props.onOpenChange(false)
   }
 
   return (
@@ -44,52 +52,54 @@ export function ChampionSearchSheet({ champions, isLoaded, onOpenChange, onSearc
         <Button
           style={styles.action}
           onClick={() => {
-            apply(draft)
+            apply(draft())
           }}
         >
           {t('lobby.quickPlay.searchSheet')}
         </Button>
       }
-      open={open}
+      open={props.open}
       title={t('lobby.quickPlay.searchSheet')}
-      onOpenChange={onOpenChange}
+      onOpenChange={props.onOpenChange}
     >
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          apply(draft)
+          apply(draft())
         }}
       >
         <TextField
-          autoComplete="off"
+          autocomplete="off"
           clearLabel={t('lobby.quickPlay.clearSearch')}
-          enterKeyHint="search"
+          enterkeyhint="search"
           label={t('lobby.quickPlay.search')}
-          value={draft}
+          value={draft()}
           onValueChange={setDraft}
         />
       </form>
 
-      <p role="status" {...props(text.body3, styles.empty)}>
-        {isLoaded && suggestions.length === 0 ? t('lobby.quickPlay.noChampions') : null}
+      <p role="status" {...attrs(text.body3, styles.empty)}>
+        <Show when={props.isLoaded && suggestions().length === 0}>{t('lobby.quickPlay.noChampions')}</Show>
       </p>
 
-      <ul aria-label={t('lobby.quickPlay.searchSuggestions')} {...props(styles.list)}>
-        {suggestions.map((champion) => {
-          return (
-            <li key={champion.id}>
-              <button
-                type="button"
-                {...props(text.marcellus16, styles.suggestion)}
-                onClick={() => {
-                  apply(champion.name)
-                }}
-              >
-                {champion.name}
-              </button>
-            </li>
-          )
-        })}
+      <ul aria-label={t('lobby.quickPlay.searchSuggestions')} {...attrs(styles.list)}>
+        <For each={suggestions()}>
+          {(champion) => {
+            return (
+              <li>
+                <button
+                  type="button"
+                  {...attrs(text.marcellus16, styles.suggestion)}
+                  onClick={() => {
+                    apply(champion.name)
+                  }}
+                >
+                  {champion.name}
+                </button>
+              </li>
+            )
+          }}
+        </For>
       </ul>
     </BottomSheet>
   )

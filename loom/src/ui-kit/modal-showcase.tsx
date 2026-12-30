@@ -1,23 +1,23 @@
-import { useState } from 'react'
+import { createSignal } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { Modal } from '@shoma/ui/modal'
 import { text } from '@shoma/ui/text'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 // The champion swap request from the Figma's champ select
 export function ModalShowcase() {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = createSignal(false)
 
   const close = () => {
     setOpen(false)
   }
 
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>Modal</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>Modal</h2>
 
-      <div {...props(styles.row)}>
+      <div {...attrs(styles.row)}>
         <Button
           variant="secondary"
           onClick={() => {
@@ -28,7 +28,7 @@ export function ModalShowcase() {
         </Button>
       </div>
 
-      <Modal open={open} title="Swap for Camille?" onOpenChange={setOpen}>
+      <Modal open={open()} title="Swap for Camille?" onOpenChange={setOpen}>
         <Button style={styles.fullWidth} onClick={close}>
           Accept
         </Button>

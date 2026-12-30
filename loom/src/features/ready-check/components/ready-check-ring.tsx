@@ -1,11 +1,13 @@
-import { type ReactNode, useId, useState } from 'react'
+import { Show } from '@solidjs/web'
+import type { JSX } from '@solidjs/web'
+import { createMemo, createUniqueId, untrack } from 'solid-js'
 
-import { create, keyframes, props } from '@stylexjs/stylex'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
 
 import { READY_CHECK_SECONDS } from '../ready-check-utils'
 
 interface ReadyCheckRingProps {
-  children: ReactNode
+  children: JSX.Element
   // Changes as the countdown starts over
   clock: number
   // Since the match popped
@@ -14,52 +16,63 @@ interface ReadyCheckRingProps {
 
 // The Figma's arc around "Match found" (309:60128): a mana-to-white band edged in white, from 3 o'clock clockwise. It
 // Is the countdown, so its end draws back to 3 o'clock as the ready check runs out
-export function ReadyCheckRing({ children, clock, elapsedSeconds }: ReadyCheckRingProps) {
-  const gradientId = useId()
+export function ReadyCheckRing(props: ReadyCheckRingProps) {
+  const gradientId = createUniqueId()
   // Read once a clock: the LCU's timer only moves each second, and the animation runs on its own from here
-  const [start, setStart] = useState({ clock, seconds: elapsedSeconds })
+  const start = createMemo(() => {
+    const { clock } = props
 
-  if (start.clock !== clock) {
-    setStart({ clock, seconds: elapsedSeconds })
-  }
-
-  const timing = styles.timing(`${-start.seconds}s`, `${READY_CHECK_SECONDS}s`)
+    return {
+      clock,
+      seconds: untrack(() => {
+        return props.elapsedSeconds
+      }),
+    }
+  })
 
   return (
-    <span {...props(styles.ring)}>
-      <svg key={start.clock} aria-hidden viewBox={`0 0 ${box} ${box}`} {...props(styles.arcs)}>
-        <defs>
-          <linearGradient id={gradientId} x1="0" x2="0" y1="0.46" y2="0.65">
-            <stop offset="0" stopColor="#74a9b9" />
+    <span {...attrs(styles.ring)}>
+      <Show when={start()} keyed>
+        {(current) => {
+          const timing = styles.timing(`${-current.seconds}s`, `${READY_CHECK_SECONDS}s`)
 
-            <stop offset="1" stopColor="#fff" />
-          </linearGradient>
-        </defs>
+          return (
+            <svg aria-hidden="true" viewBox={`0 0 ${box} ${box}`} {...attrs(styles.arcs)}>
+              <defs>
+                <linearGradient id={gradientId} x1="0" x2="0" y1="0.46" y2="0.65">
+                  <stop offset="0" stop-color="#74a9b9" />
 
-        <circle
-          cx={box / 2}
-          cy={box / 2}
-          fill="none"
-          pathLength={100}
-          r={radius}
-          stroke="#fff"
-          strokeWidth={band + 2}
-          {...props(styles.arc, timing)}
-        />
+                  <stop offset="1" stop-color="#fff" />
+                </linearGradient>
+              </defs>
 
-        <circle
-          cx={box / 2}
-          cy={box / 2}
-          fill="none"
-          pathLength={100}
-          r={radius}
-          stroke={`url(#${gradientId})`}
-          strokeWidth={band}
-          {...props(styles.arc, timing)}
-        />
-      </svg>
+              <circle
+                cx={box / 2}
+                cy={box / 2}
+                fill="none"
+                pathLength={100}
+                r={radius}
+                stroke="#fff"
+                stroke-width={band + 2}
+                {...attrs(styles.arc, timing)}
+              />
 
-      {children}
+              <circle
+                cx={box / 2}
+                cy={box / 2}
+                fill="none"
+                pathLength={100}
+                r={radius}
+                stroke={`url(#${gradientId})`}
+                stroke-width={band}
+                {...attrs(styles.arc, timing)}
+              />
+            </svg>
+          )
+        }}
+      </Show>
+
+      {props.children}
     </span>
   )
 }

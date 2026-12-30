@@ -1,3 +1,6 @@
+import { For, Show } from '@solidjs/web'
+import { createMemo } from 'solid-js'
+
 import { Button } from '@shoma/ui/button'
 import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
@@ -7,9 +10,8 @@ import { Switch } from '@shoma/ui/switch'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { useToast } from '@shoma/ui/use-toast'
-import { create, props } from '@stylexjs/stylex'
-import { useQuery } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
+import { useQuery } from '@tanstack/solid-query'
 
 import { screenFoot } from '@/components/layout/toast-feet'
 import { TopBar } from '@/components/layout/top-bar'
@@ -29,6 +31,8 @@ import {
   recommendedChampionPositionsDescriptor,
 } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
+import { useTranslation } from '@/i18n'
 
 import { CustomLobbyTeam } from './custom-lobby-team'
 import { getCustomGameTypeKey, pickCustomBot } from './custom-lobby-utils'
@@ -40,194 +44,230 @@ const TEAMS = ['TEAM1', 'TEAM2'] as const
 
 // Figma "Personalizada" lobby (451:22600): the game's name over its map, team size and pick, the party's
 // Open/Closed switch, and the two teams to join or fill with bots before the owner starts it
-export function CustomLobby({
-  canInvite,
-  isLeaving,
-  isOwner,
-  isSettingPartyType,
-  lobby,
-  members,
-  messages,
-  onBack,
-  onInvite,
-  onLeave,
-  onSetPartyType,
-  partyType,
-}: CustomLobbyProps) {
+export function CustomLobby(props: CustomLobbyProps) {
   const { t } = useTranslation()
   const toast = useToast()
+  const footRef = screenFoot()
   const transport = useSharedLCUTransport()
-  const maps = useQuery(createLcuQueryOptions(gameMapsDescriptor, transport)).data ?? []
-  const bots = useQuery(createLcuQueryOptions(customAvailableBotsDescriptor, transport)).data ?? []
-  const positions = useQuery(createLcuQueryOptions(recommendedChampionPositionsDescriptor, transport)).data ?? {}
+  const mapsQuery = useQuery(() => {
+    return createLcuQueryOptions(gameMapsDescriptor, transport())
+  })
+  const botsQuery = useQuery(() => {
+    return createLcuQueryOptions(customAvailableBotsDescriptor, transport())
+  })
+  const positionsQuery = useQuery(() => {
+    return createLcuQueryOptions(recommendedChampionPositionsDescriptor, transport())
+  })
   const addBot = useAddCustomBot()
   const removeBot = useRemoveCustomBot()
   const joinTeam = useJoinCustomTeam()
   const setPosition = useSetCustomPosition()
   const startGame = useStartCustomGame()
-  // The client finds a custom game's art by its map and mode
-  const map = maps.find(({ gameMode, id }) => {
-    return id === lobby.mapId && gameMode === lobby.gameMode
+
+  const maps = createMemo(() => {
+    return readQueryData(mapsQuery) ?? []
   })
-  const icon = map?.assets['game-select-icon-active']
-  const background = map?.assets['gameflow-background']
-  const gameTypeKey = getCustomGameTypeKey(lobby.mutatorName)
-  const details = [map?.name, `${lobby.teamSize}v${lobby.teamSize}`, gameTypeKey ? t(gameTypeKey) : undefined].filter(
-    (detail) => {
-      return detail !== undefined
-    },
-  )
-  const localSummonerId = members.find(({ isLocalMember }) => {
-    return isLocalMember
-  })?.summonerId
-  const isOpenParty = partyType === 'open'
+  const bots = createMemo(() => {
+    return readQueryData(botsQuery) ?? []
+  })
+  const positions = createMemo(() => {
+    return readQueryData(positionsQuery) ?? {}
+  })
+  // The client finds a custom game's art by its map and mode
+  const map = createMemo(() => {
+    return maps().find(({ gameMode, id }) => {
+      return id === props.lobby.mapId && gameMode === props.lobby.gameMode
+    })
+  })
+  const icon = () => {
+    return map()?.assets['game-select-icon-active']
+  }
+  const background = () => {
+    return map()?.assets['gameflow-background']
+  }
+  const details = createMemo(() => {
+    const gameTypeKey = getCustomGameTypeKey(props.lobby.mutatorName)
+
+    return [map()?.name, `${props.lobby.teamSize}v${props.lobby.teamSize}`, gameTypeKey ? t(gameTypeKey) : undefined].filter(
+      (detail): detail is string => {
+        return detail !== undefined
+      },
+    )
+  })
+  const localSummonerId = createMemo(() => {
+    return props.members.find(({ isLocalMember }) => {
+      return isLocalMember
+    })?.summonerId
+  })
+  const isOpenParty = () => {
+    return props.partyType === 'open'
+  }
   // As in the client, the teams are closed once it starts, until champ select takes over
-  const isStarting = startGame.isPending || startGame.isSuccess
-  const isActing = addBot.isPending || removeBot.isPending || joinTeam.isPending || isStarting || isLeaving
-  const seatCount = lobby.teams[0].length + lobby.teams[1].length
+  const isStarting = () => {
+    return startGame.isPending || startGame.isSuccess
+  }
+  const isActing = () => {
+    return addBot.isPending || removeBot.isPending || joinTeam.isPending || isStarting() || props.isLeaving
+  }
+  const seatCount = () => {
+    return props.lobby.teams[0].length + props.lobby.teams[1].length
+  }
   // As in the client, a player's lane only counts on Summoner's Rift
-  const hasLanes = lobby.gameMode === 'CLASSIC'
-  const onError = () => {
+  const hasLanes = () => {
+    return props.lobby.gameMode === 'CLASSIC'
+  }
+
+  function showError() {
     toast.add({ title: t('errors.generic'), type: 'error' })
   }
 
+  function handleStartGame() {
+    void startGame.mutate().then((result) => {
+      if (isCustomStartRejected(result)) {
+        startGame.reset()
+        showError()
+      }
+    }, showError)
+  }
+
   return (
-    <div {...props(styles.screen)}>
-      <ScreenBackground image={background ? communityDragonGameDataUrl(background) : undefined} />
+    <div {...attrs(styles.screen)}>
+      <ScreenBackground image={background() ? communityDragonGameDataUrl(background() ?? '') : undefined} />
 
-      <TopBar onBack={onBack} />
+      <TopBar onBack={props.onBack} />
 
-      <header {...props(styles.title)}>
-        {icon ? <img alt="" draggable={false} src={communityDragonGameDataUrl(icon)} {...props(styles.icon)} /> : null}
+      <header {...attrs(styles.title)}>
+        <Show when={icon()}>
+          {(iconPath) => {
+            return <img alt="" draggable="false" src={communityDragonGameDataUrl(iconPath())} {...attrs(styles.icon)} />
+          }}
+        </Show>
 
-        <div {...props(styles.titleText)}>
-          <h1 {...props(text.heading1, styles.name)}>{lobby.name}</h1>
+        <div {...attrs(styles.titleText)}>
+          <h1 {...attrs(text.heading1, styles.name)}>{props.lobby.name}</h1>
 
-          <p {...props(text.body2, styles.details)}>
-            {details.map((detail) => {
-              return (
-                <span key={detail} {...props(styles.gameDetail)}>
-                  <span aria-hidden {...props(styles.dot, styles.gapDot)} />
+          <p {...attrs(text.body2, styles.details)}>
+            <For each={details()}>
+              {(detail) => {
+                return (
+                  <span {...attrs(styles.gameDetail)}>
+                    <span aria-hidden="true" {...attrs(styles.dot, styles.gapDot)} />
 
-                  {detail}
-                </span>
-              )
-            })}
+                    {detail}
+                  </span>
+                )
+              }}
+            </For>
           </p>
         </div>
       </header>
 
       <ScrollArea contentStyle={styles.body} style={styles.scroll}>
-        <div {...props(styles.party)}>
-          {isOwner ? (
+        <div {...attrs(styles.party)}>
+          <Show when={props.isOwner}>
             <Switch
               aria-label={t('lobby.openParty')}
-              checked={isOpenParty}
-              disabled={isSettingPartyType}
+              checked={isOpenParty()}
+              disabled={props.isSettingPartyType}
               icon={<Icon name="group" size={14} />}
               onCheckedChange={(checked) => {
-                onSetPartyType(checked ? 'open' : 'closed')
+                props.onSetPartyType(checked ? 'open' : 'closed')
               }}
             />
-          ) : null}
+          </Show>
 
-          <span {...props(text.marcellus11, styles.detail)}>
-            {isOpenParty ? t('lobby.openParty') : t('lobby.closedParty')}
+          <span {...attrs(text.marcellus11, styles.detail)}>
+            {isOpenParty() ? t('lobby.openParty') : t('lobby.closedParty')}
 
-            <span aria-hidden {...props(styles.dot)} />
+            <span aria-hidden="true" {...attrs(styles.dot)} />
 
-            {`${seatCount}/${lobby.teamSize * 2}`}
+            {`${seatCount()}/${props.lobby.teamSize * 2}`}
           </span>
 
           <IconButton
             aria-label={t('lobby.invitePlayer')}
-            disabled={!canInvite || isStarting}
+            disabled={!props.canInvite || isStarting()}
             size="small"
             style={styles.invite}
-            onClick={onInvite}
+            onClick={props.onInvite}
           >
             <Icon name="add-friend" />
           </IconButton>
         </div>
 
-        {lobby.teams.map((seats, index) => {
-          const team = TEAMS[index] ?? 'TEAM1'
-          const hasRoom = seats.length < lobby.teamSize
-          const isLocalTeam = seats.some(({ summonerId }) => {
-            return summonerId === localSummonerId
-          })
+        <For each={TEAMS}>
+          {(team, index) => {
+            const seats = () => {
+              return props.lobby.teams[index()] ?? []
+            }
+            const hasRoom = () => {
+              return seats().length < props.lobby.teamSize
+            }
+            const isLocalTeam = () => {
+              const localId = localSummonerId()
 
-          return (
-            <CustomLobbyTeam
-              key={team}
-              actionsDisabled={isActing}
-              members={members}
-              number={index + 1}
-              seats={seats}
-              size={lobby.teamSize}
-              onAddBot={
-                isOwner && hasRoom && bots.length > 0
-                  ? () => {
-                      const bot = pickCustomBot({ bots, positions, team: seats })
+              return seats().some(({ summonerId }) => {
+                return summonerId === localId
+              })
+            }
 
-                      if (bot) {
-                        addBot.mutate({ ...bot, team: index === 0 ? '100' : '200' }, { onError })
+            return (
+              <CustomLobbyTeam
+                actionsDisabled={isActing()}
+                members={props.members}
+                number={index() + 1}
+                seats={seats()}
+                size={props.lobby.teamSize}
+                onAddBot={
+                  props.isOwner && hasRoom() && bots().length > 0
+                    ? () => {
+                        const bot = pickCustomBot({ bots: bots(), positions: positions(), team: seats() })
+
+                        if (bot) {
+                          void addBot.mutate({ ...bot, team: index() === 0 ? '100' : '200' }).catch(showError)
+                        }
                       }
-                    }
-                  : undefined
-              }
-              onJoin={
-                !isLocalTeam && hasRoom
-                  ? () => {
-                      joinTeam.mutate(team, { onError })
-                    }
-                  : undefined
-              }
-              onPickPosition={
-                hasLanes
-                  ? (position) => {
-                      setPosition.mutate(position, { onError })
-                    }
-                  : undefined
-              }
-              onRemoveBot={
-                isOwner
-                  ? ({ botKey }) => {
-                      if (botKey) {
-                        removeBot.mutate({ ...botKey, team: index === 0 ? '100' : '200' }, { onError })
+                    : undefined
+                }
+                onJoin={
+                  !isLocalTeam() && hasRoom()
+                    ? () => {
+                        void joinTeam.mutate(team).catch(showError)
                       }
-                    }
-                  : undefined
-              }
-            />
-          )
-        })}
+                    : undefined
+                }
+                onPickPosition={
+                  hasLanes()
+                    ? (position) => {
+                        void setPosition.mutate(position).catch(showError)
+                      }
+                    : undefined
+                }
+                onRemoveBot={
+                  props.isOwner
+                    ? ({ botKey }) => {
+                        if (botKey) {
+                          void removeBot.mutate({ ...botKey, team: index() === 0 ? '100' : '200' }).catch(showError)
+                        }
+                      }
+                    : undefined
+                }
+              />
+            )
+          }}
+        </For>
       </ScrollArea>
 
-      <footer ref={screenFoot} {...props(styles.footer)}>
-        <LobbyFooterMessages messages={messages} />
+      <footer ref={footRef} {...attrs(styles.footer)}>
+        <LobbyFooterMessages messages={props.messages} />
 
-        <div {...props(styles.actions)}>
+        <div {...attrs(styles.actions)}>
           {/* As in the other lobbies, the X beside the main button leaves */}
-          <IconButton aria-label={t('lobby.leaveLobby')} disabled={isLeaving} size="large" onClick={onLeave}>
+          <IconButton aria-label={t('lobby.leaveLobby')} disabled={props.isLeaving} size="large" onClick={props.onLeave}>
             <Icon name="close" size={32} />
           </IconButton>
 
-          <Button
-            disabled={!isOwner || isActing}
-            style={styles.start}
-            onClick={() => {
-              startGame.mutate(undefined, {
-                onError,
-                onSuccess: (result) => {
-                  if (isCustomStartRejected(result)) {
-                    startGame.reset()
-                    onError()
-                  }
-                },
-              })
-            }}
-          >
+          <Button disabled={!props.isOwner || isActing()} style={styles.start} onClick={handleStartGame}>
             {t('custom.startGame')}
           </Button>
         </div>

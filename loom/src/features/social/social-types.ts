@@ -1,4 +1,5 @@
-import type { ReactNode, RefObject } from 'react'
+import type { JSX } from '@solidjs/web'
+import type { Accessor } from 'solid-js'
 
 import type { LcuChatParticipant } from '@/core/lcu/parsers'
 import type { Puuid as PuuidType, SummonerId as SummonerIdType } from '@/core/types/branded'
@@ -43,11 +44,11 @@ export interface MapChatMessagesContext {
 
 export interface SocialLayerProps {
   // Right of the title, e.g. Add Friend
-  actions?: ReactNode
+  actions?: JSX.Element
   backLabel: string
-  children: ReactNode
+  children: JSX.Element
   // Between the back arrow and the title, e.g. the friend's picture in a chat
-  leading?: ReactNode
+  leading?: JSX.Element
   onOpenChange: (open: boolean) => void
   open: boolean
   // In a wide window, the panel beside the screens it docks in
@@ -72,7 +73,7 @@ export interface SocialEmptyProps {
 
 export interface FriendGroupProps {
   // The group's rows, each an <li>
-  children: ReactNode
+  children: JSX.Element
   title: string
   // Its friends' unread messages, counted on the name while it's folded
   unread?: number
@@ -93,7 +94,7 @@ export interface UnreadBadgeProps {
 
 export interface SheetProps {
   // Its button in Social, which the window's width may have made anew since
-  opener: RefObject<HTMLButtonElement | null>
+  opener: Accessor<HTMLButtonElement | null>
   onOpenChange: (open: boolean) => void
   open: boolean
 }

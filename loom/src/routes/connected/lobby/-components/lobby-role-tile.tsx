@@ -1,8 +1,10 @@
+import { Show } from '@solidjs/web'
+
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
-import { useTranslation } from 'react-i18next'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { ROLE_ICONS } from '@/features/lobby/role-icons'
+import { useTranslation } from '@/i18n'
 
 import { LobbySlot } from './lobby-slot'
 
@@ -10,23 +12,34 @@ import type { LobbyRoleTileProps } from './lobby-screen-types'
 
 // Figma lobby "Champions" frame: a position slot, dotted while unpicked and with the shimmer edge once picked.
 // The local player's open Select Position
-export function LobbyRoleTile({ onClick, priority, role }: LobbyRoleTileProps) {
+export function LobbyRoleTile(props: LobbyRoleTileProps) {
   const { t } = useTranslation()
-  const label = `${t(priority === 'primary' ? 'lobby.primaryRole' : 'lobby.secondaryRole')}: ${t(`lobby.roles.${role.toLowerCase()}`)}`
-  const slot = <LobbySlot icon={ROLE_ICONS[role]} picked={role !== 'UNSELECTED'} />
-
-  if (!onClick) {
-    return (
-      <div aria-label={label} role="img" {...props(styles.frame)}>
-        {slot}
-      </div>
-    )
+  const label = () => {
+    return `${t(props.priority === 'primary' ? 'lobby.primaryRole' : 'lobby.secondaryRole')}: ${t(
+      `lobby.roles.${props.role.toLowerCase()}`,
+    )}`
   }
 
   return (
-    <button aria-label={label} type="button" onClick={onClick} {...props(styles.frame, styles.button)}>
-      {slot}
-    </button>
+    <Show
+      when={props.onClick}
+      fallback={
+        <div aria-label={label()} role="img" {...attrs(styles.frame)}>
+          <LobbySlot icon={ROLE_ICONS[props.role]} picked={props.role !== 'UNSELECTED'} />
+        </div>
+      }
+    >
+      <button
+        aria-label={label()}
+        type="button"
+        onClick={() => {
+          props.onClick?.()
+        }}
+        {...attrs(styles.frame, styles.button)}
+      >
+        <LobbySlot icon={ROLE_ICONS[props.role]} picked={props.role !== 'UNSELECTED'} />
+      </button>
+    </Show>
   )
 }
 

@@ -1,23 +1,19 @@
-import { useEffect, useRef } from 'react'
+import { type Accessor, createEffect, onCleanup } from 'solid-js'
 
 import { createQueuePopFeedbackTracker } from './queue-pop-feedback-utils'
 
+import type { GameflowPhase } from '@/core/state/gameflow-store'
+
 export { createQueuePopFeedbackTracker, playQueuePopSound, triggerQueuePopVibration } from './queue-pop-feedback-utils'
 
-export function useQueuePopFeedback(phase: string | null): void {
-  const trackerRef = useRef<ReturnType<typeof createQueuePopFeedbackTracker> | null>(null)
+export function useQueuePopFeedback(phase: Accessor<GameflowPhase | null>): void {
+  const tracker = createQueuePopFeedbackTracker()
 
-  trackerRef.current ??= createQueuePopFeedbackTracker()
+  createEffect(phase, (currentPhase) => {
+    tracker.handlePhase(currentPhase)
+  })
 
-  const tracker = trackerRef.current
-
-  useEffect(() => {
-    tracker.handlePhase(phase)
-  }, [phase, tracker])
-
-  useEffect(() => {
-    return () => {
-      tracker.reset()
-    }
-  }, [tracker])
+  onCleanup(() => {
+    tracker.reset()
+  })
 }

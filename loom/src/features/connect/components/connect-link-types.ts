@@ -1,7 +1,7 @@
-import type { ReactNode, Ref } from 'react'
+import type { JSX } from '@solidjs/web'
 
 export interface ConnectLinkProps {
-  children: ReactNode
+  children: JSX.Element
   onClick: () => void
-  ref?: Ref<HTMLButtonElement>
+  ref?: (element: HTMLButtonElement) => void
 }

@@ -1,14 +1,13 @@
-import { act } from 'react'
+import { flush } from 'solid-js'
 
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
-import { createRoot, type Root } from 'react-dom/client'
+import { cleanup, render } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { i18n } from '@/i18n/config'
 
 import { LandscapeWarning } from './landscape-warning'
 
-let root: Root
 let query = new EventTarget()
 let screenOrientation = Object.assign(new EventTarget(), { type: '' })
 
@@ -24,10 +23,12 @@ function setWindow(width: number, height: number, type?: string): void {
   vi.stubGlobal('screen', type === undefined ? {} : { orientation: screenOrientation })
 }
 
-function render(): void {
-  act(() => {
-    root.render(<LandscapeWarning />)
+function renderWarning(): void {
+  render(() => {
+    return <LandscapeWarning />
   })
+
+  flush()
 }
 
 function isWarned(): boolean {
@@ -37,29 +38,22 @@ function isWarned(): boolean {
 }
 
 async function settle(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, 50)
-    })
+  flush()
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, 50)
   })
+
+  flush()
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   query = new EventTarget()
   screenOrientation = Object.assign(new EventTarget(), { type: '' })
-
-  const container = document.createElement('div')
-
-  document.body.append(container)
-  root = createRoot(container)
 })
 
 afterEach(() => {
-  act(() => {
-    root.unmount()
-  })
-
+  cleanup()
   document.body.replaceChildren()
   vi.unstubAllGlobals()
 })
@@ -76,7 +70,7 @@ test.each<[string, [number, number, string?], boolean]>([
   ['a small window on a desktop', [700, 500, 'landscape-primary'], true],
 ])('%s', (_name, size, expected) => {
   setWindow(...size)
-  render()
+  renderWarning()
   expect(isWarned()).toBe(expected)
 })
 
@@ -85,24 +79,20 @@ test('stops the typing under it, and only then, with what was typed kept', () =>
 
   document.body.append(field)
   setWindow(360, 640, 'portrait-primary')
-  render()
+  renderWarning()
   field.focus()
   field.value = 'Ahr'
 
   // Its keyboard opens
   setWindow(360, 277, 'portrait-primary')
-
-  act(() => {
-    globalThis.dispatchEvent(new Event('resize'))
-  })
+  globalThis.dispatchEvent(new Event('resize'))
+  flush()
 
   expect(document.activeElement).toBe(field)
 
   setWindow(708, 252, 'landscape-primary')
-
-  act(() => {
-    screenOrientation.dispatchEvent(new Event('change'))
-  })
+  screenOrientation.dispatchEvent(new Event('change'))
+  flush()
 
   expect(isWarned()).toBe(true)
   expect(document.activeElement).toBe(document.body)
@@ -110,10 +100,8 @@ test('stops the typing under it, and only then, with what was typed kept', () =>
   expect(field.value).toBe('Ahr')
 
   setWindow(360, 640, 'portrait-primary')
-
-  act(() => {
-    screenOrientation.dispatchEvent(new Event('change'))
-  })
+  screenOrientation.dispatchEvent(new Event('change'))
+  flush()
 
   expect(isWarned()).toBe(false)
   field.focus()
@@ -122,10 +110,8 @@ test('stops the typing under it, and only then, with what was typed kept', () =>
 
   // A tablet shows no warning
   setWindow(1180, 400, 'landscape-primary')
-
-  act(() => {
-    screenOrientation.dispatchEvent(new Event('change'))
-  })
+  screenOrientation.dispatchEvent(new Event('change'))
+  flush()
 
   expect(document.activeElement).toBe(field)
 })
@@ -135,28 +121,26 @@ test('also over a sheet, which stays open under it, as it was for when the phone
 
   setWindow(360, 640, 'portrait-primary')
 
-  await act(async () => {
-    root.render(
+  render(() => {
+    return (
       <>
         <LandscapeWarning />
 
         <BottomSheet open title="Search" onOpenChange={handleOpenChange}>
-          <input aria-label="Name" defaultValue="Ahr" />
+          <input aria-label="Name" value="Ahr" />
         </BottomSheet>
-      </>,
+      </>
     )
   })
+
+  await settle()
 
   const field = document.querySelector('input')
 
   field?.focus()
   expect(document.activeElement).toBe(field)
   setWindow(708, 252, 'landscape-primary')
-
-  await act(async () => {
-    screenOrientation.dispatchEvent(new Event('change'))
-  })
-
+  screenOrientation.dispatchEvent(new Event('change'))
   await settle()
 
   const warning = [...document.querySelectorAll('h2')].find(({ textContent }) => {
@@ -169,21 +153,15 @@ test('also over a sheet, which stays open under it, as it was for when the phone
   expect(document.activeElement).not.toBe(field)
 
   // A tap on it doesn't reach the sheet
-  await act(async () => {
-    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
-      warning?.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
-    }
-  })
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+    warning?.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
+  }
 
   await settle()
   expect(handleOpenChange).not.toHaveBeenCalled()
 
   setWindow(360, 640, 'portrait-primary')
-
-  await act(async () => {
-    screenOrientation.dispatchEvent(new Event('change'))
-  })
-
+  screenOrientation.dispatchEvent(new Event('change'))
   await settle()
   expect(isWarned()).toBe(false)
   expect(document.querySelector('[role="dialog"] input')).toBe(field)
@@ -194,37 +172,29 @@ test('also over a sheet, which stays open under it, as it was for when the phone
 
 test('follows the keyboard and the turns of the phone, also with the keyboard open', () => {
   setWindow(360, 640, 'portrait-primary')
-  render()
+  renderWarning()
 
   setWindow(360, 277, 'portrait-primary')
-
-  act(() => {
-    globalThis.dispatchEvent(new Event('resize'))
-    query.dispatchEvent(new Event('change'))
-  })
+  globalThis.dispatchEvent(new Event('resize'))
+  query.dispatchEvent(new Event('change'))
+  flush()
 
   expect(isWarned()).toBe(false)
 
   // The window's size first, the screen's orientation later
   setWindow(640, 150, 'portrait-primary')
-
-  act(() => {
-    globalThis.dispatchEvent(new Event('resize'))
-  })
+  globalThis.dispatchEvent(new Event('resize'))
+  flush()
 
   screenOrientation.type = 'landscape-primary'
-
-  act(() => {
-    screenOrientation.dispatchEvent(new Event('change'))
-  })
+  screenOrientation.dispatchEvent(new Event('change'))
+  flush()
 
   expect(isWarned()).toBe(true)
 
   setWindow(360, 640, 'portrait-primary')
-
-  act(() => {
-    screenOrientation.dispatchEvent(new Event('change'))
-  })
+  screenOrientation.dispatchEvent(new Event('change'))
+  flush()
 
   expect(isWarned()).toBe(false)
 })

@@ -1,7 +1,7 @@
 import { FadeImage } from '@shoma/ui/fade-image'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { COMMUNITY_DRAGON_BASE_URL } from '@/core/http/ddragon'
 
@@ -10,12 +10,12 @@ import type { SocialEmptyProps } from '../social-types'
 const PORO_URL = `${COMMUNITY_DRAGON_BASE_URL}/latest/plugins/rcp-fe-lol-social/global/default/poro_`
 
 // Figma "Empty State": the client's own poro over a centered line
-export function SocialEmpty({ children, poro, style }: SocialEmptyProps) {
+export function SocialEmpty(props: SocialEmptyProps) {
   return (
-    <div {...props(styles.root, style)}>
-      <FadeImage src={`${PORO_URL}${poro}.png`} style={styles.poro} />
+    <div {...attrs(styles.root, props.style)}>
+      <FadeImage src={`${PORO_URL}${props.poro}.png`} style={styles.poro} />
 
-      <p {...props(text.heading3Medium, styles.text)}>{children}</p>
+      <p {...attrs(text.heading3Medium, styles.text)}>{props.children}</p>
     </div>
   )
 }

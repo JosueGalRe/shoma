@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { createSignal, For } from 'solid-js'
 
 import { EmptySlot } from '@shoma/ui/empty-slot'
 import { Icon } from '@shoma/ui/icon'
@@ -6,7 +6,7 @@ import { RoundTile } from '@shoma/ui/round-tile'
 import { text } from '@shoma/ui/text'
 import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 const cdn = 'https://ddragon.leagueoflegends.com/cdn'
 const version = '14.24.1'
@@ -50,83 +50,91 @@ const skins = [
 
 // Champ select's champion grid, spell picker and skins; the rune editor's paths and keystones; the lobby's empty slots.
 export function SlotsShowcase() {
-  const [champion, setChampion] = useState(['Jinx'])
-  const [picked, setPicked] = useState(['SummonerFlash'])
-  const [skin, setSkin] = useState(['Jinx_0'])
-  const [path, setPath] = useState(['Precision'])
-  const [keystone, setKeystone] = useState(['Conqueror'])
-  const [info, setInfo] = useState('')
+  const [champion, setChampion] = createSignal(['Jinx'])
+  const [picked, setPicked] = createSignal(['SummonerFlash'])
+  const [skin, setSkin] = createSignal(['Jinx_0'])
+  const [path, setPath] = createSignal(['Precision'])
+  const [keystone, setKeystone] = createSignal(['Conqueror'])
+  const [info, setInfo] = createSignal('')
 
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>Tile, EmptySlot</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>Tile, EmptySlot</h2>
 
-      <TileGroup aria-label="Champion" style={styles.championGrid} value={champion} onValueChange={setChampion}>
-        {champions.map(({ id, image }) => {
-          return <Tile key={id} disabled={id === 'Thresh'} image={image} label={id} value={id} />
-        })}
+      <TileGroup aria-label="Champion" style={styles.championGrid} value={champion()} onValueChange={setChampion}>
+        <For each={champions}>
+          {(item) => {
+            return <Tile disabled={item.id === 'Thresh'} image={item.image} label={item.id} value={item.id} />
+          }}
+        </For>
       </TileGroup>
 
       <TileGroup
         aria-label="Summoner spells"
         multiple
         style={styles.spellGrid}
-        value={picked}
+        value={picked()}
         onValueChange={(next) => {
           if (next.length <= 2) {
             setPicked(next)
           }
         }}
       >
-        {spells.map(({ id, image, name }) => {
-          return (
-            <Tile
-              key={id}
-              image={image}
-              infoLabel={`${name} details`}
-              onInfoClick={() => {
-                setInfo(name)
-              }}
-              label={name}
-              value={id}
-            />
-          )
-        })}
+        <For each={spells}>
+          {(spell) => {
+            return (
+              <Tile
+                image={spell.image}
+                infoLabel={`${spell.name} details`}
+                label={spell.name}
+                value={spell.id}
+                onInfoClick={() => {
+                  setInfo(spell.name)
+                }}
+              />
+            )
+          }}
+        </For>
       </TileGroup>
 
-      <p {...props(text.body1, styles.caption)}>{`${picked.length} out of 2${info ? ` · info: ${info}` : ''}`}</p>
+      <p {...attrs(text.body1, styles.caption)}>{`${picked().length} out of 2${info() ? ` · info: ${info()}` : ''}`}</p>
 
-      <TileGroup aria-label="Skin" style={styles.skinGrid} value={skin} onValueChange={setSkin}>
-        {skins.map(({ id, image, name }) => {
-          return <Tile key={id} image={image} label={name} size="large" value={id} />
-        })}
+      <TileGroup aria-label="Skin" style={styles.skinGrid} value={skin()} onValueChange={setSkin}>
+        <For each={skins}>
+          {(item) => {
+            return <Tile image={item.image} label={item.name} size="large" value={item.id} />
+          }}
+        </For>
       </TileGroup>
 
-      <TileGroup aria-label="Primary path" style={styles.pathRow} value={path} onValueChange={setPath}>
-        {paths.map(({ file, name }) => {
-          return <RoundTile key={name} image={`${perks}/${file}.png`} label={name} size="medium" value={name} />
-        })}
+      <TileGroup aria-label="Primary path" style={styles.pathRow} value={path()} onValueChange={setPath}>
+        <For each={paths}>
+          {(item) => {
+            return <RoundTile image={`${perks}/${item.file}.png`} label={item.name} size="medium" value={item.name} />
+          }}
+        </For>
       </TileGroup>
 
-      <TileGroup aria-label="Keystone" style={styles.keystoneRow} value={keystone} onValueChange={setKeystone}>
-        {keystones.map(({ file, name }) => {
-          return (
-            <RoundTile
-              key={name}
-              image={`${perks}/Precision/${file}.png`}
-              infoLabel={`${name} details`}
-              label={name}
-              size="small"
-              value={name}
-              onInfoClick={() => {
-                setInfo(name)
-              }}
-            />
-          )
-        })}
+      <TileGroup aria-label="Keystone" style={styles.keystoneRow} value={keystone()} onValueChange={setKeystone}>
+        <For each={keystones}>
+          {(item) => {
+            return (
+              <RoundTile
+                image={`${perks}/Precision/${item.file}.png`}
+                infoLabel={`${item.name} details`}
+                label={item.name}
+                size="small"
+                value={item.name}
+                onInfoClick={() => {
+                  setInfo(item.name)
+                }}
+              />
+            )
+          }}
+        </For>
       </TileGroup>
 
-      <div {...props(styles.row)}>
+      <div {...attrs(styles.row)}>
         <EmptySlot aria-label="Pick a champion" icon={<Icon name="champion" size={32} />} />
 
         <EmptySlot aria-label="Pick a spell" icon={<Icon name="spell" size={16} />} style={styles.small} />

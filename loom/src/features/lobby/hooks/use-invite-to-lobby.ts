@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/solid-query'
 
 import { useInvitePlayer } from '@/core/lcu/lcu-mutations'
 import { queueDescriptor, sentInvitesDescriptor, watchLcu } from '@/core/lcu/queries'
@@ -22,52 +22,55 @@ export function useInviteToLobby() {
   const queryClient = useQueryClient()
   const invite = useInvitePlayer()
 
-  return useMutation({
-    mutationFn: async ({ lobby: asked, summonerId }: LobbyInvitation): Promise<boolean> => {
-      const queue = watchLcu(queueDescriptor, transport)
-      const sentInvites = watchLcu(sentInvitesDescriptor, transport)
-      let isNeeded = true
+  return useMutation<boolean, Error, LobbyInvitation>(() => {
+    return {
+      mutationFn: async ({ lobby: asked, summonerId }: LobbyInvitation): Promise<boolean> => {
+        const currentTransport = transport()
+        const queue = watchLcu(queueDescriptor, currentTransport)
+        const sentInvites = watchLcu(sentInvitesDescriptor, currentTransport)
+        let isNeeded = true
 
-      try {
-        await Promise.all([queue.refresh(), sentInvites.refresh()])
+        try {
+          await Promise.all([queue.refresh(), sentInvites.refresh()])
 
-        await writeToLobby({ asked, queryClient, transport }, async (lobbies) => {
-          const isSearching = queue.said.some((state) => {
-            return state?.isSearching
+          await writeToLobby({ asked, queryClient, transport: currentTransport }, async (lobbies) => {
+            const isSearching = queue.said.some((state) => {
+              return state?.isSearching
+            })
+            const [isIn, ...others] = lobbies.flatMap((lobby) => {
+              const isMember = lobby.members.some((member) => {
+                return member.summonerId === summonerId
+              })
+
+              return sentInvites.said.map((invites) => {
+                return isMember || isInvited(invites ?? [], summonerId)
+              })
+            })
+
+            if (
+              others.some((other) => {
+                return other !== isIn
+              }) ||
+              !lobbies.every((lobby) => {
+                return canInviteOthers(lobby, isSearching)
+              })
+            ) {
+              throw new Error('The lobby may take no invitation for them from the player anymore')
+            }
+
+            isNeeded = !isIn
+
+            if (isNeeded) {
+              await invite.mutate(summonerId)
+            }
           })
-          const [isIn, ...others] = lobbies.flatMap((lobby) => {
-            const isMember = lobby.members.some((member) => {
-              return member.summonerId === summonerId
-            })
+        } finally {
+          queue.stop()
+          sentInvites.stop()
+        }
 
-            return sentInvites.said.map((invites) => {
-              return isMember || isInvited(invites ?? [], summonerId)
-            })
-          })
-
-          if (
-            others.some((other) => {
-              return other !== isIn
-            }) ||
-            !lobbies.every((lobby) => {
-              return canInviteOthers(lobby, isSearching)
-            })
-          ) {
-            throw new Error('The lobby may take no invitation for them from the player anymore')
-          }
-
-          isNeeded = !isIn
-
-          if (isNeeded) {
-            await invite.mutateAsync(summonerId)
-          }
-        })
-      } finally {
-        queue.stop()
-        sentInvites.stop()
-      }
-
-      return isNeeded
-    },
+        return isNeeded
+      },
+    }
   })
 }

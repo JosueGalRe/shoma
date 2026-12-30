@@ -1,14 +1,12 @@
-import { StrictMode } from 'react'
+import { render } from '@solidjs/web'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createRouter, RouterProvider } from '@tanstack/react-router'
-import ReactDOM from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 
 import { LiveClientTransportProvider } from '@/core/live-client/live-client-transport-provider'
+import { initNavigationHistory } from '@/core/navigation'
 import { RelayClientProvider } from '@/core/relay/relay-client-provider'
 
-import { parseSearch, stringifySearch } from './lib/search-params'
-import { routeTree } from './routeTree.gen'
+import { App } from './app'
 // eslint-disable-next-line import/no-unassigned-import -- @font-face rules of the new design system.
 import '@shoma/ui/fonts.css'
 
@@ -24,6 +22,8 @@ document.addEventListener('dragstart', (event) => {
   }
 })
 
+initNavigationHistory()
+
 const queryClient = new QueryClient()
 
 if (import.meta.env.DEV) {
@@ -37,37 +37,20 @@ if (import.meta.env.DEV) {
   await installSim()
 }
 
-export const router = createRouter({
-  context: { queryClient },
-  defaultPreload: 'intent',
-  defaultPreloadStaleTime: 30_000,
-  defaultStaleTime: 0,
-  // A new page cross-fades over the old one (styles.css); the first load and search-only changes (a tab, a picker's
-  // Part) don't. Browsers without view transition types fade every navigation
-  defaultViewTransition: {
-    types: ({ fromLocation, pathChanged }) => {
-      return fromLocation && pathChanged ? [] : false
-    },
-  },
-  parseSearch,
-  routeTree,
-  stringifySearch,
-})
-
 const rootElement = document.getElementById('root')
 
 if (!rootElement) {
   throw new Error('Missing root element.')
 }
 
-ReactDOM.createRoot(rootElement).render(
-  <StrictMode>
+render(() => {
+  return (
     <QueryClientProvider client={queryClient}>
       <RelayClientProvider>
         <LiveClientTransportProvider>
-          <RouterProvider router={router} />
+          <App />
         </LiveClientTransportProvider>
       </RelayClientProvider>
     </QueryClientProvider>
-  </StrictMode>,
-)
+  )
+}, rootElement)

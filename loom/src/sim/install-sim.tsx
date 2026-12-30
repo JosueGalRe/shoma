@@ -1,4 +1,4 @@
-import { createRoot } from 'react-dom/client'
+import { render } from '@solidjs/web'
 
 import { useRelayStore } from '@/core/state/relay-store'
 import { isRecord } from '@/lib/type-guards'
@@ -111,7 +111,10 @@ export async function installSim(): Promise<void> {
   const root = document.createElement('div')
 
   document.body.append(root)
-  createRoot(root).render(<SimPanel relay={relay} />)
+
+  render(() => {
+    return <SimPanel relay={relay} />
+  }, root)
 
   if (param !== null && useRelayStore.getState().code.length === 0) {
     useRelayStore.getState().connect(SIM_CODE)

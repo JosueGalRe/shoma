@@ -1,19 +1,19 @@
-import { useState } from 'react'
+import { createSignal } from 'solid-js'
 
 import { Tab, Tabs, TabsList, TabsPanel } from '@shoma/ui/tabs'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 // The champ select tabs from the Figma: Champion/Cosmetics and Emote/Reactions
 export function TabsShowcase() {
-  const [tab, setTab] = useState('champion')
+  const [tab, setTab] = createSignal('champion')
 
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>Tabs</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>Tabs</h2>
 
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs value={tab()} onValueChange={setTab}>
         <TabsList>
           <Tab value="champion">Champion</Tab>
 

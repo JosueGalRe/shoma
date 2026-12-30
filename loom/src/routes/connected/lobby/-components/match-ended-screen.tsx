@@ -1,6 +1,5 @@
-import { useTranslation } from 'react-i18next'
-
 import { useDismissEndOfGameStats } from '@/core/lcu/lcu-mutations'
+import { useTranslation } from '@/i18n'
 
 import { MatchStatusScreen } from './match-status-screen'
 
@@ -15,7 +14,7 @@ export function MatchEndedScreen() {
       error={dismissStats.isError ? t('lobby.errors.leaveMatchFailed') : undefined}
       message={t('lobby.matchEnded')}
       onBack={() => {
-        dismissStats.mutate()
+        void dismissStats.mutate()
       }}
     />
   )

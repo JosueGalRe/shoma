@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { type Accessor, createEffect } from 'solid-js'
 
-import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQueryClient } from '@tanstack/solid-query'
 
 import {
   champSelectSessionDescriptor,
@@ -20,18 +20,25 @@ type Save = (tools: SaveTools) => Promise<SaveOutcome>
 // Whichever screen sent them: the account takes one at a time
 const accountSavesKey = ['account-saves'] as const
 
-export function useAccountSave(isOffered: boolean, placeId: number) {
+export function useAccountSave(isOffered: Accessor<boolean> | boolean, placeId: Accessor<number> | number) {
   const transport = useSharedLCUTransport()
   const queryClient = useQueryClient()
-  const isSaving = useIsMutating({ mutationKey: accountSavesKey }) > 0
+
+  const readPlaceId = () => {
+    return typeof placeId === 'function' ? placeId() : placeId
+  }
+
+  const mutatingCount = useIsMutating(() => {
+    return { mutationKey: accountSavesKey }
+  })
   const game = useFollowedLcu(gameflowSessionDescriptor, isOffered, placeId)
   const phase = useFollowedLcu(gameflowPhaseDescriptor, isOffered, placeId)
   const session = useFollowedLcu(champSelectSessionDescriptor, isOffered, placeId)
   const summoner = useFollowedLcu(currentSummonerDescriptor, isOffered, placeId)
-  const screen = useRef<{ placeId: number; signal: AbortSignal } | null>(null)
+  let screen: { placeId: number; signal: AbortSignal } | null = null
 
   // What wasn't sent yet never is once the player leaves, even if they come back
-  useEffect(() => {
+  createEffect(readPlaceId, (currentPlaceId) => {
     const controller = new AbortController()
     let account = useAccountStore.getState().puuid
     const stop = useAccountStore.subscribe(({ puuid }) => {
@@ -42,43 +49,60 @@ export function useAccountSave(isOffered: boolean, placeId: number) {
       }
     })
 
-    screen.current = { placeId, signal: controller.signal }
+    screen = { placeId: currentPlaceId, signal: controller.signal }
 
     return () => {
       stop()
       controller.abort()
     }
-  }, [placeId])
+  })
 
-  const { data, mutateAsync, reset } = useMutation({
-    mutationFn: async (save: Save): Promise<SaveOutcome> => {
-      const signal = screen.current?.placeId === placeId ? screen.current.signal : null
+  const mutation = useMutation(() => {
+    return {
+      mutationFn: async (save: Save): Promise<SaveOutcome> => {
+        const currentPlaceId = readPlaceId()
+        const currentTransport = transport()
+        const currentGame = game()
+        const currentPhase = phase()
+        const currentSession = session()
+        const currentSummoner = summoner()
+        const signal = screen?.placeId === currentPlaceId ? screen.signal : null
 
-      return transport && game && phase && session && summoner && signal
-        ? save({
-            onRead: ({ queryKey }, content) => {
-              // What was asked for before it is older
-              void queryClient.cancelQueries({ exact: true, queryKey })
-              queryClient.setQueryData(queryKey, content)
-            },
-            place: { game, phase, session, summoner },
-            signal,
-            transport,
-          })
-        : 'failed'
-    },
-    mutationKey: accountSavesKey,
-    // With the phone offline it fails, instead of leaving later
-    networkMode: 'always',
+        return currentTransport && currentGame && currentPhase && currentSession && currentSummoner && signal
+          ? save({
+              onRead: ({ queryKey }, content) => {
+                // What was asked for before it is older
+                void queryClient.cancelQueries({ exact: true, queryKey })
+                queryClient.setQueryData(queryKey, content)
+              },
+              place: {
+                game: currentGame,
+                phase: currentPhase,
+                session: currentSession,
+                summoner: currentSummoner,
+              },
+              signal,
+              transport: currentTransport,
+            })
+          : 'failed'
+      },
+      mutationKey: accountSavesKey,
+      // With the phone offline it fails, instead of leaving later
+      networkMode: 'always',
+    }
   })
 
   return {
-    forgetProblem: reset,
-    isSaving,
-    problem: data === undefined || data === 'saved' ? null : data,
+    forgetProblem: mutation.reset,
+    get isSaving() {
+      return mutatingCount() > 0
+    },
+    get problem() {
+      return mutation.data === undefined || mutation.data === 'saved' ? null : mutation.data
+    },
     // Two taps may come before the button is disabled. Null when it isn't sent for that
     save: async (save: Save): Promise<SaveOutcome | null> => {
-      return queryClient.isMutating({ mutationKey: accountSavesKey }) > 0 ? null : mutateAsync(save)
+      return queryClient.isMutating({ mutationKey: accountSavesKey }) > 0 ? null : mutation.mutate(save)
     },
   }
 }

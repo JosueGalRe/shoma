@@ -1,14 +1,14 @@
 import { MessageBubble } from '@shoma/ui/message-bubble'
 import { text } from '@shoma/ui/text'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 // A Social chat thread: the friend's messages on the left, yours on the right
 export function MessageBubbleShowcase() {
   return (
-    <section {...props(styles.section)}>
-      <h2 {...props(text.heading3, styles.heading)}>MessageBubble</h2>
+    <section {...attrs(styles.section)}>
+      <h2 {...attrs(text.heading3, styles.heading)}>MessageBubble</h2>
 
-      <div {...props(styles.thread)}>
+      <div {...attrs(styles.thread)}>
         <MessageBubble variant="received">This is a message</MessageBubble>
 
         <MessageBubble variant="sent">This is a message</MessageBubble>

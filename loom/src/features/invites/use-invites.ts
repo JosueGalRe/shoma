@@ -1,12 +1,12 @@
-import { useRef } from 'react'
+import { createMemo } from 'solid-js'
 
 import { LcuHttpMethod, LcuPaths } from '@shoma/protocol-contract'
-import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query'
+import { onlineManager, useQuery, useQueryClient } from '@tanstack/solid-query'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { createLcuQueryOptions, gameflowPhaseDescriptor, invitesDescriptor, watchLcu } from '@/core/lcu/queries'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
-import { relayStoreSelectors, useRelayStore } from '@/core/state/relay-store'
+import { useRelayStore } from '@/core/state/relay-store'
 
 import type { Invite, UseInvitesResult } from './invites-types'
 import type { InvitationId } from '@/core/types/branded'
@@ -31,17 +31,28 @@ function canReceive(phase: string | null | undefined): boolean {
 export function useInvites(): UseInvitesResult {
   const transport = useSharedLCUTransport()
   const queryClient = useQueryClient()
-
-  const connected = useRelayStore(relayStoreSelectors.status) === 'connected'
+  const relay = useRelayStore()
   // The layout observes the raw phase even while navigation waits for the champ select session.
-  const phase = useQuery(createLcuQueryOptions(gameflowPhaseDescriptor, transport))
-  const available = connected && !phase.isFetching && phase.isSuccess && canReceive(phase.data) ? transport : null
-  const invitesQuery = useQuery(createLcuQueryOptions(pendingInvites, available))
-  const answering = useRef(false)
+  const phase = useQuery(() => {
+    return createLcuQueryOptions(gameflowPhaseDescriptor, transport())
+  })
+  const available = createMemo(() => {
+    const activeTransport = transport()
+
+    return relay.status === 'connected' && !phase.isFetching && phase.isSuccess && canReceive(phase.data)
+      ? activeTransport
+      : null
+  })
+  const invitesQuery = useQuery(() => {
+    return createLcuQueryOptions(pendingInvites, available())
+  })
+  let answering = false
 
   useLcuObserverSync(pendingInvites, available)
 
   async function answer(id: InvitationId, path: string): Promise<boolean | 'cancelled'> {
+    const activeTransport = available()
+
     function includesInvite(list: Invite[] | null | undefined) {
       return (
         list?.some((invite) => {
@@ -59,14 +70,14 @@ export function useInvites(): UseInvitesResult {
       )
     }
 
-    if (!available || answering.current || !current()) {
+    if (!activeTransport || answering || !current()) {
       return 'cancelled'
     }
 
-    answering.current = true
+    answering = true
 
-    const phases = watchLcu(gameflowPhaseDescriptor, available)
-    const invitations = watchLcu(pendingInvites, available)
+    const phases = watchLcu(gameflowPhaseDescriptor, activeTransport)
+    const invitations = watchLcu(pendingInvites, activeTransport)
     const { queryKey } = gameflowPhaseDescriptor
     const cache = queryClient.getQueryCache()
     const phaseQuery = cache.find({ exact: true, queryKey })
@@ -112,7 +123,7 @@ export function useInvites(): UseInvitesResult {
         return false
       }
 
-      const result = await available.request(path, LcuHttpMethod.POST, undefined, isWanted)
+      const result = await activeTransport.request(path, LcuHttpMethod.POST, undefined, isWanted)
 
       return result.status >= 200 && result.status < 300
     } catch {
@@ -122,7 +133,7 @@ export function useInvites(): UseInvitesResult {
       phases.stop()
       invitations.stop()
       await queryClient.invalidateQueries({ queryKey: invitesDescriptor.queryKey })
-      answering.current = false
+      answering = false
     }
   }
 
@@ -133,8 +144,14 @@ export function useInvites(): UseInvitesResult {
     declineInvite: (id) => {
       return answer(id, LcuPaths.lobby.receivedInvitationDecline(id))
     },
-    error: invitesQuery.error,
-    invites: available && invitesQuery.isSuccess && !invitesQuery.isFetching ? (invitesQuery.data ?? []) : [],
-    isLoading: invitesQuery.isLoading,
+    get error() {
+      return invitesQuery.error
+    },
+    get invites() {
+      return available() && invitesQuery.isSuccess && !invitesQuery.isFetching ? (invitesQuery.data ?? []) : []
+    },
+    get isLoading() {
+      return invitesQuery.isLoading
+    },
   }
 }
