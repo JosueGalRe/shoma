@@ -26,7 +26,7 @@ Loom has undergone a significant structural refactor to a domain-driven architec
   - Each feature folder typically contains `components/`, `hooks/`, `utils/`, and `types/`.
 - `src/core/`: Cross-cutting runtime modules (`relay`, `lcu`, `navigation`, `state`, `http`, `query`).
 - `src/screens/`: Lazy screen entrypoints and the connected shell, rendered by `src/app.tsx` using `src/core/navigation/`.
-  - Screen-local helpers and components are prefixed with `-`.
+  - Screen-local helpers and components live in `components/` and `hooks/` folders beside each screen.
 - `src/components/`: The app shell (layout), logo and PWA update prompt; UI primitives come from `@shoma/ui`.
 - `src/lib/`: Shared utilities (asset-resolver, fuzzy-search, normalizers).
 
