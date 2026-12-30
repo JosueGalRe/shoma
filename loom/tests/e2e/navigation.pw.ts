@@ -106,12 +106,14 @@ test('champ select renders picks and switches to the rune tab in simulated mode'
   const picksTab = page.getByRole('tab', { name: 'Picks' })
   const runeTab = page.getByRole('tab', { name: 'Rune' })
 
-  await expect(picksTab).toBeVisible()
-  await expect(runeTab).toBeVisible()
+  await picksTab.click()
+  await expect(picksTab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tabpanel', { name: 'Picks' }).getByRole('button', { name: 'Spell 1' })).toBeVisible()
   expect(new URL(page.url()).pathname).toBe('/')
 
   await runeTab.click()
   await expect(runeTab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tabpanel', { name: 'Rune' }).getByRole('heading', { name: 'Select runes' })).toBeVisible()
   expect(errors).toEqual([])
 })
 

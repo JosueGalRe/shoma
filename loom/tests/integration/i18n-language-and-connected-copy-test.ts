@@ -1,3 +1,7 @@
+import { createComponent, render } from '@solidjs/web'
+import { flush } from 'solid-js'
+
+import { Button } from '@shoma/ui/button'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { i18n, useTranslation } from '@/i18n'
@@ -11,14 +15,29 @@ describe('i18n language switching and connected copy', () => {
     await i18n.changeLanguage('en')
   })
 
-  it('switches from English to Spanish', async () => {
-    const { t } = useTranslation()
+  it('updates a mounted button label when switching from English to Spanish', async () => {
+    const root = document.createElement('div')
+    const dispose = render(() => {
+      const { t } = useTranslation()
 
-    expect(t('connection.title')).toBe("Connect to Sho'ma")
+      return createComponent(Button, {
+        get children() {
+          return t('connection.title')
+        },
+      })
+    }, root)
 
-    await i18n.changeLanguage('es')
+    try {
+      flush()
+      const button = root.querySelector('button')
 
-    expect(t('connection.title')).toBe("Conectar con Sho'ma")
+      expect(button?.textContent).toBe("Connect to Sho'ma")
+      await i18n.changeLanguage('es')
+      flush()
+      expect(button?.textContent).toBe("Conectar con Sho'ma")
+    } finally {
+      dispose()
+    }
   })
 
   it('resolves current queue and ready-check copy', async () => {
