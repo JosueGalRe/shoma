@@ -1,5 +1,5 @@
 import { Show } from '@solidjs/web'
-import { createSignal } from 'solid-js'
+import { createSignal, onCleanup } from 'solid-js'
 
 import { attrs, create } from '@stylexjs/stylex'
 
@@ -47,6 +47,12 @@ export function Avatar(props: AvatarProps) {
       <span {...attrs(styles.picture, sizes[size()], props.status === undefined && props.style)}>
         <Show keyed when={props.image && !isFailed() ? props.image : undefined}>
           {(image) => {
+            let active = true
+
+            onCleanup(() => {
+              active = false
+            })
+
             return (
               <img
                 ref={(node) => {
@@ -58,10 +64,14 @@ export function Avatar(props: AvatarProps) {
                 draggable={false}
                 src={image}
                 onError={() => {
-                  setImageState({ src: image, status: 'error' })
+                  if (active) {
+                    setImageState({ src: image, status: 'error' })
+                  }
                 }}
                 onLoad={() => {
-                  setImageState({ src: image, status: 'loaded' })
+                  if (active) {
+                    setImageState({ src: image, status: 'loaded' })
+                  }
                 }}
                 {...attrs(styles.image, !isLoaded() && styles.imageLoading)}
               />

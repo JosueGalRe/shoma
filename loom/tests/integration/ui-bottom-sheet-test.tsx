@@ -1,4 +1,4 @@
-import { flush } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { cleanup, fireEvent, render } from '@solidjs/testing-library'
@@ -20,6 +20,7 @@ function renderSheet(sheetProps: Omit<BottomSheetProps, 'children'>) {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
 })
 
 describe('@shoma/ui BottomSheet', () => {
@@ -52,6 +53,50 @@ describe('@shoma/ui BottomSheet', () => {
     flush()
 
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it.each(['reopen', 'dispose', 'stay closed'])('cancels stale focus restoration between frames: %s', async (action) => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    const [open, setOpen] = createSignal(true)
+    const target = document.createElement('button')
+    const focus = vi.spyOn(target, 'focus')
+    const finalFocus = vi.fn(() => {
+      return target
+    })
+
+    document.body.append(target)
+    try {
+      const view = render(() => {
+        return (
+          <BottomSheet finalFocus={finalFocus} open={open()} title="Options" onOpenChange={setOpen}>
+            <p>Sort by Status</p>
+          </BottomSheet>
+        )
+      })
+
+      flush()
+      setOpen(false)
+      flush()
+      vi.advanceTimersToNextFrame()
+      await Promise.resolve()
+      expect(finalFocus).not.toHaveBeenCalled()
+
+      if (action === 'reopen') {
+        setOpen(true)
+        flush()
+      } else if (action === 'dispose') {
+        view.unmount()
+      }
+
+      vi.advanceTimersToNextFrame()
+      await Promise.resolve()
+      const expected = action === 'stay closed' ? 1 : 0
+
+      expect(finalFocus).toHaveBeenCalledTimes(expected)
+      expect(focus).toHaveBeenCalledTimes(expected)
+    } finally {
+      target.remove()
+    }
   })
 
   it('renders nothing while closed', () => {

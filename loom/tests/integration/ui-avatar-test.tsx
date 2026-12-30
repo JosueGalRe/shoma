@@ -1,7 +1,7 @@
-import { flush } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 
 import { Avatar } from '@shoma/ui/avatar'
-import { cleanup, fireEvent, render } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { AvatarProps } from '@shoma/ui/avatar'
@@ -34,28 +34,54 @@ describe('@shoma/ui Avatar', () => {
 
   it('shows initials until the picture loads and removes the img if it fails', () => {
     const container = renderAvatar({ image: 'https://example.invalid/avatar.png', name: 'Paola Carias' })
-    const img = container.querySelector('img')
+    const img = screen.getByRole('img', { name: 'Paola Carias' })
 
-    expect(img).not.toBeNull()
-    expect(container.textContent).toBe('PC')
-
-    if (img) {
-      fireEvent.load(img)
-      flush()
-    }
+    expect(screen.getByText('PC').isConnected).toBe(true)
+    fireEvent.load(img)
+    flush()
 
     expect(container.textContent).toBe('')
     expect(container.querySelector('img')).not.toBeNull()
 
     const failing = renderAvatar({ image: 'https://example.invalid/missing.png', name: 'Ana Rivera' })
-    const failingImg = failing.querySelector('img')
+    const failingImg = screen.getByRole('img', { name: 'Ana Rivera' })
+    const fallback = screen.getByText('AR')
 
-    if (failingImg) {
-      fireEvent.error(failingImg)
-      flush()
-    }
+    fireEvent.error(failingImg)
+    flush()
 
     expect(failing.querySelector('img')).toBeNull()
-    expect(failing.textContent).toBe('AR')
+    expect(fallback.isConnected).toBe(true)
+  })
+
+  it.each(['load', 'error'] as const)('ignores a late %s from a replaced image', (event) => {
+    const [src, setSrc] = createSignal('a.png')
+
+    render(() => {
+      return <Avatar image={src()} name="Ana Rivera" />
+    })
+
+    const first = screen.getByRole('img')
+
+    expect(first.getAttribute('src')).toBe('a.png')
+    setSrc('b.png')
+    flush()
+
+    const second = screen.getByRole('img')
+
+    expect(second).not.toBe(first)
+    expect(second.getAttribute('src')).toBe('b.png')
+    fireEvent[event](first)
+    flush()
+    expect(screen.getByRole('img')).toBe(second)
+    expect(screen.getByText('AR').isConnected).toBe(true)
+    fireEvent.load(second)
+    flush()
+    expect(screen.queryByText('AR')).toBeNull()
+    expect(screen.getByRole('img')).toBe(second)
+    fireEvent[event](first)
+    flush()
+    expect(screen.queryByText('AR')).toBeNull()
+    expect(screen.getByRole('img')).toBe(second)
   })
 })
