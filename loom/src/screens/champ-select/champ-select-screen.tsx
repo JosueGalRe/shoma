@@ -251,7 +251,7 @@ const styles = create({
   // Over an open keyboard there's no room for a grid that scrolls inside: it takes its own height, and the screen scrolls
   // Over the bottom action
   championPanel: {
-    flexShrink: { '@media (max-height: 500px)': 0, default: 1 },
+    flexShrink: { '@container app (max-height: 500px)': 0, default: 1 },
   },
   panel: {
     display: 'flex',
@@ -264,7 +264,7 @@ const styles = create({
     flexDirection: 'column',
     flexGrow: 1,
     minHeight: 0,
-    overflowY: { '@media (max-height: 500px)': 'auto', default: 'visible' },
+    overflowY: { '@container app (max-height: 500px)': 'auto', default: 'visible' },
     overscrollBehavior: 'contain',
   },
 })

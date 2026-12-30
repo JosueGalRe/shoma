@@ -111,12 +111,6 @@ html {
   pointer-events: auto;
 }
 
-html,
-body,
-#root {
-  min-height: 100dvh;
-}
-
 /* No iOS long-press menu ("Save Image") on UI art; dragging is blocked in main.tsx */
 img,
 video {
@@ -125,6 +119,13 @@ video {
 
 /* @shoma/ui's text styles set their own; this is the fallback, its body face (Playfair) */
 body {
+  /* Fixed layers portal to the body. Keep chat, sheets and toasts inside the same visible box as the shell. */
+  position: fixed;
+  inset-inline: 0;
+  top: var(--app-top, 0px);
+  height: var(--app-height, 100dvh);
+  contain: paint;
+  container: app / size;
   margin: 0;
   font-family: 'Playfair', serif;
   background-color: #010a13;

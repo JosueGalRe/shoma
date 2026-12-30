@@ -113,7 +113,7 @@ const styles = create({
     color: color.textSecondary,
     margin: 0,
     // Over an open keyboard, with nothing to say, not even the gap of its place
-    marginBlockEnd: { ':empty': { '@media (max-height: 500px)': -10, default: 0 }, default: 0 },
+    marginBlockEnd: { ':empty': { '@container app (max-height: 500px)': -10, default: 0 }, default: 0 },
   },
   list: {
     listStyle: 'none',

@@ -87,6 +87,6 @@ const styles = create({
   },
   // On a short screen what's around it may be what scrolls, also from over it
   viewportWhole: {
-    overscrollBehavior: { '@media (max-height: 500px)': 'auto', default: 'contain' },
+    overscrollBehavior: { '@container app (max-height: 500px)': 'auto', default: 'contain' },
   },
 })

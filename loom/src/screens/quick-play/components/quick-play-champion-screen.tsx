@@ -161,14 +161,14 @@ const styles = create({
     display: 'flex',
     flexDirection: 'column',
     flexGrow: 1,
-    gap: { '@media (max-height: 500px)': 12, default: 32 },
+    gap: { '@container app (max-height: 500px)': 12, default: 32 },
     minHeight: 0,
   },
   // Over an open keyboard there's no room for a grid that scrolls inside: it takes its own height, and the screen scrolls
   tabs: {
     flexGrow: 1,
-    flexShrink: { '@media (max-height: 500px)': 0, default: 1 },
-    gap: { '@media (max-height: 500px)': 12, default: 32 },
+    flexShrink: { '@container app (max-height: 500px)': 0, default: 1 },
+    gap: { '@container app (max-height: 500px)': 12, default: 32 },
     minHeight: 0,
   },
 })

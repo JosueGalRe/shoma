@@ -11,6 +11,7 @@ import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { onCompactViewport } from '@/components/layout/visual-viewport'
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import {
   championMasteryDescriptor,
@@ -34,11 +35,6 @@ import type { ChampionGridProps, ChampionSort } from './picker-types'
 
 const POSITIONS = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
 const ANY_POSITION = 'ANY'
-
-// As the styles' `max-height: 500px`
-function isShortScreen(): boolean {
-  return globalThis.innerHeight <= 500
-}
 
 // Figma "Select Champion": a name search over the champions, and the client's orders beside it. A search ranks by match,
 // As the client's ignores the order. Not in the Figma: the client's position filter, by the lanes the LCU recommends
@@ -70,23 +66,11 @@ export function ChampionGrid(props: ChampionGridProps) {
       return undefined
     }
 
-    let wasShort = isShortScreen()
-
-    function handleResize() {
-      const isShort = isShortScreen()
-
-      if (isShort && !wasShort && row?.querySelector('input') === document.activeElement) {
-        row?.scrollIntoView({ block: 'start' })
+    return onCompactViewport(() => {
+      if (row.querySelector('input') === document.activeElement) {
+        row.scrollIntoView({ block: 'start' })
       }
-
-      wasShort = isShort
-    }
-
-    globalThis.addEventListener('resize', handleResize)
-
-    return () => {
-      globalThis.removeEventListener('resize', handleResize)
-    }
+    })
   })
 
   const positionOptions = createMemo(() => {

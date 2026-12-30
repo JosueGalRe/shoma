@@ -231,8 +231,8 @@ const underToast = `calc(10px + ${toast.room})`
 
 // Over an open keyboard, less of the page above
 const fullHeightValue = {
-  '@media (max-height: 500px)': `calc(100dvh - 8px + ${bleed})`,
-  default: `calc(100dvh - 24px + ${bleed})`,
+  '@container app (max-height: 500px)': `calc(100% - 8px + ${bleed})`,
+  default: `calc(100% - 24px + ${bleed})`,
 }
 
 const styles = create({
@@ -251,7 +251,7 @@ const styles = create({
   // Only where the sheet's height doesn't follow its content
   bodyUnderToast: {
     paddingBlockEnd: underToast,
-    paddingBlockStart: { '@media (max-height: 500px)': 4, default: 10 },
+    paddingBlockStart: { '@container app (max-height: 500px)': 4, default: 10 },
     scrollPaddingBlockEnd: underToast,
     transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
     transitionProperty: 'padding-block-end',
@@ -273,9 +273,9 @@ const styles = create({
     borderTopWidth: 1,
     flexShrink: 0,
     // Over an open keyboard, more room for the body
-    paddingBlockStart: { '@media (max-height: 500px)': 8, default: 16 },
+    paddingBlockStart: { '@container app (max-height: 500px)': 8, default: 16 },
     paddingBottom: {
-      '@media (max-height: 500px)': 'calc(8px + env(safe-area-inset-bottom))',
+      '@container app (max-height: 500px)': 'calc(8px + env(safe-area-inset-bottom))',
       default: 'calc(16px + env(safe-area-inset-bottom))',
     },
     paddingInline: 24,
@@ -290,7 +290,7 @@ const styles = create({
     display: 'flex',
     flexShrink: 0,
     gap: 10,
-    paddingBlock: { '@media (max-height: 500px)': 8, default: 16 },
+    paddingBlock: { '@container app (max-height: 500px)': 8, default: 16 },
     paddingInline: 24,
   },
   popup: {
@@ -306,7 +306,7 @@ const styles = create({
     left: 0,
     marginBottom: `-${bleed}`,
     marginInline: 'auto',
-    maxHeight: `calc(100dvh - 72px + ${bleed})`,
+    maxHeight: `calc(100% - 72px + ${bleed})`,
     // Wider than any phone, so phones get the full width and desktop a centered column
     maxWidth: 480,
     outlineStyle: 'none',

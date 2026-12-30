@@ -87,7 +87,7 @@ const styles = create({
   foot: {
     bottom: 0,
     flexShrink: 0,
-    position: { '@media (max-height: 500px)': 'sticky', default: 'static' },
-    zIndex: { '@media (max-height: 500px)': 1, default: 'auto' },
+    position: { '@container app (max-height: 500px)': 'sticky', default: 'static' },
+    zIndex: { '@container app (max-height: 500px)': 1, default: 'auto' },
   },
 })
