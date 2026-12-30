@@ -1,5 +1,5 @@
 import { For, Show } from '@solidjs/web'
-import { createMemo, createSignal } from 'solid-js'
+import { createMemo, createSignal, onCleanup } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { ScreenBackground } from '@shoma/ui/screen-background'
@@ -69,6 +69,12 @@ export function SelectPositionRouteComponent() {
     return navigation.screen.screen === 'select-position' ? navigation.screen.slot : 'first'
   })
   const changeRole = useChangeRole()
+  const lifetime = new AbortController()
+
+  onCleanup(() => {
+    lifetime.abort()
+  })
+
   const savePreferences = useMutation<
     void,
     Error,
@@ -84,6 +90,7 @@ export function SelectPositionRouteComponent() {
               return changeRole.mutate(preferences)
             })
           },
+          signal: lifetime.signal,
         })
       },
       networkMode: 'always',
@@ -115,6 +122,11 @@ export function SelectPositionRouteComponent() {
   })
 
   function goToLobby() {
+    if (lifetime.signal.aborted) {
+      return
+    }
+
+    lifetime.abort()
     navigation.goBack({ screen: 'lobby' })
   }
 

@@ -1610,6 +1610,37 @@ describe('the screen a lobby was created from, left behind champ select', () => 
     Reflect.deleteProperty(document, 'startViewTransition')
   })
 
+  test('a pending create cannot replace a reopened draft', async () => {
+    const request = transport.request.bind(transport)
+    const pending = Promise.withResolvers<void>()
+
+    transport.request = async (path, method, body) => {
+      const result = await request(path, method, body)
+
+      if (path === LcuPaths.lobby.lobby && method === LcuHttpMethod.POST) {
+        await pending.promise
+      }
+
+      return result
+    }
+
+    await openConfirm()
+    await press('Confirm')
+    expect(writes).toEqual([CREATE])
+    await goBack()
+    expect(readScreen()).toBe('lobby')
+    useNavigationStore.getState().pushScreen({ screen: 'create-lobby' })
+    await settle(60)
+    await press('Next')
+    const draft = findAnswer('createLobby.next')
+
+    expect(draft).toBeDefined()
+    pending.resolve()
+    await settle(60)
+    expect(readCurrentPath()).toBe('/connected/create-lobby')
+    expect(findAnswer('createLobby.next')).toBe(draft)
+  })
+
   // As the player gets there: creates the lobby, opens Social and a chat, and the match starts
   async function playFromCreate(wide: boolean): Promise<void> {
     await openConfirm(wide)

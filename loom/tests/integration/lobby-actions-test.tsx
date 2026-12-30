@@ -4813,6 +4813,28 @@ async function openPositionPicker(lobby: object = createDraftLobby()): Promise<v
 describe('the positions, left open', () => {
   const ROLES = `PUT ${LcuPaths.lobby.localMemberPositionPreferences}`
 
+  test('a pending save cannot go back again after leaving the picker', async () => {
+    await openPositionPicker()
+    const release = hold(ROLES)
+
+    await click('Confirm')
+    expect(readCalls()).toEqual([ROLES])
+    await click('Back')
+    await goTo('/connected/create-lobby')
+    await release()
+    expect(readScreen()).toBe('/connected/create-lobby')
+  })
+
+  test('leaving before the lobby answers cancels the position write', async () => {
+    await openPositionPicker()
+    const release = holdNextRead(LcuPaths.lobby.lobby)
+
+    await click('Confirm')
+    await goTo('/connected/create-lobby')
+    await release()
+    expect(calls).toEqual([])
+  })
+
   testPicker(
     openPositionPicker,
     async () => {},

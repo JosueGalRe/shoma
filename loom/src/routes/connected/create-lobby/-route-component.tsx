@@ -1,5 +1,5 @@
 import { Match, Show, Switch } from '@solidjs/web'
-import { createMemo, createSignal } from 'solid-js'
+import { createMemo, createSignal, onCleanup } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { Loader } from '@shoma/ui/loader'
@@ -66,6 +66,12 @@ export function CreateLobbyRouteComponent() {
   })
   const queryClient = useQueryClient()
   const postLobby = useCreateLobby()
+  const lifetime = new AbortController()
+
+  onCleanup(() => {
+    lifetime.abort()
+  })
+
   const createLobby = useMutation<void, Error, Parameters<typeof postLobby.mutate>[0]>(() => {
     return {
       mutationFn: async (body) => {
@@ -73,6 +79,7 @@ export function CreateLobbyRouteComponent() {
 
         try {
           await phase.refresh()
+          lifetime.signal.throwIfAborted()
 
           // Another lobby would take the player out of it, even one that has just begun or that only one answer tells of
           if (phase.said.includes('ChampSelect') || phase.said.includes(null)) {
@@ -161,13 +168,16 @@ export function CreateLobbyRouteComponent() {
   })
 
   function goToLobbyAfterCreate() {
-    navigation.pushScreen({ screen: 'lobby' })
+    if (!lifetime.signal.aborted) {
+      navigation.pushScreen({ screen: 'lobby' })
+    }
   }
 
   function handleBack() {
     const currentStep = step()
 
     if (currentStep === 1) {
+      lifetime.abort()
       navigation.goBack({ screen: 'lobby' })
 
       return
