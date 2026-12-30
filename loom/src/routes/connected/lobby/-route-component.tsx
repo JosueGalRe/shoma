@@ -219,10 +219,12 @@ export function LobbyRouteComponent() {
   // As in the client, a Swift Play party's X first takes back the player's ready, once out of the queue while searching
   async function handleClose() {
     if (isSearching()) {
-      const hasLeft = await lobbyState.actions.leaveQueue()
+      const { actions } = lobbyState
+      const takeBackReady = isTakingBackReady()
+      const hasLeft = await actions.leaveQueue()
 
-      if (hasLeft && isTakingBackReady()) {
-        await lobbyState.actions.cancelReady()
+      if (hasLeft && takeBackReady && isTakingBackReady()) {
+        await actions.cancelReady()
       }
 
       return
@@ -519,12 +521,8 @@ export function LobbyRouteComponent() {
             members={lobbyState.viewModel.members}
             open={ui.isLobbyInviteOverlayOpen}
             sentInvites={lobbyState.viewModel.sentInvites}
-            onInviteFriends={(summonerIds) => {
-              return lobbyState.actions.invitePlayersById(summonerIds)
-            }}
-            onInviteRiotId={(riotId) => {
-              return lobbyState.actions.invitePlayer(riotId)
-            }}
+            onInviteFriends={lobbyState.actions.invitePlayersById}
+            onInviteRiotId={lobbyState.actions.invitePlayer}
             onOpenChange={(open) => {
               ui.setLobbyInviteOverlayOpen(open)
             }}

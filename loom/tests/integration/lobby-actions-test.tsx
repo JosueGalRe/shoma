@@ -2653,6 +2653,32 @@ describe('what was asked for in one lobby is not done in another', () => {
     expect(calls).toEqual([{ body: [{ toSummonerId: 2 }], path: INVITE }])
   })
 
+  test('keeps folded folders and the focused friend through a presence refresh', async () => {
+    const friends = FRIENDS.map((friend) => {
+      return { ...friend, groupId: friend.summonerId === 2 ? 'Team' : 'Others' }
+    })
+
+    transport.setState(LcuPaths.social.friends, friends)
+    await openLobby({ ...createCustomLobby(), ...PARTY })
+    await click('Invite Player')
+    await click('Others')
+
+    const braum = findDialogFriend('Braum')
+
+    braum?.focus()
+    expect(document.activeElement).toBe(braum)
+    await emit(
+      LcuPaths.social.friends,
+      friends.map((friend) => {
+        return { ...friend, availability: 'away' }
+      }),
+    )
+
+    expect(findButton('Others')?.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(braum)
+    expect(findDialogFriend('Braum')).toBe(braum)
+  })
+
   test.each([
     ['they came in', { members: [{ ...FRIEND, summonerId: 2 }] }],
     ['the client took the permission away', { me: { allowedInviteOthers: false } }],
@@ -2714,6 +2740,51 @@ describe('what was asked for in one lobby is not done in another', () => {
     expect(calls).toEqual([])
   })
 
+  async function enterRiotId() {
+    for (const [label, value] of [
+      ['Game name', 'Ornn'],
+      ['Tag line', 'LAN'],
+    ] as const) {
+      const input = [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input')].find((element) => {
+        return [...(element.labels ?? [])].some(({ textContent }) => {
+          return textContent?.includes(label)
+        })
+      })
+
+      await typeIntoField(input, value)
+    }
+  }
+
+  const original = { ...createCustomLobby(), ...PARTY }
+  const replacement = { ...createCustomLobby(), partyId: 'B' }
+
+  test.each([
+    { change: 'another party', lobby: replacement },
+    { change: 'another account', lobby: { ...createCustomLobby({ me: { summonerId: 10 } }), ...PARTY } },
+    { change: 'the original party', lobby: original, sendBoth: true },
+    { change: 'another party followed by a stale lobby read', lobby: replacement, stale: true },
+    { change: 'another party during the second permission check', lobby: replacement, secondCheck: true, stale: true },
+  ])('a mixed invitation finds $change', async ({ lobby, secondCheck, sendBoth, stale }) => {
+    await openInvites(original)
+    await pickDialogFriend('Braum')
+    await enterRiotId()
+    transport.setState(LcuPaths.summoner.summonersByName('Ornn#LAN'), { summonerId: 5 })
+
+    const release = secondCheck ? holdNextRead(LcuPaths.matchmaking.search, 2) : hold(INVITE)
+    const friend = { body: [{ toSummonerId: 2 }], path: INVITE }
+
+    await click('Send invites')
+    expect(calls).toEqual([friend])
+    await emit(LcuPaths.lobby.lobby, lobby)
+
+    if (stale) {
+      transport.setState(LcuPaths.lobby.lobby, original)
+    }
+
+    await release()
+    expect(calls).toEqual(sendBoth ? [friend, { body: [{ toSummonerId: 5 }], path: INVITE }] : [friend])
+  })
+
   test.each([
     ['is sent by Riot ID', PARTY, 1],
     ['is not when the lobby changes while the client looks them up', { partyId: 'B' }, 0],
@@ -2732,21 +2803,7 @@ describe('what was asked for in one lobby is not done in another', () => {
       return next(path, method, body)
     })
 
-    for (const [label, value] of [
-      ['Game name', 'Ornn'],
-      ['Tag line', 'LAN'],
-    ] as const) {
-      const input = [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input')].find((element) => {
-        return [...(element.labels ?? [])].some(({ textContent }) => {
-          return textContent?.includes(label)
-        })
-      })
-
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value)
-      input?.dispatchEvent(new Event('input', { bubbles: true }))
-      flush()
-    }
-
+    await enterRiotId()
     await click('Send invites')
     expect(calls).toHaveLength(sent)
   })
@@ -3008,6 +3065,50 @@ describe('a rejection that comes late', () => {
     await release()
 
     expect(readAlerts()).toEqual([])
+  })
+
+  test.each([
+    ['party', 'B', 9, 480],
+    ['account', 'A', 10, 480],
+    ['queue', 'A', 9, 481],
+  ] as const)('Quit leaves a replacement Swift Play %s ready', async (_change, partyId, summonerId, queueId) => {
+    const memberData = { isPlayerReady: 'true' }
+    const next = createSwiftLobby({ memberData, summonerId })
+
+    await openLobby({ ...createSwiftLobby({ memberData }), partyId: 'A' }, 'Matchmaking')
+    const release = hold(`DELETE ${SEARCH}`)
+
+    await click('Quit')
+    expect(readCalls()).toEqual([`DELETE ${SEARCH}`])
+    await emit(LcuPaths.lobby.lobby, { ...next, gameConfig: { ...next.gameConfig, queueId }, partyId })
+    await release()
+    expect(readCalls()).toEqual([`DELETE ${SEARCH}`])
+  })
+
+  test('Quit does not cancel readiness first given while leaving the queue', async () => {
+    await openLobby({ ...createSwiftLobby({}), partyId: 'A' }, 'Matchmaking')
+    const release = hold(`DELETE ${SEARCH}`)
+
+    await click('Quit')
+    expect(readCalls()).toEqual([`DELETE ${SEARCH}`])
+    await emit(LcuPaths.lobby.lobby, { ...createSwiftLobby({ memberData: { isPlayerReady: 'true' } }), partyId: 'A' })
+    await release()
+
+    expect(readCalls()).toEqual([`DELETE ${SEARCH}`])
+  })
+
+  test('Quit ignores a stale answer for the original queue after a queue change', async () => {
+    const original = { ...createSwiftLobby({ memberData: { isPlayerReady: 'true' } }), partyId: 'A' }
+
+    await openLobby(original, 'Matchmaking')
+    const release = hold(`DELETE ${SEARCH}`)
+
+    await click('Quit')
+    expect(readCalls()).toEqual([`DELETE ${SEARCH}`])
+    await emit(LcuPaths.lobby.lobby, { ...original, gameConfig: { ...original.gameConfig, queueId: 481 } })
+    await emit(LcuPaths.lobby.lobby, original)
+    await release()
+    expect(readCalls()).toEqual([`DELETE ${SEARCH}`])
   })
 
   test('Swift Play takes the ready back only once out of the queue', async () => {

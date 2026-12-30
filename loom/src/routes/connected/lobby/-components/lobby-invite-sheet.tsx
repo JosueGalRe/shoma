@@ -91,15 +91,17 @@ export function LobbyInviteSheet(props: LobbyInviteSheetProps) {
   async function handleSend() {
     const ids = [...selectedIds()]
     const targetRiotId = riotId()
+    const inviteFriends = props.onInviteFriends
+    const inviteRiotId = props.onInviteRiotId
 
     props.onOpenChange(false)
 
     if (ids.length > 0) {
-      await props.onInviteFriends(ids)
+      await inviteFriends(ids)
     }
 
     if (targetRiotId) {
-      await props.onInviteRiotId(targetRiotId)
+      await inviteRiotId(targetRiotId)
     }
   }
 
@@ -154,12 +156,17 @@ export function LobbyInviteSheet(props: LobbyInviteSheetProps) {
           <p {...attrs(text.body2, styles.empty)}>{t('lobby.noAvailablePlayers')}</p>
         </Show>
 
-        <For each={friendGroups()}>
+        <For
+          each={friendGroups()}
+          keyed={(group) => {
+            return group.id
+          }}
+        >
           {(group) => {
             const groupFriendsList = createMemo(() => {
               const version = ddragonVersion()
 
-              return group.friends.map((friend) => {
+              return group().friends.map((friend) => {
                 return {
                   iconUrl: profileIconUrl(version, friend.iconId),
                   name: friend.name,
@@ -172,7 +179,7 @@ export function LobbyInviteSheet(props: LobbyInviteSheetProps) {
             return (
               <LobbyInviteGroup
                 friends={groupFriendsList()}
-                name={translateGroupName(group.id, t)}
+                name={translateGroupName(group().id, t)}
                 selectedIds={selectedIds()}
                 onToggle={toggleFriend}
               />

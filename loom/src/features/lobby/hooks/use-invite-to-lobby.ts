@@ -11,6 +11,8 @@ import { type LobbyIdentity, writeToLobby } from '../utils/lobby-write'
 import type { SummonerId } from '@/core/types/branded'
 
 export interface LobbyInvitation {
+  // A party change observed earlier in a batch invalidates even a later read with the original IDs.
+  readonly isCurrent?: () => boolean
   // The lobby the player asked it for
   lobby: LobbyIdentity | null
   summonerId: SummonerId
@@ -25,7 +27,7 @@ export function useInviteToLobby() {
 
   return useMutation<boolean, Error, LobbyInvitation>(() => {
     return {
-      mutationFn: async ({ lobby: asked, summonerId }: LobbyInvitation): Promise<boolean> => {
+      mutationFn: async ({ isCurrent, lobby: asked, summonerId }: LobbyInvitation): Promise<boolean> => {
         const currentTransport = transport()
         const queue = watchLcu(queueDescriptor, currentTransport)
         const sentInvites = watchLcu(sentInvitesDescriptor, currentTransport)
@@ -59,7 +61,7 @@ export function useInviteToLobby() {
               throw new Error('The lobby may take no invitation for them from the player anymore')
             }
 
-            isNeeded = !isIn
+            isNeeded = !isIn && (isCurrent?.() ?? true)
 
             if (isNeeded) {
               await invite.mutate(summonerId)

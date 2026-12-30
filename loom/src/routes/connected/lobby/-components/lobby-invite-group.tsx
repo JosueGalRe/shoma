@@ -25,16 +25,21 @@ export function LobbyInviteGroup(props: LobbyInviteGroupProps) {
 
       <Collapsible.Content {...attrs(styles.panel)}>
         <ul {...attrs(styles.list)}>
-          <For each={props.friends}>
+          <For
+            each={props.friends}
+            keyed={(friend) => {
+              return friend.summonerId
+            }}
+          >
             {(friend) => {
               return (
                 <li>
                   <Checkbox
-                    checked={props.selectedIds.has(friend.summonerId)}
-                    label={<Avatar online image={friend.iconUrl} name={friend.name} status={friend.status} />}
+                    checked={props.selectedIds.has(friend().summonerId)}
+                    label={<Avatar online image={friend().iconUrl} name={friend().name} status={friend().status} />}
                     style={styles.row}
                     onCheckedChange={() => {
-                      props.onToggle(friend.summonerId)
+                      props.onToggle(friend().summonerId)
                     }}
                   />
                 </li>

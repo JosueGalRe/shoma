@@ -39,13 +39,14 @@ import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import { emptyLobbyQueueStatus, type LobbyRolePreferences, type StickyLobbyState, useStickyLobbyStore } from '../lobby-store'
 import { readSelectorFlags } from '../utils/lobby-selectors'
-import { writeToLobby } from '../utils/lobby-write'
+import { type LobbyIdentity, writeToLobby } from '../utils/lobby-write'
 import { getQuickPlayAction } from '../utils/quick-play-slots'
 import { createLobbyViewModel, type CurrentSummonerPayload, type LobbyViewModelInputs } from '../view-model/lobby-view-model'
 
 import { useInviteToLobby } from './use-invite-to-lobby'
 import {
   LobbyActionError,
+  type LobbyActions,
   type LobbyGoal,
   parseCurrentSummonerPayload,
   readQueryData,
@@ -520,19 +521,44 @@ export function useLobby(): UseLobbyResult {
     }
   }
 
-  return {
-    get actionError() {
-      return actionErrors.errorKey
-    },
-    actions: {
+  // A stale read can repeat the original IDs after a party change. Only uninterrupted membership keeps the same identity.
+  const membership = createMemo<LobbyIdentity | null>((previous) => {
+    const current = lobbyData()
+
+    if (!current) {
+      return null
+    }
+
+    if (previous && previous.partyId === current.partyId && previous.localSummonerId === current.localSummonerId) {
+      return previous
+    }
+
+    return { localSummonerId: current.localSummonerId, partyId: current.partyId }
+  })
+  const queue = createMemo<{ id: number | null }>((previous) => {
+    const id = lobbyData()?.queueId ?? null
+
+    return previous?.id === id ? previous : { id }
+  })
+  const actions = createMemo<LobbyActions>(() => {
+    const initialLobby = membership()
+    const initialQueue = queue()
+
+    function isSameParty() {
+      return initialLobby !== null && untrack(membership) === initialLobby
+    }
+
+    return {
       cancelReady: () => {
-        const askedQueueId = lobbyData()?.queueId ?? null
+        if (!isSameParty() || queue() !== initialQueue) {
+          return Promise.resolve(false)
+        }
 
         return sendAction(
           'lobby.errors.cancelReadyFailed',
           () => {
-            return writeToSameLobby(async (lobbies) => {
-              assertSameQueue(lobbies, askedQueueId)
+            return writeToLobby({ asked: initialLobby, queryClient, transport: transport() }, async (lobbies) => {
+              assertSameQueue(lobbies, initialQueue.id)
               await readyMutation.mutate(false)
             })
           },
@@ -557,6 +583,10 @@ export function useLobby(): UseLobbyResult {
         })
       },
       invitePlayer: async (summonerName) => {
+        if (!isSameParty()) {
+          return
+        }
+
         const normalizedName = summonerName.trim()
 
         if (!normalizedName) {
@@ -570,8 +600,6 @@ export function useLobby(): UseLobbyResult {
 
           return
         }
-
-        const asked = lobbyData()
 
         await sendAction('lobby.errors.invitePlayerFailed', async () => {
           const currentTransport = transport()
@@ -587,16 +615,18 @@ export function useLobby(): UseLobbyResult {
             throw new LobbyActionError('lobby.errors.summonerNotFound')
           }
 
-          await inviteMutation.mutate({ lobby: asked, summonerId })
+          await inviteMutation.mutate({ isCurrent: isSameParty, lobby: initialLobby, summonerId })
         })
       },
       invitePlayersById: async (inviteeIds) => {
-        const asked = lobbyData()
-
         await sendAction('lobby.errors.invitePlayerFailed', async () => {
           for (const inviteeId of inviteeIds) {
+            if (!isSameParty()) {
+              return
+            }
+
             // One at a time: each checks who the client has by then
-            await inviteMutation.mutate({ lobby: asked, summonerId: inviteeId })
+            await inviteMutation.mutate({ isCurrent: isSameParty, lobby: initialLobby, summonerId: inviteeId })
           }
         })
       },
@@ -665,6 +695,15 @@ export function useLobby(): UseLobbyResult {
           return setRolePreferencesMutation.mutate(preferences)
         })
       },
+    }
+  })
+
+  return {
+    get actionError() {
+      return actionErrors.errorKey
+    },
+    get actions() {
+      return actions()
     },
     get isActionPending() {
       return pendingActions() > 0
