@@ -121,8 +121,8 @@ const usage = [
 ].join('\n')
 
 const localChecks = [
-  'cargo check in conduit/src-tauri',
-  'cargo test in conduit/src-tauri with an isolated home (on macOS, skip the two tests that run osascript)',
+  'cargo check in conduit',
+  'cargo test in conduit with an isolated home (on macOS, skip the two tests that run osascript)',
 ]
 
 const releaseRepoUrlPattern = new RegExp(
@@ -147,10 +147,10 @@ const releaseBuilds = [
 ]
 
 const releaseSteps = (version: string): string[] => [
-  `Update conduit/src-tauri/Cargo.toml to ${version}`,
+  `Update conduit/Cargo.toml to ${version}`,
   `Insert generated changelog entry in conduit/CHANGELOG.md`,
   'Run pnpm exec vp fmt conduit/CHANGELOG.md',
-  'Run cargo update -w in conduit/src-tauri',
+  'Run cargo update -w in conduit',
   ...localChecks.map((check) => `Run ${check}`),
   `Commit chore(conduit): release v${version}`,
   `Create annotated tag conduit-v${version}`,
@@ -309,9 +309,9 @@ const executeRelease = (plan: ReleasePlan, deps: ReleaseCliDeps): void => {
   deps.writeText('conduit/CHANGELOG.md', insertChangelogEntry(deps.readText('conduit/CHANGELOG.md'), plan.changelogEntry))
 
   runReleaseCommand(deps, 'pnpm', ['exec', 'vp', 'fmt', 'conduit/CHANGELOG.md'], 'pnpm exec vp fmt conduit/CHANGELOG.md')
-  runReleaseCommand(deps, 'cargo', ['update', '-w'], 'cargo update -w', { cwd: 'conduit/src-tauri' })
+  runReleaseCommand(deps, 'cargo', ['update', '-w'], 'cargo update -w', { cwd: 'conduit' })
 
-  runReleaseCommand(deps, 'cargo', ['check'], 'cargo check', { cwd: 'conduit/src-tauri' })
+  runReleaseCommand(deps, 'cargo', ['check'], 'cargo check', { cwd: 'conduit' })
   runCargoTests(deps)
 
   runReleaseCommand(
@@ -319,9 +319,9 @@ const executeRelease = (plan: ReleasePlan, deps: ReleaseCliDeps): void => {
     'git',
     [
       'add',
-      'conduit/src-tauri/Cargo.toml',
+      'conduit/Cargo.toml',
       'conduit/CHANGELOG.md',
-      'conduit/src-tauri/Cargo.lock',
+      'conduit/Cargo.lock',
     ],
     'git add release files',
   )
@@ -669,7 +669,7 @@ const runCargoTests = (deps: ReleaseCliDeps): void => {
   using profile = mkdtempDisposableSync(join(tmpdir(), 'conduit-tests-'))
 
   runReleaseCommand(deps, 'cargo', args, 'cargo test', {
-    cwd: 'conduit/src-tauri',
+    cwd: 'conduit',
     env: {
       CARGO_HOME: env.CARGO_HOME ?? join(homedir(), '.cargo'),
       CARGO_NET_OFFLINE: env.CARGO_NET_OFFLINE,
@@ -909,7 +909,7 @@ const printDryRun = (plan: ReleasePlan): void => {
     console.log(`- ${path}: set version to ${plan.nextVersion}`)
   }
   console.log('- conduit/CHANGELOG.md: insert generated changelog entry')
-  console.log('- conduit/src-tauri/Cargo.lock: update via cargo update -w during real release')
+  console.log('- conduit/Cargo.lock: update via cargo update -w during real release')
   console.log('')
   console.log('Local checks')
   for (const check of localChecks) {

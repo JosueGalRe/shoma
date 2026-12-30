@@ -137,10 +137,10 @@ function macos(text: string): Record<string, string> {
 /** Its script with others in the place of Cargo and of what makes and checks the packages, on any system */
 describe.if(process.platform !== 'win32')('a build', () => {
   const packages = { macos: ['dmg/A.dmg', 'macos/A.app.tar.gz'], windows: ['nsis/A.exe'] }
-  const release = 'conduit/src-tauri/target/release'
+  const release = 'conduit/target/release'
 
   const fakes = {
-    'conduit/src-tauri/Cargo.toml': readFileSync(join(import.meta.dir, '../conduit/src-tauri/Cargo.toml'), 'utf8'),
+    'conduit/Cargo.toml': readFileSync(join(import.meta.dir, '../conduit/Cargo.toml'), 'utf8'),
     'scripts/release-conduit-packages-macos.ts': `import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
       const [executable, bundle] = Bun.argv.slice(2)
       const text = readFileSync(executable, 'utf8')
@@ -253,7 +253,7 @@ describe.if(process.platform !== 'win32')('a build', () => {
     // From an Intel Mac too
     expect(build('build:mac-arm64', { ARCH: 'x64' }).exitCode).toBe(0)
     expect(called()).toEqual([`${compiling} --target aarch64-apple-darwin`])
-    expect(read(join(repo, 'conduit/src-tauri/target/aarch64-apple-darwin/release/bundle'))).toEqual(macos('new'))
+    expect(read(join(repo, 'conduit/target/aarch64-apple-darwin/release/bundle'))).toEqual(macos('new'))
   })
 
   test('takes the executable that Cargo has just made, and not an old one', () => {
@@ -268,7 +268,7 @@ describe.if(process.platform !== 'win32')('a build', () => {
 
   test.each(['tools', 'compiling', 'saying', 'making', 'checking', 'app'])('that fails %s keeps the old packages', (FAILS) => {
     const { build, repo } = prepare()
-    const before = { 'conduit/src-tauri/target/release/bundle/mine': 'other' }
+    const before = { 'conduit/target/release/bundle/mine': 'other' }
 
     expect(build('build', { TEXT: 'old' }).exitCode).toBe(0)
     write(repo, before)
@@ -291,10 +291,10 @@ describe.if(process.platform !== 'win32')('a build', () => {
     const windows = { ARCH: 'x64', PLATFORM: 'win32' }
 
     expect(build('build', windows).error).toContain("nsis-3.13.zip isn't there")
-    write(repo, { 'conduit/src-tauri/target/nsis-3.13.zip': 'another' })
+    write(repo, { 'conduit/target/nsis-3.13.zip': 'another' })
     expect(build('build', windows).error).toContain("isn't the official NSIS")
     expect(called()).toEqual([])
-    write(repo, { 'conduit/src-tauri/target/nsis-3.13.zip': 'official' })
+    write(repo, { 'conduit/target/nsis-3.13.zip': 'official' })
 
     for (const tool of ['7z', 'pwsh']) {
       rmSync(join(repo, 'tools', tool))
@@ -310,7 +310,7 @@ describe.if(process.platform !== 'win32')('a build', () => {
 
     expect(called()).toEqual([compiling, `${compiling} --target x86_64-pc-windows-msvc`])
     expect(read(join(repo, release, 'bundle'))).toEqual({ 'nsis/A.exe': 'new' })
-    expect(read(join(repo, 'conduit/src-tauri/target/x86_64-pc-windows-msvc/release/bundle'))).toEqual({ 'nsis/A.exe': 'new' })
+    expect(read(join(repo, 'conduit/target/x86_64-pc-windows-msvc/release/bundle'))).toEqual({ 'nsis/A.exe': 'new' })
   })
 
   test('only compiles the core on Linux', () => {

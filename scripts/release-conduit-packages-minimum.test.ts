@@ -3,12 +3,12 @@ import { join } from 'node:path'
 
 import { describe, expect, test } from 'bun:test'
 
-import config from '../conduit/src-tauri/app.json'
+import config from '../conduit/app.json'
 
 import { checkMinimumWindows, checkNoWebview } from './release-conduit-packages-minimum.ts'
 
 // Git gives it CRLF on Windows
-const hook = readFileSync(join(import.meta.dir, '../conduit/src-tauri/nsis/minimum-windows.nsh'), 'utf8').replaceAll('\r', '')
+const hook = readFileSync(join(import.meta.dir, '../conduit/nsis/minimum-windows.nsh'), 'utf8').replaceAll('\r', '')
 
 interface Block {
   readonly name: string

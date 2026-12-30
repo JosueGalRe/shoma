@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /** The only place with it, which is also what the executable says */
-export const version = readVersion(readFileSync(join(import.meta.dir, '../conduit/src-tauri/Cargo.toml'), 'utf8'))
+export const version = readVersion(readFileSync(join(import.meta.dir, '../conduit/Cargo.toml'), 'utf8'))
 
 /** Three numbers, as the packages, the tags and `VIProductVersion` need it */
 export function readVersion(toml: string): string {

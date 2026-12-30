@@ -17,7 +17,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import config from '../conduit/src-tauri/app.json'
+import config from '../conduit/app.json'
 
 import { readVersion, version } from './release-conduit-packages-utils.ts'
 import {
@@ -94,7 +94,7 @@ test('the executable is the one that was compiled, to the last byte', () => {
 })
 
 function readConduit(path: string): string {
-  return readFileSync(join(import.meta.dir, '../conduit/src-tauri', path), 'utf8')
+  return readFileSync(join(import.meta.dir, '../conduit', path), 'utf8')
 }
 
 test('Conduit has no webview, and is compiled for the macOS it says', () => {
@@ -722,7 +722,7 @@ describe.if(process.platform === 'darwin')('the app', () => {
     writeFileSync(join(app, 'Contents/Info.plist'), JSON.stringify(info))
     writeFileSync(join(app, 'Contents/MacOS/conduit'), executable, { mode: 0o755 })
 
-    cpSync(join(import.meta.dir, '../conduit/src-tauri/icons/icon.icns'), join(app, 'Contents/Resources/icon.icns'))
+    cpSync(join(import.meta.dir, '../conduit/icons/icon.icns'), join(app, 'Contents/Resources/icon.icns'))
 
     return app
   }
@@ -928,7 +928,7 @@ describe.if(Bun.which('rustc') !== null)('what may be compiled', () => {
   test('is only the app without fixtures for a package or a signed build', () => {
     const directory = temporary()
     const script = join(directory, 'script.exe')
-    const root = join(import.meta.dir, '../conduit/src-tauri')
+    const root = join(import.meta.dir, '../conduit')
     const cargo = {
       CARGO_PKG_VERSION: '12.34.56',
       CARGO_PKG_VERSION_MAJOR: '12',

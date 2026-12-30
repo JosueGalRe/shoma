@@ -23,7 +23,7 @@ import { version } from './release-conduit-packages-utils.ts'
 import { checkApp, checkArchive, checkEvents, checkNoAttributes, packageNames } from './release-conduit-packages.ts'
 
 const name = 'Shoma Conduit.app'
-const conduit = join(import.meta.dir, '../conduit/src-tauri')
+const conduit = join(import.meta.dir, '../conduit')
 const directories: string[] = []
 
 /** For arm64 and macOS 14, with one library, as `checkMachO` needs it */
@@ -754,10 +754,10 @@ describe.if(process.platform === 'darwin')('for macOS', () => {
     }
 
     for (const file of ['app.json', 'icons/icon.icns']) {
-      cpSync(join(conduit, file), join(repo, 'conduit/src-tauri', file))
+      cpSync(join(conduit, file), join(repo, 'conduit', file))
     }
 
-    writeFileSync(join(repo, 'conduit/src-tauri/Cargo.toml'), '[package]\nversion = "9.9.9"\n')
+    writeFileSync(join(repo, 'conduit/Cargo.toml'), '[package]\nversion = "9.9.9"\n')
 
     const { bundle, error, exitCode } = make({ scripts: join(repo, 'scripts') })
 

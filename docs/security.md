@@ -51,7 +51,7 @@ Runs clean on the modern workspace. Legacy directories are excluded from the pnp
 ## Cargo audit
 
 ```bash
-cd conduit/src-tauri && cargo audit
+cd conduit && cargo audit
 ```
 
 Reports the open `rustls-webpki` advisories above. All others are resolved or dismissed.

@@ -2,12 +2,12 @@
   "name": "@shoma/conduit",
   "private": true,
   "scripts": {
-    "dev": "cd src-tauri && cargo run --",
+    "dev": "cargo run --",
     "build": "bun ../scripts/release-conduit-packages-local.ts",
     "build:windows-x64": "bun ../scripts/release-conduit-packages-local.ts windows",
     "build:mac-arm64": "bun ../scripts/release-conduit-packages-local.ts macos",
-    "typecheck": "cd src-tauri && cargo check --locked --all-targets",
+    "typecheck": "cargo check --locked --all-targets",
     "fmt": "vp fmt --check",
-    "test": "cd src-tauri && cargo test --locked"
+    "test": "cargo test --locked"
   }
 }

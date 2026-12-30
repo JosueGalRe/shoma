@@ -3,7 +3,7 @@
  * as it compiled it (`/V4`): only the compiler knows what ended up in it. It doesn't run the installer. What
  * `minimum-windows.nsh` does on each Windows is in this script's test.
  */
-import config from '../conduit/src-tauri/app.json'
+import config from '../conduit/app.json'
 
 import { check } from './release-conduit-packages-utils.ts'
 

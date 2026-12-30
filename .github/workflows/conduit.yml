@@ -60,13 +60,13 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: conduit/src-tauri
+          workspaces: conduit
           cache-on-failure: true
 
       - name: Cargo check
-        run: cargo check --manifest-path conduit/src-tauri/Cargo.toml
+        run: cargo check --manifest-path conduit/Cargo.toml
       - name: Cargo test
-        run: cargo test --manifest-path conduit/src-tauri/Cargo.toml
+        run: cargo test --manifest-path conduit/Cargo.toml
 
       - name: Test release scripts
         run: |
@@ -95,7 +95,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: conduit/src-tauri
+        working-directory: conduit
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -113,7 +113,7 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: conduit/src-tauri
+          workspaces: conduit
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -220,7 +220,7 @@ jobs:
       # All that's needed from here on, before the key is in any step. Without a cache, which other runs can write.
       - name: Build the signer and the release preflight
         run: |
-          cargo build --manifest-path conduit/src-tauri/Cargo.toml --locked --example release_sign \
+          cargo build --manifest-path conduit/Cargo.toml --locked --example release_sign \
             --example release_preflight
 
       # Each by its name and in its directory: merged, one could hide another with the same file name
@@ -250,7 +250,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           for package in "$RUNNER_TEMP"/signing/*.app.tar.gz "$RUNNER_TEMP"/signing/*-setup.exe; do
-            conduit/src-tauri/target/debug/examples/release_sign "${GITHUB_REF_NAME#conduit-v}" "$package"
+            conduit/target/debug/examples/release_sign "${GITHUB_REF_NAME#conduit-v}" "$package"
           done
 
       # It makes `latest.json` and checks everything before there's anything in GitHub

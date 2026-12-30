@@ -268,7 +268,7 @@ function read(value: unknown, key: string): unknown {
 /** Without the token, and with a profile of its own */
 function runPreflight(tag: string, directory: string): void {
   const { exitCode, stderr } = Bun.spawnSync(
-    [join(root, 'conduit/src-tauri/target/debug/examples/release_preflight'), tag, directory],
+    [join(root, 'conduit/target/debug/examples/release_preflight'), tag, directory],
     { env: { HOME: mkdtempSync(join(tmpdir(), 'conduit-preflight-')) } },
   )
 

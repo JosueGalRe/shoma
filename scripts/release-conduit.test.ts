@@ -220,7 +220,7 @@ const createFakeCliDeps = (overrides?: {
           return overrides?.build ?? realBuild
         }
 
-        if (path === 'conduit/src-tauri/Cargo.toml') {
+        if (path === 'conduit/Cargo.toml') {
           return '[package]\nname = "shoma"\nversion = "0.1.16"\n'
         }
 
@@ -333,7 +333,7 @@ describe('version bumping', () => {
 describe('commit filtering', () => {
   test('includes conduit release-related paths and excludes unrelated commits', () => {
     const commits = [
-      commit({ files: ['conduit/src-tauri/src/main.rs'], sha: 'a111111' }),
+      commit({ files: ['conduit/src/main.rs'], sha: 'a111111' }),
       commit({ files: ['.github/workflows/conduit.yml'], sha: 'b222222', subject: 'ci(conduit): harden release workflow' }),
       commit({ files: ['scripts/release-conduit.test.ts'], sha: 'c333333', subject: 'test(conduit): cover release utils' }),
       commit({ files: ['.agents/skills/conduit-release/SKILL.md'], sha: 'd444444', subject: 'docs: document release skill' }),
@@ -378,7 +378,7 @@ describe('commit filtering', () => {
         subject: 'feat(protocol): support conduit handshake',
       }),
       commit({
-        files: ['packages/protocol-contract/src/index.ts', 'conduit/src-tauri/src/protocol.rs'],
+        files: ['packages/protocol-contract/src/index.ts', 'conduit/src/protocol.rs'],
         sha: 'c333333',
         subject: 'feat(protocol): shared payload',
       }),
@@ -465,7 +465,7 @@ describe('version update planning', () => {
       planVersionFileUpdates('0.1.17').map((update) => {
         return update.path
       }),
-    ).toEqual(['conduit/src-tauri/Cargo.toml'])
+    ).toEqual(['conduit/Cargo.toml'])
   })
 
   test('goes to the next version from any other', () => {
@@ -476,7 +476,7 @@ describe('version update planning', () => {
       }),
     )
 
-    expect(byPath.get('conduit/src-tauri/Cargo.toml')?.('[package]\nversion = "0.1.14"\n')).toBe(
+    expect(byPath.get('conduit/Cargo.toml')?.('[package]\nversion = "0.1.14"\n')).toBe(
       '[package]\nversion = "0.1.17"\n',
     )
   })
@@ -974,13 +974,13 @@ describe('release CLI real mode', () => {
 
       expect(mutationEvents).toEqual([
         'run:git tag --list conduit-v*',
-        'write:conduit/src-tauri/Cargo.toml',
+        'write:conduit/Cargo.toml',
         'write:conduit/CHANGELOG.md',
         'run:pnpm exec vp fmt conduit/CHANGELOG.md',
-        'run:cargo update -w cwd=conduit/src-tauri',
-        'run:cargo check cwd=conduit/src-tauri',
-        'run:cargo test cwd=conduit/src-tauri',
-        'run:git add conduit/src-tauri/Cargo.toml conduit/CHANGELOG.md conduit/src-tauri/Cargo.lock',
+        'run:cargo update -w cwd=conduit',
+        'run:cargo check cwd=conduit',
+        'run:cargo test cwd=conduit',
+        'run:git add conduit/Cargo.toml conduit/CHANGELOG.md conduit/Cargo.lock',
         'run:git commit -m chore(conduit): release v0.1.17',
         'run:git tag -a conduit-v0.1.17 -m Conduit v0.1.17',
         'run:git push origin main',
@@ -989,7 +989,7 @@ describe('release CLI real mode', () => {
           return `run:${command}`
         }),
       ])
-      expect(fake.writes.get('conduit/src-tauri/Cargo.toml')).toContain('version = "0.1.17"')
+      expect(fake.writes.get('conduit/Cargo.toml')).toContain('version = "0.1.17"')
       expect(fake.writes.get('conduit/CHANGELOG.md')).toContain('## [0.1.17] — 2026-05-30')
     } finally {
       consoleCapture.restore()
@@ -1543,7 +1543,7 @@ describe('release workflow', () => {
     )
 
     expect(commands['Build the signer and the release preflight']).toEqual([
-      'cargo build --manifest-path conduit/src-tauri/Cargo.toml --locked --example release_sign --example release_preflight',
+      'cargo build --manifest-path conduit/Cargo.toml --locked --example release_sign --example release_preflight',
     ])
 
     expect(commands.Sign?.map((line: string) => {
@@ -1551,7 +1551,7 @@ describe('release workflow', () => {
       }),
     ).toEqual([
       'for package in "$RUNNER_TEMP"/signing/*.app.tar.gz "$RUNNER_TEMP"/signing/*-setup.exe; do',
-      'conduit/src-tauri/target/debug/examples/release_sign "${GITHUB_REF_NAME#conduit-v}" "$package"',
+      'conduit/target/debug/examples/release_sign "${GITHUB_REF_NAME#conduit-v}" "$package"',
       'done',
     ])
 
@@ -1563,7 +1563,7 @@ describe('release workflow', () => {
       return name === 'Sign'
     })
     const dir = mkdtempSync(join(tmpdir(), 'conduit-sign-'))
-    const signer = join(dir, 'conduit/src-tauri/target/debug/examples/release_sign')
+    const signer = join(dir, 'conduit/target/debug/examples/release_sign')
     const names = [macosPackage, windowsPackage, dmg]
 
     try {
@@ -1837,7 +1837,7 @@ const verify = (version: string, published: Published): string => {
 
 /** The updater's tests that call `call`, by their name for Cargo */
 const callers = (file: string, call: string): string[] => {
-  const [, tests = ''] = repoFile(`conduit/src-tauri/src/updater/${file}.rs`).split('\nmod tests {')
+  const [, tests = ''] = repoFile(`conduit/src/updater/${file}.rs`).split('\nmod tests {')
 
   return tests.split(/\bfn (?=\w+\()/).flatMap((body) => {
     const [name = ''] = body.split('(')

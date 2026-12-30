@@ -550,7 +550,7 @@ mod tests {
     /// Nothing is lost but the marks, and none is left
     #[test]
     fn every_release_so_far_reads_clean() {
-        let changelog = concat!(env!("CARGO_MANIFEST_DIR"), "/../CHANGELOG.md");
+        let changelog = concat!(env!("CARGO_MANIFEST_DIR"), "/CHANGELOG.md");
         let changelog = std::fs::read_to_string(changelog).unwrap();
         let (_, releases) = changelog.split_once("\n## [").unwrap();
         let lines = releases.lines().filter(|line| !line.starts_with("## ["));

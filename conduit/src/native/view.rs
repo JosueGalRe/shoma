@@ -26,7 +26,7 @@ pub const MARCELLUS: &str = "Marcellus";
 pub const PLAYFAIR: &str = "Playfair";
 
 const FONTS: [&[u8]; 3] = [
-    include_bytes!("../../../../packages/ui/src/fonts/marcellus-latin.woff2"),
+    include_bytes!("../../../packages/ui/src/fonts/marcellus-latin.woff2"),
     include_bytes!("fonts/playfair-regular.woff2"),
     include_bytes!("fonts/playfair-medium.woff2"),
 ];

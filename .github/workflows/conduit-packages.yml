@@ -9,13 +9,13 @@ on:
     paths:
       - '.github/workflows/conduit-packages.yml'
       - 'scripts/release-conduit-packages*'
-      - 'conduit/src-tauri/build.rs'
-      - 'conduit/src-tauri/app.json'
+      - 'conduit/build.rs'
+      - 'conduit/app.json'
       # With the version of the packages
-      - 'conduit/src-tauri/Cargo.toml'
-      - 'conduit/src-tauri/windows-app-manifest.xml'
-      - 'conduit/src-tauri/.cargo/**'
-      - 'conduit/src-tauri/nsis/**'
+      - 'conduit/Cargo.toml'
+      - 'conduit/windows-app-manifest.xml'
+      - 'conduit/.cargo/**'
+      - 'conduit/nsis/**'
   # For a tag, from conduit.yml
   workflow_call:
     outputs:
@@ -87,10 +87,8 @@ jobs:
           bun test ../scripts/release-conduit-packages.test.ts ../scripts/release-conduit-packages-minimum.test.ts \
             "../scripts/release-conduit-packages-$SYSTEM.test.ts"
 
-      # Without a cache or anything already compiled. With the signal, `build.rs` refuses the fixtures. In `src-tauri`, where
-      # Cargo reads the macOS it's for.
+      # Without a cache or anything already compiled. With the signal, `build.rs` refuses the fixtures.
       - name: Compile Conduit
-        working-directory: conduit/src-tauri
         env:
           CONDUIT_NATIVE_PACKAGE: 1
           # On macOS, rustc strips with a tool that only finds its LLVM with what rustup sets

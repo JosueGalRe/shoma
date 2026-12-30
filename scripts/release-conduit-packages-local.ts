@@ -23,7 +23,7 @@ import { check, run } from './release-conduit-packages-utils.ts'
 import { withNsis } from './release-conduit-packages-windows.ts'
 import { appName, checkApp, packageNames, type System } from './release-conduit-packages.ts'
 
-const conduit = join(import.meta.dir, '../conduit/src-tauri')
+const conduit = join(import.meta.dir, '../conduit')
 const nsis = join(conduit, 'target/nsis-3.13.zip')
 
 const systems = {

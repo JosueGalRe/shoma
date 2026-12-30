@@ -1,5 +1,5 @@
 /**
- * Makes the Windows installer of a Conduit that's already compiled, with `conduit/src-tauri/nsis/installer.nsi` and the
+ * Makes the Windows installer of a Conduit that's already compiled, with `conduit/nsis/installer.nsi` and the
  * official NSIS 3.13, and checks what's said as it's made. It runs neither Conduit nor the installer, and
  * `release-conduit-packages.ts windows` checks the rest.
  *
@@ -10,14 +10,14 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
-import config from '../conduit/src-tauri/app.json'
+import config from '../conduit/app.json'
 
 import { checkMinimumWindows, checkNoWebview } from './release-conduit-packages-minimum.ts'
 import { check, checkSame, run, sha256, version, withDirectory } from './release-conduit-packages-utils.ts'
 import { checkExecutable, checkPayload, packageNames } from './release-conduit-packages.ts'
 
 const { identifier, name: productName } = config
-const conduit = join(import.meta.dir, '../conduit/src-tauri')
+const conduit = join(import.meta.dir, '../conduit')
 const nsisVersion = 'v3.13'
 const nsisDigest = 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
 

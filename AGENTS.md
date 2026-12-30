@@ -33,7 +33,7 @@ Sho'ma is a remote-control platform for the League of Legends client. This monor
 | Mobile UI (legacy)       | `legacy/web/src/`                 | Vue 2 + Stylus, still functional                     |
 | Relay server (current)   | `leyline/src/`                    | Elysia, Bun native test runner                       |
 | Relay server (legacy)    | `legacy/rift/src/`                | Express + ws + SQLite                                |
-| Desktop bridge (current) | `conduit/src-tauri/src/`          | Native Rust: NSH window on Tao, no webview           |
+| Desktop bridge (current) | `conduit/src/`                    | Native Rust: NSH window on Tao, no webview           |
 | Desktop bridge (legacy)  | `legacy/conduit/`                 | C# .NET Framework 4.6.1 WPF                          |
 | Shared protocol          | `packages/protocol-contract/src/` | Referenced via `@shoma/protocol-contract`            |
 | Design system            | `packages/ui/src/`                | `@shoma/ui` (Solid 2 + Kobalte 2); `tokens/*.stylex` |
@@ -151,7 +151,7 @@ pnpm --filter @shoma/conduit test       # cargo test; on Windows it opens window
 | `loom`                       | Vitest     | `loom/vitest.config.ts`        | `jsdom` env; `-test.ts` colocated next to source for pure helpers/hooks, `tests/unit\|integration/` for cross-module (see `loom/tests/README.md`) |
 | `loom`                       | Playwright | `loom/playwright.config.ts`    | E2E tests in `tests/e2e/` with `*.pw.ts` suffix; viewport presets for mobile/tablet/desktop                                                       |
 | `leyline`                    | Bun        | native `bun test`              | Tests in `tests/unit/`, `tests/integration/`                                                                                                      |
-| `conduit`                    | Cargo      | `cargo test`                   | In `src-tauri/`: unit tests in `src/`, the rest in `tests/` (see `conduit/AGENTS.md`)                                                             |
+| `conduit`                    | Cargo      | `cargo test`                   | Unit tests in `conduit/src/`, the rest in `conduit/tests/` (see `conduit/AGENTS.md`)                                                              |
 | `packages/ui`                | Vitest     | `packages/ui/vitest.config.ts` | Solid 2 component tests in `tests/` (`*-test.tsx`)                                                                                                |
 | `packages/protocol-contract` | Bun        | native `bun test`              | Flat `tests/` dir at package root (`*.test.ts`)                                                                                                   |
 

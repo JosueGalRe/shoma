@@ -10,7 +10,7 @@ The project is a pnpm monorepo with the following structure:
 
 - `loom/`: Next-gen mobile web UI (SolidJS 2 + internal navigation state machine + StyleX).
 - `leyline/`: Next-gen relay server (Elysia + Bun + Effect-TS).
-- `conduit/`: Next-gen desktop bridge (native Rust: NSH + Tao).
+- `conduit/`: Native Rust desktop bridge (NSH + Tao). The crate root is `conduit/`, with code in `conduit/src/` and integration tests in `conduit/tests/`.
 - `packages/`:
   - `protocol-contract/`: Shared protocol types and constants.
   - `ui/`: The redesign's design system (`@shoma/ui`, SolidJS 2 + Kobalte 2 + StyleX).

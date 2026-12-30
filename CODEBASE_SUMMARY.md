@@ -18,7 +18,7 @@ Top-level description and component split are documented in @README.md#6-22.
 
 - `loom/` → React 19 + Vite + TanStack Router frontend (@loom/package.json)
 - `leyline/` → Elysia + Bun + Effect-TS relay server (@leyline/package.json)
-- `conduit/` → native Rust desktop bridge (NSH + Tao) (@conduit/src-tauri/src/main.rs)
+- `conduit/` → native Rust desktop bridge (NSH + Tao) (@conduit/src/main.rs)
 
 ### Key runtime endpoints
 
@@ -95,8 +95,8 @@ Opcode protocol shape is centralized in the shared protocol package.
 
 ### Entrypoint and app shell
 
-- App entrypoint: @conduit/src-tauri/src/main.rs.
-- `conduit/src-tauri/src/desktop/` builds the tray, window, notifications, and manager startup.
+- App entrypoint: @conduit/src/main.rs.
+- `conduit/src/desktop/` builds the tray, window, notifications, and manager startup.
 - Displays current 6-digit access code in tray menu.
 
 ### Persistence and identity

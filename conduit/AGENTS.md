@@ -10,72 +10,71 @@ Next-gen desktop bridge for Sho'ma. Native Rust application (NSH and Tao, withou
 
 ```
 conduit/
-├── src-tauri/
-│   ├── src/
-│   │   ├── main.rs           # Entry: logging, flags, the only instance, and the app
-│   │   ├── lib.rs            # App library exports
-│   │   ├── manager.rs        # Connection lifecycle orchestrator
-│   │   ├── host.rs           # What the manager needs from the app
-│   │   ├── crypto.rs         # RSA keypair generation
-│   │   ├── protocol.rs       # Mobile frame protocol
-│   │   ├── persistence.rs    # Keys, token + approved-devices storage
-│   │   ├── preferences.rs    # Language + dismissed update, in preferences.json
-│   │   ├── tray.rs           # What the tray says, in each language
-│   │   ├── approvals.rs      # Device approvals waiting for an answer
-│   │   ├── installation.rs   # Whether an update may replace what's running
-│   │   ├── updates.rs        # Which update is on offer and how it goes
-│   │   ├── updater/          # Finds, downloads, verifies and installs it, without Tauri
-│   │   ├── registration.rs   # Relay credentials, one caller at a time
-│   │   ├── native/           # Main window in NSH
-│   │   ├── desktop/          # The app, on Tao
-│   │   ├── lcu/
-│   │   │   ├── lockfile.rs   # League client detection
-│   │   │   ├── http.rs       # LCU HTTP proxy client
-│   │   │   └── websocket.rs  # LCU WebSocket proxy client
-│   │   ├── mobile/
-│   │   │   └── session.rs    # Per-device encrypted session
-│   │   └── rift/
-│   │       ├── hub.rs        # Rift hub WebSocket client
-│   │       └── mod.rs        # Rift module exports
-│   ├── examples/
-│   │   ├── release_preflight/ # Checks the finished packages and `latest.json` before publishing them
-│   │   └── release_sign.rs  # Signs a package for the updaters, 0.3.0's too
-│   ├── tests/
-│   │   ├── close_menu.rs     # Menu bar on macOS (AppKit, only in a macOS guest)
-│   │   ├── desktop.rs        # The app's window, requests and end, with a window that isn't there
-│   │   ├── double_click.rs   # What a click on the native title bars does (AppKit, only in a macOS guest)
-│   │   ├── event_loop.rs     # That Tao's loop leaves AppKit its turn (AppKit, only in a macOS guest)
-│   │   ├── fixtures.rs       # What each `--fixture` does, with a window that isn't there (feature `nsh-fixtures`)
-│   │   ├── keyboard_focus.rs # Keyboard focus of the native dialogs (AppKit, only in a macOS guest)
-│   │   ├── integration.rs    # Rust integration tests
-│   │   ├── native_window.rs  # NSH window, headless (feature `nsh-fixtures`)
-│   │   ├── single_instance.rs # Only one Conduit at a time, without the rest of it (on Windows it creates windows: only in a guest)
-│   │   └── signed_packages.rs # The updater's tests alone, also for Windows
-│   └── Cargo.toml            # Rust deps and features
+├── src/
+│   ├── main.rs               # Entry: logging, flags, the only instance, and the app
+│   ├── lib.rs                # App library exports
+│   ├── manager.rs            # Connection lifecycle orchestrator
+│   ├── host.rs               # What the manager needs from the app
+│   ├── crypto.rs             # RSA keypair generation
+│   ├── protocol.rs           # Mobile frame protocol
+│   ├── persistence.rs        # Keys, token + approved-devices storage
+│   ├── preferences.rs        # Language + dismissed update, in preferences.json
+│   ├── tray.rs               # What the tray says, in each language
+│   ├── approvals.rs          # Device approvals waiting for an answer
+│   ├── installation.rs       # Whether an update may replace what's running
+│   ├── updates.rs            # Which update is on offer and how it goes
+│   ├── updater/              # Finds, downloads, verifies and installs it, without Tauri
+│   ├── registration.rs       # Relay credentials, one caller at a time
+│   ├── native/               # Main window in NSH
+│   ├── desktop/              # The app, on Tao
+│   ├── lcu/
+│   │   ├── lockfile.rs       # League client detection
+│   │   ├── http.rs           # LCU HTTP proxy client
+│   │   └── websocket.rs      # LCU WebSocket proxy client
+│   ├── mobile/
+│   │   └── session.rs        # Per-device encrypted session
+│   └── rift/
+│       ├── hub.rs            # Rift hub WebSocket client
+│       └── mod.rs            # Rift module exports
+├── examples/
+│   ├── release_preflight/    # Checks the finished packages and `latest.json` before publishing them
+│   └── release_sign.rs       # Signs a package for the updaters, 0.3.0's too
+├── tests/
+│   ├── close_menu.rs         # Menu bar on macOS (AppKit, only in a macOS guest)
+│   ├── desktop.rs            # The app's window, requests and end, with a window that isn't there
+│   ├── double_click.rs       # What a click on the native title bars does (AppKit, only in a macOS guest)
+│   ├── event_loop.rs         # That Tao's loop leaves AppKit its turn (AppKit, only in a macOS guest)
+│   ├── fixtures.rs           # What each `--fixture` does, with a window that isn't there (feature `nsh-fixtures`)
+│   ├── keyboard_focus.rs     # Keyboard focus of the native dialogs (AppKit, only in a macOS guest)
+│   ├── integration.rs        # Rust integration tests
+│   ├── native_window.rs      # NSH window, headless (feature `nsh-fixtures`)
+│   ├── single_instance.rs    # Only one Conduit at a time, without the rest of it (on Windows it creates windows: only in a guest)
+│   └── signed_packages.rs    # The updater's tests alone, also for Windows
+├── Cargo.toml                # Rust deps and features
 └── package.json              # Only the commands (`pnpm --filter @shoma/conduit …`): no dependency, nothing of it in the app
 ```
 
 ## WHERE TO LOOK
 
-| Task                    | Location                          | Notes                                                               |
-| ----------------------- | --------------------------------- | ------------------------------------------------------------------- |
-| Connection lifecycle    | `src-tauri/src/manager.rs`        | Lockfile events create LCU HTTP/WebSocket clients and Rift sessions |
-| LCU HTTP client         | `src-tauri/src/lcu/http.rs`       | Manual reqwest client using lockfile credentials                    |
-| LCU WebSocket client    | `src-tauri/src/lcu/websocket.rs`  | Manual tungstenite client using lockfile credentials                |
-| Lockfile watcher        | `src-tauri/src/lcu/lockfile.rs`   | Drives connect/reconnect lifecycle                                  |
-| Mobile protocol session | `src-tauri/src/mobile/session.rs` | Encrypts/decrypts frames and proxies LCU requests                   |
-| Crypto                  | `src-tauri/src/crypto.rs`         | RSA keypair generation for handshake                                |
-| Tray                    | `src-tauri/src/desktop/tray.rs`   | Icon + context menu; its texts are in `src-tauri/src/tray.rs`       |
-| Window                  | `src-tauri/src/native/`           | Drawn with NSH; `desktop/` is the app around it                     |
-| Names and updater       | `src-tauri/app.json`              | Name, identifier, minimum macOS, and the updater's address and key  |
-| Version                 | `src-tauri/Cargo.toml`            | The only place with it: the packages and the updater read it there  |
+| Task                    | Location                | Notes                                                               |
+| ----------------------- | ----------------------- | ------------------------------------------------------------------- |
+| Connection lifecycle    | `src/manager.rs`        | Lockfile events create LCU HTTP/WebSocket clients and Rift sessions |
+| LCU HTTP client         | `src/lcu/http.rs`       | Manual reqwest client using lockfile credentials                    |
+| LCU WebSocket client    | `src/lcu/websocket.rs`  | Manual tungstenite client using lockfile credentials                |
+| Lockfile watcher        | `src/lcu/lockfile.rs`   | Drives connect/reconnect lifecycle                                  |
+| Mobile protocol session | `src/mobile/session.rs` | Encrypts/decrypts frames and proxies LCU requests                   |
+| Crypto                  | `src/crypto.rs`         | RSA keypair generation for handshake                                |
+| Tray                    | `src/desktop/tray.rs`   | Icon + context menu; its texts are in `src/tray.rs`                 |
+| Window                  | `src/native/`           | Drawn with NSH; `desktop/` is the app around it                     |
+| Names and updater       | `app.json`              | Name, identifier, minimum macOS, and the updater's address and key  |
+| Version                 | `Cargo.toml`            | The only place with it: the packages and the updater read it there  |
 
 ## CONVENTIONS
 
 - **LCU runtime:** use `LcuHttpClient` and `LcuWebSocketClient` from `lcu/http.rs` and `lcu/websocket.rs` for production LCU traffic. These use lockfile credentials directly.
 - **Lockfile watcher:** `lcu/lockfile.rs` is active and drives the connect/reconnect lifecycle.
 - **The connection doesn't know its app:** `manager.rs`, `approvals.rs` and what they use reach the app only through `host::Host` (events, notifications, the approval's window) and get their `Approvals` as an argument; `desktop::Desktop` is its implementation. The tests have others, so keep it that way.
-- **Verification:** run `cargo test` from `conduit/src-tauri` after Rust changes.
+- **Verification:** run `cargo test` from `conduit/` after Rust changes.
 - **Tests and storage:** in unit tests `persistence` panics unless the test sets its own directory (`set_config_dir_override`). `tests/` links the library without that guard, so nothing there may store: it would write to the user's own `Shoma` directory (`dirs` ignores `XDG_CONFIG_HOME` on macOS and Windows).
 - **Antivirus:** Conduit is unsigned, autostarts and takes remote commands, so Defender's ML watches it closely. Never spawn processes (PowerShell, `cmd`, `wmic`) from the lockfile poll: a hidden PowerShell every 2s got 0.2.1 quarantined as `Behavior:Win32/DefenseEvasion.A!ml`. Don't use `sysinfo` on Windows either: it opens every process, LSASS included, with `PROCESS_VM_READ`. `running_process_exe` in `lcu/lockfile.rs` uses a Toolhelp32 snapshot instead. To see what Defender saw, check the `Microsoft-Windows-Windows Defender/Operational` events (1116/1117) and `C:\ProgramData\Microsoft\Windows Defender\Support\MPLog-*.log` (UTF-16, timestamps in UTC; look for `tainted` and `DETECTIONEVENT`).
 - **CI** (`.github/workflows/conduit.yml`), on pull requests and pushes to `main`:
@@ -97,18 +96,18 @@ conduit/
 Conduit is one executable: its window is drawn with NSH, on Tao's event loop (`desktop/`), on macOS and Windows. There's no webview, no frontend to build and no feature to turn on. On Linux only the core compiles, and the executable just says it has no app there.
 
 ```bash
-# from conduit/src-tauri/, where Cargo reads .cargo/config.toml (macOS 14)
+# from conduit/, where Cargo reads .cargo/config.toml (macOS 14)
 cargo build --release --locked
 ```
 
 `pnpm --filter @shoma/conduit build` also makes the packages of this computer, unsigned, with `scripts/release-conduit-packages-local.ts`. It needs no secret, and downloads nothing but Cargo's dependencies. On Linux it only compiles the core.
 
-| Computer    | Needs                                                                                                                                                                                                             | `build` leaves in `src-tauri/target/release/bundle/`                                       |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| macOS arm64 | Xcode or its command line tools. It mounts a disk image for a moment, out of Finder's sight                                                                                                                       | `dmg/Shoma Conduit_<version>_aarch64.dmg`, `macos/Shoma Conduit.app` and its `.app.tar.gz` |
-| Windows x64 | The Visual C++ build tools, `7z` and PowerShell 7 (`pwsh`) in the `PATH`, and the official NSIS as `src-tauri/target/nsis-3.13.zip`, downloaded by hand from the address in `release-conduit-packages-windows.ts` | `nsis/Shoma Conduit_<version>_x64-setup.exe`                                               |
+| Computer    | Needs                                                                                                                                                                                                   | `build` leaves in `target/release/bundle/`                                                 |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| macOS arm64 | Xcode or its command line tools. It mounts a disk image for a moment, out of Finder's sight                                                                                                             | `dmg/Shoma Conduit_<version>_aarch64.dmg`, `macos/Shoma Conduit.app` and its `.app.tar.gz` |
+| Windows x64 | The Visual C++ build tools, `7z` and PowerShell 7 (`pwsh`) in the `PATH`, and the official NSIS as `target/nsis-3.13.zip`, downloaded by hand from the address in `release-conduit-packages-windows.ts` | `nsis/Shoma Conduit_<version>_x64-setup.exe`                                               |
 
-- `build:mac-arm64` and `build:windows-x64` do the same for that target, in `src-tauri/target/<target>/release/bundle/`, and only on their own system.
+- `build:mac-arm64` and `build:windows-x64` do the same for that target, in `target/<target>/release/bundle/`, and only on their own system.
 - The tools and the hash of NSIS are checked before compiling. The packages are made in a directory apart, from the executable that Cargo says it has just made, and `release-conduit-packages.ts` checks them there. Only then do they take their place, all or none, and only over what has their very names: a build that fails leaves the previous ones, and ends with an error.
 - Nothing else in `bundle/` is touched, so packages of other versions and old `.sig` files stay. The build says which ones aren't its own. If there's something of somebody else in the place of a package, or inside the `.app`, it stops and says so.
 - The disk image has an empty `.fseventsd/no_log` from the start, so that macOS keeps no record of events in it; `release-conduit-packages.ts` refuses anything else there.
@@ -116,13 +115,13 @@ cargo build --release --locked
 In development, against a local relay (`pnpm run dev:leyline`) and loom:
 
 ```bash
-# from conduit/src-tauri/
+# from conduit/
 cargo run -- --leyline-http-url http://localhost:51001 --leyline-ws-url ws://localhost:51001/conduit --loom-web-url http://localhost:5176
 ```
 
 `loom/.env` points loom at the production relay, so start it with `VITE_LEYLINE_HTTP_BASE_URL=http://localhost:51001 VITE_LEYLINE_WS_BASE_URL=ws://localhost:51001`. Either way Conduit uses the user's own stored data.
 
-- `src-tauri/src/native/mod.rs` knows its app only as the traits `App` and `Window` (`native/app.rs`): Conduit's own are in `desktop/`, which the fixtures and the tests use too. It puts NSH's `AppView` in the app's window and forwards `ConnectionManager`'s events over a `HostChannel`; `state.rs` derives the screen from them.
+- `src/native/mod.rs` knows its app only as the traits `App` and `Window` (`native/app.rs`): Conduit's own are in `desktop/`, which the fixtures and the tests use too. It puts NSH's `AppView` in the app's window and forwards `ConnectionManager`'s events over a `HostChannel`; `state.rs` derives the screen from them.
 - The view tells which language it speaks (`host::SPEAKS`), chosen or the system's, as it starts and on each change. The tray and the menu bar follow it (`Main::Speaks`): don't let them decide on their own. The environment's (`detect_language`) is only for the instant before.
 - Settings (`native/settings.rs`): the language goes to `preferences.rs` and comes back in `language` (`native::send_language`), even if it couldn't be stored: it counts until Conduit ends. "Check for updates" is Rust's (`updates.rs`), and `update-checked` always answers its attempt. Starting with the system is Rust's (`desktop/system.rs`), and it's only read when the settings open: `autostart` always sends the state read after the change, which on Windows may not be the one asked for, without an error. Its entry has only `--autostart`, which starts it without showing the window.
 - Updates: `updates.rs` decides and holds the state; `updater/` finds, downloads, verifies and installs; `native/update.rs` only draws the `update` it's sent. What `updates.rs` needs from outside is the `System` trait, so the tests and the fixtures run the same logic without an installer. Its `App` gets the main thread, the window, the preferences, the approvals and the restart from `native::app::App`.
@@ -132,7 +131,7 @@ cargo run -- --leyline-http-url http://localhost:51001 --leyline-ws-url ws://loc
   - One found by itself (at the start and every 24 h, release builds only) is offered unless that exact version was dismissed, and only if no other check started since. A manual check always offers it. "Later" stores the version.
   - A check has 30 s. Accepting checks again: if another version came out meanwhile it's offered instead, and what any check from before accepting finds no longer counts. A download has no limit but 60 s without receiving anything.
   - The dialog needs the window open by the user (`code-visible`), not only up for a request, and gives way to any request. The installation waits in `Approvals::close` for every device that asks, until its approval is stored and its answer queued (`Approvals::pair`). From there to the end of the process, or to a failure, new ones are refused without asking the user. Restarting is automatic and keeps the arguments, `--nsh` too; on Windows the installer ends the process and opens the new version.
-  - `installation.rs` accepts nothing to replace but Conduit's own `.app` (its place in it, its identifier and its executable in `Info.plist`, and no symbolic link in its path). `updater/macos.rs` swaps that whole folder for the new app, and then deletes the old one with all it has. A build has no app of its own: three levels over `src-tauri/target/release/conduit`, where the `.app` would be, is `src-tauri`. It's asked before downloading, and again once the new app is unpacked, right before it takes the place of the old one. Looking for updates works anywhere. To try an installation, use an `.app` in a guest.
+  - `installation.rs` accepts nothing to replace but Conduit's own `.app` (its place in it, its identifier and its executable in `Info.plist`, and no symbolic link in its path). `updater/macos.rs` swaps that whole folder for the new app, and then deletes the old one with all it has. A build has no app of its own: three levels over `conduit/target/release/conduit`, where the `.app` would be, is the crate root `conduit/`. It's asked before downloading, and again once the new app is unpacked, right before it takes the place of the old one. Looking for updates works anywhere. To try an installation, use an `.app` in a guest.
   - macOS: the package must have one `.app` and nothing else, Conduit's, with a file in `Contents/MacOS` that can be executed and no link on the way to it. Links among its resources are fine.
   - macOS: the two apps are swapped in one step (`RENAME_SWAP`), or moved where the file system can't (`RENAME_EXCL`, as on HFS+), and never in another way: a plain rename or `mv` could replace what's there or put the app inside it. Where neither works there's no update. Which app is in place in the end decides whether it worked (`replace`), not what a step said. Without permission, and only with the old app still in place, it asks for an administrator with an AppleScript, on the main thread. That command does the same steps once it sees that both apps are the ones from before asking, and deletes nothing.
   - macOS, the old app: only `discard` deletes one, the new app or the old one with the new one in place, after giving it a name that nothing else uses and seeing that it's still the same. Everything else in the working directory is only deleted if it's empty, or if neither rename works there and the old app is seen in place: nothing has moved. If the old app can't go back it's kept next to its place, in the home folder or in that directory, and the error says where. The system empties its temporary directories after some days, so that last one isn't for ever. An app installed by another user may leave its old copy there too, since Conduit can't delete it.

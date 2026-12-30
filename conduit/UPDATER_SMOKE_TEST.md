@@ -13,7 +13,7 @@ How to check that Conduit finds, offers and installs an update, and opens again.
 
 ## With synthetic data
 
-Nothing here is published, signed or installed. In a guest, from `conduit/src-tauri/`:
+Nothing here is published, signed or installed. In a guest, from `conduit/`:
 
 ```bash
 cargo test --locked --features nsh-fixtures --test signed_packages

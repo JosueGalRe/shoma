@@ -9,14 +9,14 @@
 import { chmodSync, cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
-import config from '../conduit/src-tauri/app.json'
+import config from '../conduit/app.json'
 
 import { withImage, withVolume } from './release-conduit-packages-image.ts'
 import { run, version } from './release-conduit-packages-utils.ts'
 import { appName, packageNames } from './release-conduit-packages.ts'
 
 const { identifier, minimumMacos, name: productName } = config
-const conduit = join(import.meta.dir, '../conduit/src-tauri')
+const conduit = join(import.meta.dir, '../conduit')
 const icon = join(conduit, 'icons/icon.icns')
 
 /** The same modes whatever the umask is, and nothing else of the original files, such as their extended attributes */

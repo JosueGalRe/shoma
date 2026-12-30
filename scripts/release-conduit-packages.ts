@@ -23,7 +23,7 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import config from '../conduit/src-tauri/app.json'
+import config from '../conduit/app.json'
 
 import { readValue, withImage, withVolume } from './release-conduit-packages-image.ts'
 import { check, checkSame, checkValues, run, sha256, version, withDirectory } from './release-conduit-packages-utils.ts'
@@ -57,7 +57,7 @@ interface Handover {
   readonly target: string | undefined
 }
 
-const icon = join(import.meta.dir, '../conduit/src-tauri/icons/icon.icns')
+const icon = join(import.meta.dir, '../conduit/icons/icon.icns')
 
 /** `desktop::ICON`: without it neither the window nor the tray open */
 const windowsIcon = 32_512

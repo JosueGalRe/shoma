@@ -9,7 +9,7 @@ import { version } from './release-conduit-packages-utils.ts'
 import { checkLog, checkTemporary, compilerArgs, makeInstaller, withNsis } from './release-conduit-packages-windows.ts'
 
 /** Without its comments. Git gives it CRLF on Windows. */
-const source = readFileSync(join(import.meta.dir, '../conduit/src-tauri/nsis/installer.nsi'), 'utf8')
+const source = readFileSync(join(import.meta.dir, '../conduit/nsis/installer.nsi'), 'utf8')
   .replaceAll('\r', '')
   .replaceAll(/^\s*;.*\n/gm, '')
 
@@ -428,7 +428,7 @@ describe('installer.nsi', () => {
   })
 
   test('says how to quit Conduit with the words of its tray', () => {
-    const tray = readFileSync(join(import.meta.dir, '../conduit/src-tauri/src/tray.rs'), 'utf8')
+    const tray = readFileSync(join(import.meta.dir, '../conduit/src/tray.rs'), 'utf8')
     const [spanish, english] = [...tray.matchAll(/"tray\.quit"\) => "(?<text>\w+)"/g)].map(({ groups }) => {
       return groups?.text
     })

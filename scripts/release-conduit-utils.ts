@@ -206,7 +206,7 @@ export function insertChangelogEntry(changelog: string, entry: string): string {
 export function planVersionFileUpdates(nextVersion: string): FileUpdate[] {
   return [
     {
-      path: 'conduit/src-tauri/Cargo.toml',
+      path: 'conduit/Cargo.toml',
       update: replaceCargoPackageVersion(nextVersion),
     },
   ]
