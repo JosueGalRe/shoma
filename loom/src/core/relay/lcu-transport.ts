@@ -10,6 +10,7 @@ import { array, safeParse, unknown } from 'valibot'
 
 import { debugError, debugLog } from '../debug'
 
+import { createPendingWrites } from './pending-writes'
 import { type RelayClient, RelayClientDisconnectedError } from './relay-client'
 
 type RelayClientLike = Pick<RelayClient, 'isConnected' | 'onData' | 'onOpen' | 'onClose' | 'send'>
@@ -110,6 +111,7 @@ export class LcuTransport {
   readonly #client: RelayClientLike
   readonly #requestTimeoutMs: number
   readonly #pendingRequests = new Map<number, PendingRequest>()
+  readonly #writes = createPendingWrites()
   readonly #observers = new Map<string, ObserverEntry>()
   readonly #disconnectListeners = new Set<() => void>()
   readonly #reconnectListeners = new Set<() => void>()
@@ -153,6 +155,10 @@ export class LcuTransport {
     this.#rejectPending(new LcuTransportError('LCU request cancelled.'))
   }
 
+  get hasPendingWrites(): boolean {
+    return this.#writes.count() > 0
+  }
+
   onDisconnect(listener: () => void): Unsubscribe {
     this.#disconnectListeners.add(listener)
 
@@ -194,7 +200,7 @@ export class LcuTransport {
     this.#requestId += 1
     debugLog('[Mimic] LCU request:', { body, id, method, path })
 
-    return new Promise<LcuResult<TContent>>((resolve, reject) => {
+    const request = new Promise<LcuResult<TContent>>((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.#pendingRequests.delete(id)
         debugError('[Mimic] LCU request timeout:', { id, path })
@@ -235,6 +241,8 @@ export class LcuTransport {
         reject(error instanceof Error ? error : new LcuTransportError('Failed to send LCU request.'))
       })
     })
+
+    return method === LcuHttpMethod.GET ? request : this.#writes.track(request)
   }
 
   // The client's updates, after what it has now, unless an update or a later read came first. Who takes over before that

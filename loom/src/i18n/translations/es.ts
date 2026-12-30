@@ -660,9 +660,14 @@ const es = {
   },
   update: {
     body: 'Hay una nueva versión disponible. Actualiza para obtener las últimas mejoras.',
+    failed: "No se pudo completar la actualización. Inténtalo de nuevo o abre Sho'ma más tarde.",
     later: 'Después',
+    loadError: 'Revisa tu conexión y vuelve a cargar para obtener los últimos archivos.',
+    loadTitle: "No se pudo cargar parte de Sho'ma",
+    reload: 'Volver a cargar',
     title: 'Nueva versión disponible',
     updateNow: 'Actualizar ahora',
+    updating: 'Actualizando…',
   },
 } satisfies TranslationNode
 

@@ -664,9 +664,14 @@ const en = {
   },
   update: {
     body: 'A new version is available. Refresh to get the latest updates.',
+    failed: "The update didn't finish. Try again or reopen Sho'ma later.",
     later: 'Later',
+    loadError: 'Check your connection and reload to get the latest files.',
+    loadTitle: "Part of Sho'ma couldn't load",
+    reload: 'Reload',
     title: 'New Version Available',
     updateNow: 'Update Now',
+    updating: 'Updating…',
   },
 } satisfies TranslationNode
 

@@ -1,14 +1,29 @@
+import { Show } from 'solid-js'
+
+import { Button } from '@shoma/ui/button'
 import { Loader } from '@shoma/ui/loader'
 import { attrs, create } from '@stylexjs/stylex'
 
 import { useTranslation } from '@/i18n'
 
-export function ScreenFallback() {
+interface ScreenFallbackProps {
+  retry?: () => void
+}
+
+export function ScreenFallback(props: ScreenFallbackProps) {
   const { t } = useTranslation()
 
   return (
     <main {...attrs(styles.loading)}>
-      <Loader aria-label={t('common.loading')} />
+      <Show fallback={<Loader aria-label={t('common.loading')} />} when={props.retry}>
+        <Button
+          onClick={() => {
+            props.retry?.()
+          }}
+        >
+          {t('common.retry')}
+        </Button>
+      </Show>
     </main>
   )
 }

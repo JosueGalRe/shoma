@@ -1,4 +1,4 @@
-import { createEffect, createMemo, lazy, Loading, Match, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, Errored, lazy, Loading, Match, Show, Switch } from 'solid-js'
 
 import { AppShell } from '@/components/layout'
 import { ScreenFallback } from '@/components/screen-fallback'
@@ -6,6 +6,7 @@ import { UpdatePrompt } from '@/components/update-prompt'
 import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
 import { isConnectedScreen, useNavigationStore } from '@/core/navigation'
 import { usePwaUpdate } from '@/core/pwa/use-pwa-update'
+import { useUpdateSafety } from '@/core/pwa/use-update-safety'
 import { useRelayStore } from '@/core/state/relay-store'
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
 import { useGlobalSessionReconnect } from '@/lib/reconnect-utils'
@@ -63,7 +64,7 @@ export function App() {
   useGlobalSessionReconnect()
   useLcuCacheClear()
 
-  const { dismiss, needsRefresh, update } = usePwaUpdate()
+  const pwa = usePwaUpdate(useUpdateSafety())
   const navigation = useNavigationStore()
   const relay = useRelayStore()
   const docked = useSocialDocked()
@@ -80,8 +81,7 @@ export function App() {
       return
     }
 
-    void ConnectedShell.preload()
-    void LobbyScreen.preload()
+    void Promise.all([ConnectedShell.preload(), LobbyScreen.preload()]).catch(pwa.preloadFailed)
   })
 
   // Once connected, warm sibling connected screens so ViewTransitions and screen swaps resolve without waiting
@@ -90,45 +90,64 @@ export function App() {
       return
     }
 
-    void CreateLobbyScreen.preload()
-    void SelectPositionScreen.preload()
-    void QuickPlayScreen.preload()
-    void ChampSelectScreen.preload()
+    void Promise.all([
+      CreateLobbyScreen.preload(),
+      SelectPositionScreen.preload(),
+      QuickPlayScreen.preload(),
+      ChampSelectScreen.preload(),
+    ]).catch(pwa.preloadFailed)
   })
 
   return (
     <AppShell wide={isConnected() && docked()}>
-      <Loading fallback={<ScreenFallback />} on={isConnected()}>
-        <Show fallback={<ConnectScreen />} when={isConnected()}>
-          <ConnectedShell>
-            <Loading fallback={<ScreenFallback />} on={navigation.screen.screen}>
-              <Switch fallback={<LobbyScreen />}>
-                <Match when={navigation.screen.screen === 'lobby'}>
-                  <LobbyScreen />
-                </Match>
+      <Errored
+        fallback={(error, reset) => {
+          if (!pwa.isPreloadError(error())) {
+            throw error()
+          }
 
-                <Match when={navigation.screen.screen === 'create-lobby'}>
-                  <CreateLobbyScreen />
-                </Match>
+          return <ScreenFallback retry={reset} />
+        }}
+      >
+        <Loading fallback={<ScreenFallback />} on={isConnected()}>
+          <Show fallback={<ConnectScreen />} when={isConnected()}>
+            <ConnectedShell>
+              <Loading fallback={<ScreenFallback />} on={navigation.screen.screen}>
+                <Switch fallback={<LobbyScreen />}>
+                  <Match when={navigation.screen.screen === 'lobby'}>
+                    <LobbyScreen />
+                  </Match>
 
-                <Match when={navigation.screen.screen === 'select-position'}>
-                  <SelectPositionScreen />
-                </Match>
+                  <Match when={navigation.screen.screen === 'create-lobby'}>
+                    <CreateLobbyScreen />
+                  </Match>
 
-                <Match when={navigation.screen.screen === 'quick-play'}>
-                  <QuickPlayScreen />
-                </Match>
+                  <Match when={navigation.screen.screen === 'select-position'}>
+                    <SelectPositionScreen />
+                  </Match>
 
-                <Match when={navigation.screen.screen === 'champ-select'}>
-                  <ChampSelectScreen />
-                </Match>
-              </Switch>
-            </Loading>
-          </ConnectedShell>
-        </Show>
-      </Loading>
+                  <Match when={navigation.screen.screen === 'quick-play'}>
+                    <QuickPlayScreen />
+                  </Match>
 
-      <UpdatePrompt open={needsRefresh()} onDismiss={dismiss} onUpdate={update} />
+                  <Match when={navigation.screen.screen === 'champ-select'}>
+                    <ChampSelectScreen />
+                  </Match>
+                </Switch>
+              </Loading>
+            </ConnectedShell>
+          </Show>
+        </Loading>
+      </Errored>
+
+      <UpdatePrompt
+        failed={pwa.failed()}
+        loadError={pwa.loadError()}
+        open={pwa.needsRefresh()}
+        updating={pwa.updating()}
+        onDismiss={pwa.dismiss}
+        onUpdate={pwa.update}
+      />
     </AppShell>
   )
 }
