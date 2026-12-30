@@ -115,14 +115,6 @@ export const lintConfig: UserConfig['lint'] = {
       },
     },
     {
-      // Legacy kit, which nothing uses since conduit is native; its bottom sheet predates these rules
-      files: ['packages/design-system/src/**/*.{ts,tsx}'],
-      rules: {
-        'react/exhaustive-effect-dependencies': 'off',
-        'react/set-state-in-effect': 'off',
-      },
-    },
-    {
       files: [
         'scripts/**/*',
         '**/tests/**/*',

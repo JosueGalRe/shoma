@@ -13,7 +13,7 @@
     "./*": "./src/components/*.tsx"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsrs --noEmit --fast -p tsconfig.json"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -24,7 +24,7 @@
     "@types/react": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "typescript": "catalog:"
+    "tsrs": "catalog:"
   },
   "peerDependencies": {
     "react": "catalog:",

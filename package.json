@@ -28,17 +28,16 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@effect/tsgo": "0.78.0",
+    "@effect/tsgo": "0.81.1",
     "@stylexjs/eslint-plugin": "catalog:",
-    "@stylistic/eslint-plugin": "^6.1.0",
+    "@stylistic/eslint-plugin": "^6.1.2",
     "@tanstack/eslint-plugin-router": "^1.163.0",
     "@types/bun": "catalog:",
     "effect": "catalog:",
     "effect-solutions": "^0.5.3",
     "eslint-plugin-perfectionist": "^5.14.0",
-    "playwright": "^1.66.0",
-    "shadcn": "catalog:",
-    "typescript": "catalog:",
+    "playwright": "^1.66.1",
+    "tsrs": "catalog:",
     "vite-plus": "catalog:"
   },
   "engines": {
