@@ -165,7 +165,6 @@ pnpm --filter @shoma/conduit test       # cargo test; on Windows it opens window
 
 ## NOTES
 
-- Root README is stale: it references the old monorepo layout.
 - `packages/protocol-contract` exports TS source directly (`main`/`types` → `./src/index.ts`).
 - StyleX: loom compiles it with `@stylexjs/unplugin`, first in the Vite plugin list (before `@solidjs/vite-plugin`). Import with names (`import { attrs, create } from '@stylexjs/stylex'`); `import/no-namespace` stays on. Use `attrs(...)` (not `props(...)`) in Solid JSX so StyleX emits `class` rather than `className`. Dynamic styles must be `(x) => ({ ... })` (a block body fails the build), so `arrow-body-style` is off in `packages/ui` and `*-styles.ts`. The `stylex/*` lint rules come from `@stylexjs/eslint-plugin`.
 - `packages/ui` also exports TS source; each app compiles it with its own StyleX + Solid plugins. Style components against the semantic `color` vars, not `palette`. StyleX only accepts `defineVars`/`defineConsts` as named exports of `.stylex.ts` files, so import tokens as `@shoma/ui/tokens/<name>.stylex`.

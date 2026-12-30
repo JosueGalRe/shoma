@@ -1,6 +1,6 @@
 # Loom
 
-Loom is the next-generation mobile web user interface for Sho'ma. It provides a responsive, mobile-first experience for managing your League of Legends client remotely, covering everything from the lobby to the end of champ select.
+Loom is Sho'ma's mobile web app. It lets you control the League of Legends client from the lobby through champ select.
 
 ## Technology Stack
 
@@ -20,28 +20,32 @@ Loom is the next-generation mobile web user interface for Sho'ma. It provides a 
 - `src/core/` — Cross-cutting runtime logic (relay, LCU parsers, navigation, query adapter, stores)
 - `src/screens/` — Lazy screen entrypoints and the connected shell
 - `src/lib/` — Shared utilities and helper functions
-- `src/constants/` — Static constants and configuration values
+- `src/sim/` — Simulated League client for local development
+- `src/ui-kit/` — Component catalog for `@shoma/ui`
 
 ## Development Commands
 
 Run these commands from the `loom/` directory:
 
-- `pnpm dev` — Start the development server
+- `pnpm dev --host localhost --port 5176 --strictPort` — Start the dev server at the URL Conduit expects
 - `pnpm build` — Create a production build
-- `pnpm typecheck` — Run TypeScript type checking
+- `pnpm typecheck` — Check app and test types with `tsrs`
 - `pnpm lint` — Lint the source code
-- `pnpm test` — Run unit and integration tests
+- `pnpm test` — Run Vitest unit and integration tests
 - `pnpm fmt` — Check code formatting
+
+Open [the simulator](http://localhost:5176/?sim) to work without the relay or [the UI catalog](http://localhost:5176/ui-kit.html) to inspect components. See [simulator setup](../README.md#simulate-a-league-client) for game data.
 
 ## Testing Conventions
 
-- **Suffix:** Use the `-test.ts` (or `-test.tsx`) suffix for test files.
+- **Suffix:** Use `-test.ts` or `-test.tsx` for Vitest and `*.pw.ts` for Playwright browser tests in `tests/e2e/`.
 - **Colocation:** Pure libraries and utilities should have tests colocated with the source.
 - **Broader Tests:** Use `tests/unit/` and `tests/integration/` for tests that span multiple modules or require complex setup.
 
 ## Documentation
 
 - [Architecture Details](./context.md) — Deep dive into Loom's design and patterns.
+- [Test layout](./tests/README.md) — Where to put unit, integration and browser tests.
 - [Agent Rules](./AGENTS.md) — Guidelines and context for AI agents working on this package.
 
 For information about the overall Sho'ma project, see the [root README](../README.md).

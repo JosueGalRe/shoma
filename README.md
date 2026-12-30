@@ -1,72 +1,99 @@
 # :satellite: Sho'ma
 
-The new League client. Except it's on your phone.
+The League client. Except it's on your phone.
 
-Sho'ma is a spiritual successor to [Mimic](https://github.com/molenzwiebel/Mimic) — a complete reimagining of the remote League of Legends client experience. While the original Mimic pioneered the concept, Sho'ma is built on entirely different foundations: every line of code, every architectural decision, and every technology choice has been rethought from the ground up to create a faster, more secure, and more reliable experience. It allows you to go through the game setup flow (from lobby until the end of champ select) from the safety of your toilet seat.
+Sho'ma lets you control the League of Legends client from the lobby through champ select. Queue up, accept the match and lock in your champion from the safety of your toilet seat. You'll still need to get back to your desk for the game.
 
-This repository contains the source code for Sho'ma. [Looking for the page with features and downloads instead?](https://shoma.lol)
+[Open Loom](https://app.shoma.lol) · [Sho'ma website](https://shoma.lol)
 
-## Developing Sho'ma
+## How it works
 
-Sho'ma is composed of three different components: **Loom**, **Conduit** and **Leyline**. Please read the appropriate READMEs in the subdirectories for information on how to develop for the platform.
+```text
+Phone              Relay              Your computer
+Loom  <----------> Leyline <--------> Conduit <----> League client
+      /mobile              /conduit           local LCU API
+```
 
-- [**Loom**](/loom) is the mobile-first web user interface. Built with SolidJS 2, StyleX, and `@shoma/ui` (Kobalte 2). Follows a domain-driven feature structure.
+- **Loom** runs in your browser. Scan Conduit's QR code or enter its six-digit code, then approve the new device on your computer.
+- **Leyline** registers Conduit and connects the two WebSockets. It routes messages using session metadata.
+- **Conduit** sends your actions to the local League Client Update (LCU) API and returns responses and live events to Loom.
 
-- [**Conduit**](/conduit) is the cross-platform desktop bridge. A native Rust app (NSH and Tao), it connects to the League Client (LCU) and securely relays traffic to your phone. Uses a modular Rust backend in `src-tauri/src/`.
+Loom and Conduit encrypt game data end to end. Leyline never sees your picks, chat or other game data in plaintext. See the [security policy](docs/security.md) for dependency advisories.
 
-- [**Leyline**](/leyline) is the relay + registration backend. Built with Elysia, Bun, and Effect-TS, it brokers encrypted connections between Loom and Conduit without ever inspecting plaintext game data. Organized into a `src/core/` layout.
+## Repository layout
 
-### Quick start
+| Directory                                                    | What's inside                                                              |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| [`loom/`](loom/README.md)                                    | Mobile web app built with SolidJS 2, StyleX and `@shoma/ui`                |
+| [`conduit/`](conduit/README.md)                              | Native Rust desktop bridge for Windows and macOS, with NSH and Tao         |
+| [`leyline/`](leyline/README.md)                              | HTTP registration and WebSocket relay built with Elysia, Bun and Effect-TS |
+| [`packages/ui/`](packages/ui/)                               | Shared components, fonts and design tokens built with Kobalte 2 and StyleX |
+| [`packages/protocol-contract/`](packages/protocol-contract/) | Shared TypeScript types, schemas and protocol opcodes                      |
+
+[`legacy/`](legacy/) holds the archived v1 implementations outside the pnpm workspace. See [AGENTS.md](AGENTS.md) for repository conventions.
+
+## Quick start
+
+Install Node.js, `pnpm@12.29.0` and Bun. For Conduit, add stable Rust with Cargo and the [platform build tools](conduit/README.md#building-packages).
+
+From the repository root:
 
 ```bash
-# Install dependencies
 pnpm install
-
-# Run everything in parallel
-pnpm run dev:loom    # mobile UI on :5176
-pnpm run dev:leyline # relay server on :51001
-pnpm run dev:conduit # desktop bridge UI
+pnpm run dev:loom --host localhost --port 5176 --strictPort
 ```
 
-### Other useful commands
+Open [Loom](http://localhost:5176) or browse the [UI catalog](http://localhost:5176/ui-kit.html) to try `@shoma/ui` components in isolation.
+
+### Simulate a League client
+
+Open [Loom with `?sim`](http://localhost:5176/?sim) to pair automatically without Conduit or Leyline. Use the **SIM** panel to trigger a ready check or jump to champ select.
+
+For real game data, run this from the repository root with SSH access to a Windows PC running the League client:
 
 ```bash
-pnpm run build          # build all workspaces
-pnpm run test           # run tests across all workspaces (Vitest)
-pnpm run lint           # lint all source code (Oxlint)
-pnpm run fmt            # format with oxfmt
-pnpm run typecheck      # TypeScript type check
+pnpm run sim:capture -- user@host
 ```
 
-## Structural Conventions
+Keep `loom/.sim/captures.json` and the dev server private. The gitignored capture contains account names, friends and chats. Without a capture, requests for missing game data return 404.
 
-Sho'ma follows a strict monorepo structure to ensure maintainability:
+### Connect to a real client
 
-- **Domain-Driven Features:** UI logic in `loom` is grouped by feature (e.g., `features/lobby`, `features/champ-select`) rather than technical type.
-- **Core Separation:** Backend logic in `leyline` is isolated in `src/core/` to separate infrastructure from business logic.
-- **Protocol First:** Shared types and constants live in `packages/protocol-contract` and are the source of truth for all communication.
-- **Design System:** Shared UI primitives live in `packages/ui` and are consumed by `loom`.
+Open [`?sim=0`](http://localhost:5176/?sim=0) to turn off the simulator if you've used it. The setting persists across reloads.
 
-### Agent commands
+Set `LEYLINE_JWT_SECRET` to a random secret in `leyline/.env` (see [Leyline setup](leyline/README.md)). For development, run Conduit and its full test suite in an isolated VM. The app uses the current user's stored data.
 
-> 🤖 These commands are for AI agents working on the codebase.
+With Loom running, start each command in a separate terminal from the repository root:
 
 ```bash
-# Update agent knowledge base after structural changes
-pnpm run agents:update  # regenerates AGENTS.md files from source
+pnpm run dev:leyline # HTTP and WebSockets on port 51001 by default
+pnpm run dev:conduit # on the computer running League
 ```
+
+The local URLs assume all three processes run on the same machine. Loom and Conduit must use the same relay. For overrides and pairing from a phone, see [Conduit's pairing guide](conduit/README.md#local-pairing).
+
+## Development commands
+
+| From the repository root | What it runs                                                                                       |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| `pnpm run build`         | Build scripts for Loom, Conduit, Leyline and `@shoma/protocol-contract`                            |
+| `pnpm run test`          | Vitest for Loom and `@shoma/ui`, Bun for Leyline and `@shoma/protocol-contract`, Cargo for Conduit |
+| `pnpm run lint`          | Oxlint on Loom, Leyline and `packages/`, with zero warnings allowed                                |
+| `pnpm run fmt`           | Oxfmt checks for Loom, Conduit and `packages/`; rewrites Leyline source and tests                  |
+| `pnpm run fmt:check`     | Check formatting without writing files                                                             |
+| `pnpm run typecheck`     | `tsrs` for Loom and Leyline, `cargo check` for Conduit                                             |
 
 ## Acknowledgments
 
-- **Thijs Molendijk** ([@molenzwiebel](https://github.com/molenzwiebel)) — for creating the original [Mimic](https://github.com/molenzwiebel/Mimic) project that proved remote League client control was possible, and whose architectural ideas continue to inspire Sho'ma's design.
-- **Querijn Heijmans** ([@Querijn](https://github.com/Querijn)) — for the invaluable [League Client API documentation](https://github.com/Querijn/LeagueClientUxModels) and reverse-engineering work that made LCU integration feasible for the entire ecosystem.
-- **AlsoSylv** ([@AlsoSylv](https://github.com/AlsoSylv)) — for [Irelia](https://github.com/AlsoSylv/Irelia), the Rust LCU client wrapper that powers Conduit's desktop bridge.
-- **dysolix** ([@dysolix](https://github.com/dysolix)) — for [Hasagi](https://github.com/dysolix/hasagi-core) and [`@hasagi/types`](https://github.com/dysolix/hasagi-types), which provide the auto-generated TypeScript types and client bindings for the LCU API.
-- **WJZ-P** ([@WJZ-P](https://github.com/WJZ-P)) — for [Sona](https://github.com/WJZ-P/sona); we integrated and adapted several of its patterns including the asset resolver, fuzzy search, LCU normalizers, and deduped-query store pattern.
-- **CommunityDragon** ([@CommunityDragon](https://github.com/communitydragon)) — for maintaining the community-driven [CDTB](https://github.com/communitydragon/CDTB) and [CDN services](https://communitydragon.org), which provide essential League of Legends static data and assets used throughout the ecosystem.
-- **Riot Games** — for the League Client Update (LCU) API that powers this entire ecosystem of third-party tools.
-- All open-source maintainers behind SolidJS, Kobalte, StyleX, Vite+, TanStack, NSH, Elysia, Effect-TS, Bun, and Vitest — this project stands on the shoulders of giants.
+- **Thijs Molendijk** ([@molenzwiebel](https://github.com/molenzwiebel)) — for creating [Mimic](https://github.com/molenzwiebel/Mimic), Sho'ma's spiritual predecessor and the inspiration for its architecture.
+- **Querijn Heijmans** ([@Querijn](https://github.com/Querijn)) — for documenting and reverse-engineering the League client and sharing the [LCU starter kit](https://github.com/Querijn/lcu-starter-kit).
+- **AlsoSylv** ([@AlsoSylv](https://github.com/AlsoSylv)) — for [Irelia](https://github.com/AlsoSylv/Irelia), a Rust client for the LCU API.
+- **dysolix** ([@dysolix](https://github.com/dysolix)) — for [Hasagi](https://github.com/dysolix/hasagi-core) and [`@hasagi/types`](https://github.com/dysolix/hasagi-types), the LCU client bindings and generated TypeScript types.
+- **WJZ-P** ([@WJZ-P](https://github.com/WJZ-P)) — for [Sona](https://github.com/WJZ-P/sona), whose asset resolution, fuzzy search, LCU normalization and query deduplication patterns we adapted.
+- **CommunityDragon** ([@CommunityDragon](https://github.com/CommunityDragon)) — for [CDTB](https://github.com/CommunityDragon/CDTB) and the [CDN](https://raw.communitydragon.org/) that serves League data and artwork.
+- **Riot Games** — for League of Legends and the LCU API.
+- The open-source maintainers behind SolidJS, Kobalte, StyleX, Vite+, TanStack, NSH, Tao, Elysia, Effect-TS, Bun and Vitest.
 
 ## License
 
-Sho'ma and all of its components are released under the [MIT](https://github.com/JosueGalRe/shoma/blob/master/LICENSE) license. Feel free to browse through the code as you like, and if you end up making any improvements or changes, please do not hesitate to make a pull request. :)
+Sho'ma is released under the [MIT License](LICENSE). Pull requests welcome. :)
