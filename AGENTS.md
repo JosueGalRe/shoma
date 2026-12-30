@@ -6,12 +6,13 @@
 
 ## OVERVIEW
 
-Sho'ma is a remote-control platform for the League of Legends client. This monorepo contains active next-gen packages (`loom`, `leyline`, `conduit`) alongside legacy copies (`legacy/web`, `legacy/rift`, `legacy/conduit`) plus shared packages (`protocol-contract`, `ui`).
+Sho'ma is a remote-control platform for the League of Legends client. This monorepo contains active packages (`landing`, `loom`, `leyline`, `conduit`) alongside legacy copies (`legacy/web`, `legacy/rift`, `legacy/conduit`) plus shared packages (`protocol-contract`, `ui`).
 
 ## STRUCTURE
 
 ```
 .
+├── landing/             # @shoma/landing — public site at https://shoma.lol
 ├── loom/                # Next-gen mobile web UI (SolidJS 2 + Vite+ + StyleX)
 ├── leyline/             # Next-gen relay server (Elysia + Bun + Effect-TS)
 ├── conduit/             # Next-gen desktop bridge (native Rust: NSH + Tao)
@@ -29,6 +30,7 @@ Sho'ma is a remote-control platform for the League of Legends client. This monor
 
 | Task                     | Location                          | Notes                                                |
 | ------------------------ | --------------------------------- | ---------------------------------------------------- |
+| Public site              | `landing/src/`                    | Preview layout: `landing/DESIGN.md`                  |
 | Mobile UI (current)      | `loom/src/`                       | SolidJS 2, internal navigation state machine, StyleX |
 | Mobile UI (legacy)       | `legacy/web/src/`                 | Vue 2 + Stylus, still functional                     |
 | Relay server (current)   | `leyline/src/`                    | Elysia, Bun native test runner                       |
@@ -53,7 +55,7 @@ This repo uses `vite-plus` (aliased as `vp`), a unified toolchain that wraps Vit
 - `vp lint` — run oxlint
 - `vp fmt` — run oxfmt (or `vp fmt --check`)
 
-Loom uses the full toolchain. Leyline uses the root `vp lint` and `vp fmt` configs and runs on Bun. Conduit uses `vp fmt` for JSON and Markdown.
+Landing and Loom use the full toolchain. Leyline uses the root `vp lint` and `vp fmt` configs and runs on Bun. Conduit uses `vp fmt` for JSON and Markdown.
 
 ### Package Manager
 
@@ -84,6 +86,7 @@ Loom uses the full toolchain. Leyline uses the root `vp lint` and `vp fmt` confi
 
 ```bash
 # Dev
+pnpm run dev:landing # :5177
 pnpm run dev:loom    # :5176
 pnpm run dev:leyline # :51001
 pnpm run dev:conduit # cargo run

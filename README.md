@@ -24,6 +24,7 @@ Loom and Conduit encrypt game data end to end. Leyline never sees your picks, ch
 
 | Directory                                                    | What's inside                                                              |
 | ------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| [`landing/`](landing/README.md)                              | Public site at [shoma.lol](https://shoma.lol) (`@shoma/landing`)           |
 | [`loom/`](loom/README.md)                                    | Mobile web app built with SolidJS 2, StyleX and `@shoma/ui`                |
 | [`conduit/`](conduit/README.md)                              | Native Rust desktop bridge for Windows and macOS, with NSH and Tao         |
 | [`leyline/`](leyline/README.md)                              | HTTP registration and WebSocket relay built with Elysia, Bun and Effect-TS |
@@ -44,6 +45,8 @@ pnpm run dev:loom --host localhost --port 5176 --strictPort
 ```
 
 Open [Loom](http://localhost:5176) or browse the [UI catalog](http://localhost:5176/ui-kit.html) to try `@shoma/ui` components in isolation.
+
+For the [landing page](http://localhost:5177), run `pnpm run dev:landing`. Its previews work without the League client.
 
 ### Simulate a League client
 
@@ -74,14 +77,14 @@ The local URLs assume all three processes run on the same machine. Loom and Cond
 
 ## Development commands
 
-| From the repository root | What it runs                                                                                       |
-| ------------------------ | -------------------------------------------------------------------------------------------------- |
-| `pnpm run build`         | Build scripts for Loom, Conduit, Leyline and `@shoma/protocol-contract`                            |
-| `pnpm run test`          | Vitest for Loom and `@shoma/ui`, Bun for Leyline and `@shoma/protocol-contract`, Cargo for Conduit |
-| `pnpm run lint`          | Oxlint on Loom, Leyline and `packages/`, with zero warnings allowed                                |
-| `pnpm run fmt`           | Oxfmt checks for Loom, Conduit and `packages/`; rewrites Leyline source and tests                  |
-| `pnpm run fmt:check`     | Check formatting without writing files                                                             |
-| `pnpm run typecheck`     | `tsrs` for Loom and Leyline, `cargo check` for Conduit                                             |
+| From the repository root | What it runs                                                                                                |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `pnpm run build`         | Build scripts for landing, Loom, Conduit, Leyline and `@shoma/protocol-contract`                            |
+| `pnpm run test`          | Vitest for landing, Loom and `@shoma/ui`, Bun for Leyline and `@shoma/protocol-contract`, Cargo for Conduit |
+| `pnpm run lint`          | Oxlint on landing, Loom, Leyline and `packages/`, with zero warnings allowed                                |
+| `pnpm run fmt`           | Oxfmt checks for landing, Loom, Conduit and `packages/`; rewrites Leyline source and tests                  |
+| `pnpm run fmt:check`     | Check formatting without writing files                                                                      |
+| `pnpm run typecheck`     | `tsrs` for landing, Loom and Leyline, `cargo check` for Conduit                                             |
 
 ## Acknowledgments
 
