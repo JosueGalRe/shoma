@@ -37,10 +37,10 @@ import { useCreateLobbyModes } from '@/features/lobby/hooks/use-create-lobby-mod
 import { parseCurrentSummonerPayload, readQueryData } from '@/features/lobby/hooks/use-lobby-support'
 import { useTranslation } from '@/i18n'
 
-import { CategoryStep } from './-components/category-step'
-import { CustomStep } from './-components/custom-step'
-import { ModeStep } from './-components/mode-step'
-import { OptionStep } from './-components/option-step'
+import { CategoryStep } from './components/category-step'
+import { CustomStep } from './components/custom-step'
+import { ModeStep } from './components/mode-step'
+import { OptionStep } from './components/option-step'
 
 import type { CreateLobbyCategory, CreateLobbyOption, CustomGameForm } from '@/features/lobby/create-lobby-types'
 
@@ -52,7 +52,7 @@ const STEP_TITLES = {
 
 // Figma "Create Lobby": category, then mode (PvP and custom only, the others are one mode each), then the queue.
 // A custom game picks its queue as the game type of the Create Custom form
-export function CreateLobbyRouteComponent() {
+export function CreateLobbyScreen() {
   const { t } = useTranslation()
   const navigation = useNavigationStore()
   const footRef = screenFoot()

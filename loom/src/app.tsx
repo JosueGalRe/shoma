@@ -1,7 +1,7 @@
 import { createEffect, createMemo, lazy, Loading, Match, Show, Switch } from 'solid-js'
 
 import { AppShell } from '@/components/layout'
-import { RouteFallback } from '@/components/route-fallback'
+import { ScreenFallback } from '@/components/screen-fallback'
 import { UpdatePrompt } from '@/components/update-prompt'
 import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
 import { isConnectedScreen, useNavigationStore } from '@/core/navigation'
@@ -16,41 +16,47 @@ const ConnectScreenRoute = lazy(async () => {
   return { default: mod.IndexRouteComponent }
 })
 
-const ConnectedShell = lazy(async () => {
-  const mod = await import('@/routes/connected/-route-component')
+const ConnectedShell = lazy(
+  () => {
+    return import('@/screens/connected/connected-shell')
+  },
+  { export: 'ConnectedShell' },
+)
 
-  return { default: mod.ConnectedRouteComponent }
-})
+const LobbyScreen = lazy(
+  () => {
+    return import('@/screens/lobby/lobby-screen')
+  },
+  { export: 'LobbyScreen' },
+)
 
-const LobbyScreen = lazy(async () => {
-  const mod = await import('@/routes/connected/lobby/-route-component')
+const CreateLobbyScreen = lazy(
+  () => {
+    return import('@/screens/create-lobby/create-lobby-screen')
+  },
+  { export: 'CreateLobbyScreen' },
+)
 
-  return { default: mod.LobbyRouteComponent }
-})
+const SelectPositionScreen = lazy(
+  () => {
+    return import('@/screens/select-position/select-position-screen')
+  },
+  { export: 'SelectPositionScreen' },
+)
 
-const CreateLobbyScreen = lazy(async () => {
-  const mod = await import('@/routes/connected/create-lobby/-route-component')
+const QuickPlayScreen = lazy(
+  () => {
+    return import('@/screens/quick-play/quick-play-screen')
+  },
+  { export: 'QuickPlayScreen' },
+)
 
-  return { default: mod.CreateLobbyRouteComponent }
-})
-
-const SelectPositionScreen = lazy(async () => {
-  const mod = await import('@/routes/connected/select-position/-route-component')
-
-  return { default: mod.SelectPositionRouteComponent }
-})
-
-const QuickPlayScreen = lazy(async () => {
-  const mod = await import('@/routes/connected/quick-play/-route-component')
-
-  return { default: mod.QuickPlayRouteComponent }
-})
-
-const ChampSelectScreen = lazy(async () => {
-  const mod = await import('@/routes/connected/champ-select/-route-component')
-
-  return { default: mod.ChampSelectRouteComponent }
-})
+const ChampSelectScreen = lazy(
+  () => {
+    return import('@/screens/champ-select/champ-select-screen')
+  },
+  { export: 'ChampSelectScreen' },
+)
 
 export function App() {
   useGlobalSessionReconnect()
@@ -91,10 +97,10 @@ export function App() {
 
   return (
     <AppShell wide={isConnected() && docked()}>
-      <Loading fallback={<RouteFallback />} on={isConnected()}>
+      <Loading fallback={<ScreenFallback />} on={isConnected()}>
         <Show fallback={<ConnectScreenRoute />} when={isConnected()}>
           <ConnectedShell>
-            <Loading fallback={<RouteFallback />} on={navigation.screen.screen}>
+            <Loading fallback={<ScreenFallback />} on={navigation.screen.screen}>
               <Switch fallback={<LobbyScreen />}>
                 <Match when={navigation.screen.screen === 'lobby'}>
                   <LobbyScreen />

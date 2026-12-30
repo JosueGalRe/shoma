@@ -36,11 +36,11 @@ import { useStickyLobbyStore } from '@/features/lobby/lobby-store'
 import { ChatInviteButton } from '@/features/social/components/chat-invite-button'
 import { i18n } from '@/i18n'
 import { isRecord } from '@/lib/type-guards'
-import { PicksPanel } from '@/routes/connected/champ-select/-components/picks-panel'
-import { RunesPanel } from '@/routes/connected/champ-select/-components/runes-panel'
-import { LobbyRouteComponent } from '@/routes/connected/lobby/-route-component'
-import { QuickPlayRouteComponent } from '@/routes/connected/quick-play/-route-component'
-import { SelectPositionRouteComponent } from '@/routes/connected/select-position/-route-component'
+import { PicksPanel } from '@/screens/champ-select/components/picks-panel'
+import { RunesPanel } from '@/screens/champ-select/components/runes-panel'
+import { LobbyScreen } from '@/screens/lobby/lobby-screen'
+import { QuickPlayScreen } from '@/screens/quick-play/quick-play-screen'
+import { SelectPositionScreen } from '@/screens/select-position/select-position-screen'
 import { createMockLcuTransport, type MockLcuTransport } from '@/testing/lcu-mock'
 
 import { MockRelayClient } from '../helpers/mock-relay-client'
@@ -285,7 +285,7 @@ async function render(component: () => JSX.Element, url = '/connected/lobby'): P
 
   document.body.append(container)
 
-  function TestRouter() {
+  function TestNavigation() {
     const navigation = useNavigationStore()
 
     return (
@@ -304,7 +304,7 @@ async function render(component: () => JSX.Element, url = '/connected/lobby'): P
       <QueryClientProvider client={queryClient}>
         <RelayClientContext value={{ client: relayClient, state: relayState, transport: relayTransport }}>
           <ToastProvider closeLabel="Close">
-            <TestRouter />
+            <TestNavigation />
           </ToastProvider>
         </RelayClientContext>
       </QueryClientProvider>
@@ -323,13 +323,13 @@ async function openLobby(lobby: object, phase = 'Lobby'): Promise<void> {
     transport.mockQueueSearch({ isCurrentlyInQueue: true, searchState: 'Searching' })
   }
 
-  await render(LobbyRouteComponent)
+  await render(LobbyScreen)
 }
 
 // Opened from the lobby, which already has it
-async function openRoute(Route: () => JSX.Element, url: string): Promise<void> {
+async function openScreen(Screen: () => JSX.Element, url: string): Promise<void> {
   await render(() => {
-    // As the root route does
+    // As App does
     useLcuCacheClear()
 
     const activeTransport = useSharedLCUTransport()
@@ -339,7 +339,7 @@ async function openRoute(Route: () => JSX.Element, url: string): Promise<void> {
 
     return (
       <Show when={lobbyQuery.isSuccess}>
-        <Route />
+        <Screen />
       </Show>
     )
   }, url)
@@ -660,11 +660,11 @@ async function leaveAndReturnQuickPlay(): Promise<void> {
 async function openQuickPlayRunes(perks: string, pages: object[]): Promise<void> {
   transport.setState(LcuPaths.perks.pages, pages)
   transport.setState(LcuPaths.lobby.lobby, createQuickPlayOption(perks))
-  await openRoute(QuickPlayRouteComponent, '/connected/quick-play?option=0&part=rune&slot=first')
+  await openScreen(QuickPlayScreen, '/connected/quick-play?option=0&part=rune&slot=first')
 }
 
 async function openQuickPlayPicker(part: string): Promise<void> {
-  await openRoute(QuickPlayRouteComponent, `/connected/quick-play?option=0&part=${part}&slot=first`)
+  await openScreen(QuickPlayScreen, `/connected/quick-play?option=0&part=${part}&slot=first`)
 }
 
 async function openPageRecommender(): Promise<void> {
@@ -3970,7 +3970,7 @@ describe("Swift Play's runes", () => {
       ])
 
       transport.setState(LcuPaths.lobby.lobby, createQuickPlayOption(''))
-      await openRoute(QuickPlayRouteComponent, '/connected/quick-play?option=0&part=champion&slot=first')
+      await openScreen(QuickPlayScreen, '/connected/quick-play?option=0&part=champion&slot=first')
       await pressOption('Annie')
 
       const release = hold(`GET ${LcuPaths.perks.quickPlaySelection(1, 'MIDDLE')}`)
@@ -4128,7 +4128,7 @@ describe('the champion grid', () => {
 
     const release = hold(`GET ${path}`)
 
-    await openRoute(QuickPlayRouteComponent, '/connected/quick-play?option=0&part=champion&slot=first')
+    await openScreen(QuickPlayScreen, '/connected/quick-play?option=0&part=champion&slot=first')
     await click(i18n.t('lobby.quickPlay.searchSuggestions'))
     await typeIntoField(readSheetSearchField(), 'vi')
 
@@ -4203,11 +4203,11 @@ describe('the controls the toasts stay over', () => {
   })
 
   test.each<[string, () => JSX.Element, object]>([
-    ['/connected/quick-play?option=0&part=rune&slot=first', QuickPlayRouteComponent, createSwiftLobby({})],
-    ['/connected/select-position?slot=first', SelectPositionRouteComponent, createLobby({ showPositionSelector: true })],
-  ])("are the picker's (%s)", async (url, Route, lobby) => {
+    ['/connected/quick-play?option=0&part=rune&slot=first', QuickPlayScreen, createSwiftLobby({})],
+    ['/connected/select-position?slot=first', SelectPositionScreen, createLobby({ showPositionSelector: true })],
+  ])("are the picker's (%s)", async (url, Screen, lobby) => {
     transport.setState(LcuPaths.lobby.lobby, lobby)
-    await openRoute(Route, url)
+    await openScreen(Screen, url)
     expect(findButton('Confirm')).toBeDefined()
     expect(readToastFoot()).toBe('80px')
   })
@@ -4462,7 +4462,7 @@ describe.each([
 
     transport.setState(LcuPaths.gameQueues.queues, CATALOG)
     transport.setState(LcuPaths.lobby.lobby, lobby)
-    await openRoute(QuickPlayRouteComponent, `/connected/quick-play?option=0&part=${part}&slot=first`)
+    await openScreen(QuickPlayScreen, `/connected/quick-play?option=0&part=${part}&slot=first`)
   }
 
   testPicker(
@@ -4650,7 +4650,7 @@ describe('a Swift Play save left on its way', () => {
     ])
 
     transport.setState(LcuPaths.lobby.lobby, createOptions())
-    await openRoute(QuickPlayRouteComponent, `/connected/quick-play?option=0&part=${part}&slot=first`)
+    await openScreen(QuickPlayScreen, `/connected/quick-play?option=0&part=${part}&slot=first`)
   }
 
   // Confirms a pick, and leaves for the lobby before it's answered
@@ -4808,7 +4808,7 @@ async function openPositionPicker(lobby: object = createDraftLobby()): Promise<v
   transport.setState(LcuPaths.gameQueues.queues, CATALOG)
   transport.setState(LcuPaths.lobby.lobby, lobby)
   transport.mockGameflowPhase('Lobby')
-  await openRoute(SelectPositionRouteComponent, '/connected/select-position?slot=first')
+  await openScreen(SelectPositionScreen, '/connected/select-position?slot=first')
   await pressOption('Top')
   await pressOption('Middle')
 }
@@ -5162,7 +5162,7 @@ describe('over the real transport, whose first read of what it observes comes la
       name: "a Swift Play option's position, in another lobby",
       open: async () => {
         transport.setState(LcuPaths.lobby.lobby, SWIFT_LOBBY)
-        await openRoute(QuickPlayRouteComponent, '/connected/quick-play?option=0&part=position&slot=first')
+        await openScreen(QuickPlayScreen, '/connected/quick-play?option=0&part=position&slot=first')
         await pressOption('Jungle')
       },
       path: LcuPaths.lobby.lobby,

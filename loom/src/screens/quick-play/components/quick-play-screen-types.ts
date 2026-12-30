@@ -4,7 +4,7 @@ import type { SummonerSpell } from '@/core/lcu/queries/summoner'
 import type { QuickPlaySlots } from '@/features/lobby/hooks/use-quick-play-slots'
 import type { RoleSlot } from '@/features/lobby/utils/compute-role-preferences'
 
-export interface QuickPlayScreenProps {
+export interface QuickPlayFrameProps {
   children: JSX.Element
   confirmDisabled: boolean
   hasError: boolean
@@ -27,7 +27,7 @@ export interface QuickPlaySkinGridProps {
   summonerId: number | null
 }
 
-export interface QuickPlaySpellPickerProps extends QuickPlayPickerProps {
+export interface QuickPlaySpellScreenProps extends QuickPlayPickerProps {
   // The key a pick lands on first: D, or F
   slot: RoleSlot
 }

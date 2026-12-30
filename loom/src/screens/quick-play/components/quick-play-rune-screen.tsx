@@ -24,7 +24,7 @@ import { findSlotPerkPage, hasPerkPage } from '@/features/lobby/utils/quick-play
 import { useTranslation } from '@/i18n'
 import { getChampionName, getPerkName } from '@/lib/asset-resolver'
 
-import { QuickPlayScreen } from './quick-play-screen'
+import { QuickPlayFrame } from './quick-play-frame'
 
 import type { QuickPlayPickerProps } from './quick-play-screen-types'
 import type { PerkPage } from '@/core/lcu/parsers/perks'
@@ -186,7 +186,7 @@ export function QuickPlayRuneScreen(props: QuickPlayPickerProps) {
   }
 
   return (
-    <QuickPlayScreen
+    <QuickPlayFrame
       confirmDisabled={!hasPick() || props.quickPlay.isPending}
       hasError={props.quickPlay.error !== null}
       title={t('lobby.quickPlay.selectRunes')}
@@ -280,7 +280,7 @@ export function QuickPlayRuneScreen(props: QuickPlayPickerProps) {
         }}
         onOpenChange={handleOpenChange}
       />
-    </QuickPlayScreen>
+    </QuickPlayFrame>
   )
 }
 

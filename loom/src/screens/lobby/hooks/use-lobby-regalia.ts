@@ -5,9 +5,9 @@ import { useQueries, useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
 
-import { getMemberRegalia } from '../-components/lobby-party-utils'
+import { getMemberRegalia } from '../components/lobby-party-utils'
 
-import type { LobbyMemberRegalia } from '../-components/lobby-screen-types'
+import type { LobbyMemberRegalia } from '../components/lobby-screen-types'
 import type { SummonerId } from '@/core/types/branded'
 import type { LobbyMember } from '@/features/lobby/lobby-store'
 

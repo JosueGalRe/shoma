@@ -12,7 +12,7 @@ import { ChampionGrid } from '@/features/champ-select/components/champion-grid'
 import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
 import { useTranslation } from '@/i18n'
 
-import { QuickPlayScreen } from './quick-play-screen'
+import { QuickPlayFrame } from './quick-play-frame'
 import { toOptionNumeral } from './quick-play-screen-utils'
 import { QuickPlaySkinGrid } from './quick-play-skin-grid'
 
@@ -87,7 +87,7 @@ export function QuickPlayChampionScreen(props: QuickPlayPickerProps) {
   }
 
   return (
-    <QuickPlayScreen
+    <QuickPlayFrame
       confirmDisabled={selection().championId <= 0 || props.quickPlay.isPending}
       hasError={props.quickPlay.error !== null}
       title={
@@ -149,7 +149,7 @@ export function QuickPlayChampionScreen(props: QuickPlayPickerProps) {
           />
         </TabsPanel>
       </Tabs>
-    </QuickPlayScreen>
+    </QuickPlayFrame>
   )
 }
 

@@ -3,7 +3,7 @@ import { attrs, create } from '@stylexjs/stylex'
 
 import { useTranslation } from '@/i18n'
 
-export function RouteFallback() {
+export function ScreenFallback() {
   const { t } = useTranslation()
 
   return (

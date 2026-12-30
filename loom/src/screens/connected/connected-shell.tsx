@@ -20,17 +20,17 @@ import { SocialScreen } from '@/features/social/components/social-screen'
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
 import { useTranslation } from '@/i18n'
 
-import { PanelSlot } from './-components/panel-slot'
-import { useDdragonPrefetch } from './-hooks/use-dd-prefetch'
-import { useSocialWait } from './-hooks/use-social-wait'
+import { PanelSlot } from './components/panel-slot'
+import { useDdragonPrefetch } from './hooks/use-dd-prefetch'
+import { useSocialWait } from './hooks/use-social-wait'
 
-export interface ConnectedRouteComponentProps {
+export interface ConnectedShellProps {
   children?: JSX.Element
 }
 
 // Each screen draws its own TopBar and background; this layout keeps only what runs across all of them, and in a wide
 // Window, Social's panel beside the screens, with what opens over the screens kept over their column
-export function ConnectedRouteComponent(props: ConnectedRouteComponentProps) {
+export function ConnectedShell(props: ConnectedShellProps) {
   const { t } = useTranslation()
   const docked = useSocialDocked()
   const [panel, setPanel] = createSignal<HTMLDivElement | null>(null, { ownedWrite: true })

@@ -11,10 +11,10 @@ import { TopBar } from '@/components/layout/top-bar'
 import { useNavigationStore } from '@/core/navigation'
 import { useTranslation } from '@/i18n'
 
-import type { QuickPlayScreenProps } from './quick-play-screen-types'
+import type { QuickPlayFrameProps } from './quick-play-screen-types'
 
 // The pickers' frame, as Figma draws them: title, the picker, and CONFIRM in the "Bottom Action"
-export function QuickPlayScreen(props: QuickPlayScreenProps) {
+export function QuickPlayFrame(props: QuickPlayFrameProps) {
   const { t } = useTranslation()
   const navigation = useNavigationStore()
   const footRef = screenFoot()

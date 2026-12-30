@@ -24,9 +24,9 @@ import { useSessionStore } from '@/core/state/session-store'
 import { initialUiStoreState, useUiStore } from '@/core/state/ui-store'
 import { useChampSelect } from '@/features/champ-select'
 import { i18n, useTranslation } from '@/i18n'
-import { ConnectedRouteComponent } from '@/routes/connected/-route-component'
-import { CreateLobbyRouteComponent } from '@/routes/connected/create-lobby/-route-component'
-import { LobbyMemberSheet } from '@/routes/connected/lobby/-components/lobby-member-sheet'
+import { ConnectedShell } from '@/screens/connected/connected-shell'
+import { CreateLobbyScreen } from '@/screens/create-lobby/create-lobby-screen'
+import { LobbyMemberSheet } from '@/screens/lobby/components/lobby-member-sheet'
 import { createMockLcuTransport, type MockLcuTransport } from '@/testing/lcu-mock'
 
 const AHRI = { availability: 'chat', gameName: 'Ahri', gameTag: 'LAN', id: 'ahri@pvp', puuid: 'ahri', summonerId: 1 }
@@ -282,21 +282,21 @@ function ConnectedTestHarness(props: { creates: boolean; party: boolean }) {
   const navigation = useNavigationStore()
 
   return (
-    <ConnectedRouteComponent>
+    <ConnectedShell>
       <Switch fallback={<main>{navigation.screen.screen}</main>}>
         <Match when={navigation.screen.screen === 'champ-select'}>
           <ChampSelectScreen />
         </Match>
 
         <Match when={props.creates && navigation.screen.screen === 'create-lobby'}>
-          <CreateLobbyRouteComponent />
+          <CreateLobbyScreen />
         </Match>
 
         <Match when={props.party && navigation.screen.screen === 'lobby'}>
           <PartyScreen />
         </Match>
       </Switch>
-    </ConnectedRouteComponent>
+    </ConnectedShell>
   )
 }
 
@@ -775,7 +775,7 @@ describe('received lobby invitations', () => {
     expectHidden()
   })
 
-  test.each(['GameStart', 'InProgress', 'Reconnect'])('ignores late invitations on the lobby route in %s', async (phase) => {
+  test.each(['GameStart', 'InProgress', 'Reconnect'])('ignores late invitations on the lobby screen in %s', async (phase) => {
     await openAt('/connected/lobby', { phase })
     await emit(path, [next])
     expect(readScreen()).toBe('lobby')

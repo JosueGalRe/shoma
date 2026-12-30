@@ -33,24 +33,24 @@ import { MULTITEAM_LOBBY_CONFIG } from '@/features/modes/multiteam-lobby'
 import { useQueue } from '@/features/queue'
 import { useTranslation } from '@/i18n'
 
-import { CustomLobby } from './-components/custom-lobby'
-import { DashboardScreen } from './-components/dashboard-screen'
-import { type LobbyFooterMessage, LobbyFooterMessages } from './-components/lobby-footer-messages'
-import { LobbyInviteSheet } from './-components/lobby-invite-sheet'
-import { LobbyKickModal } from './-components/lobby-kick-modal'
-import { LobbyMemberSheet } from './-components/lobby-member-sheet'
-import { LobbyParty } from './-components/lobby-party'
-import { LobbyQueueTimer } from './-components/lobby-queue-timer'
-import { LobbySubteams } from './-components/lobby-subteams'
-import { LobbyTitle } from './-components/lobby-title'
-import { MatchEndedScreen } from './-components/match-ended-screen'
-import { MatchStatusScreen } from './-components/match-status-screen'
-import { useLobbyRegalia } from './-hooks/use-lobby-regalia'
+import { CustomLobby } from './components/custom-lobby'
+import { DashboardScreen } from './components/dashboard-screen'
+import { type LobbyFooterMessage, LobbyFooterMessages } from './components/lobby-footer-messages'
+import { LobbyInviteSheet } from './components/lobby-invite-sheet'
+import { LobbyKickModal } from './components/lobby-kick-modal'
+import { LobbyMemberSheet } from './components/lobby-member-sheet'
+import { LobbyParty } from './components/lobby-party'
+import { LobbyQueueTimer } from './components/lobby-queue-timer'
+import { LobbySubteams } from './components/lobby-subteams'
+import { LobbyTitle } from './components/lobby-title'
+import { MatchEndedScreen } from './components/match-ended-screen'
+import { MatchStatusScreen } from './components/match-status-screen'
+import { useLobbyRegalia } from './hooks/use-lobby-regalia'
 
 import type { LobbyMember } from '@/features/lobby/lobby-store'
 
 // Figma lobby (Reclutamiento, Solo/Duo, Flex): the party over its map's art, and the search at the bottom
-export function LobbyRouteComponent() {
+export function LobbyScreen() {
   const { t } = useTranslation()
   const navigation = useNavigationStore()
   const lobbyState = useLobby()

@@ -24,7 +24,7 @@ import { RelayClientContext } from '@/core/relay/relay-client-context'
 import { useAccountStore } from '@/core/state/account-store'
 import { createInitialRelayStoreState, useRelayStore } from '@/core/state/relay-store'
 import { i18n } from '@/i18n'
-import { ChampSelectRouteComponent } from '@/routes/connected/champ-select/-route-component'
+import { ChampSelectScreen } from '@/screens/champ-select/champ-select-screen'
 import { SIM_COSMETICS, withSimCompanion } from '@/sim/sim-cosmetics'
 import { SimWorld } from '@/sim/sim-world'
 
@@ -214,7 +214,7 @@ function Screen() {
 
   return (
     <Show fallback={<main>Lobby</main>} when={nav.screen.screen === 'champ-select'}>
-      <ChampSelectRouteComponent />
+      <ChampSelectScreen />
     </Show>
   )
 }
@@ -3024,7 +3024,7 @@ describe('rune writes across session updates', () => {
     expect(writes).toEqual([expected[1]])
   })
 
-  test.each([true, false])('a held page PUT belongs to the route, leaving for lobby: %s', async (leave) => {
+  test.each([true, false])('a held page PUT belongs to the screen, leaving for lobby: %s', async (leave) => {
     const session = await openPage(true)
     const pending = Promise.withResolvers<void>()
     const key = `SEND PUT ${perks.page(2)}`

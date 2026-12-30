@@ -10,7 +10,7 @@ import { PositionOption } from '@/features/lobby/components/position-option'
 import { setSlotPosition } from '@/features/lobby/utils/quick-play-slots'
 import { useTranslation } from '@/i18n'
 
-import { QuickPlayScreen } from './quick-play-screen'
+import { QuickPlayFrame } from './quick-play-frame'
 
 import type { QuickPlayPickerProps } from './quick-play-screen-types'
 import type { LobbyRole } from '@/features/lobby/lobby-store'
@@ -49,7 +49,7 @@ export function QuickPlayPositionScreen(props: QuickPlayPickerProps) {
   }
 
   return (
-    <QuickPlayScreen
+    <QuickPlayFrame
       confirmDisabled={readRole(position()) === 'UNSELECTED' || props.quickPlay.isPending}
       hasError={props.quickPlay.error !== null}
       title={t('lobby.selectPosition')}
@@ -81,7 +81,7 @@ export function QuickPlayPositionScreen(props: QuickPlayPickerProps) {
           }}
         </For>
       </div>
-    </QuickPlayScreen>
+    </QuickPlayFrame>
   )
 }
 

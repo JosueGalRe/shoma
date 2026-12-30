@@ -13,6 +13,10 @@ export interface ChampSelectPanelProps {
   champSelect: UseChampSelectResult
 }
 
+export interface SpellsPanelProps extends ChampSelectPanelProps {
+  isChecking: boolean
+}
+
 // What's open in one closes in another (`useOpenIn`)
 interface ContextProps {
   contextId: number

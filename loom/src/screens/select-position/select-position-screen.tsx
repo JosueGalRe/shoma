@@ -49,7 +49,7 @@ function readRolesKey(lobby: LobbySession | null): string {
 
 // Figma "Select Position": the local player's primary and secondary positions, sent on confirm. A pick lands in the
 // Slot of the tile that opened the screen, as in the client, then moves on to the other slot while that one is empty
-export function SelectPositionRouteComponent() {
+export function SelectPositionScreen() {
   const { t } = useTranslation()
   const navigation = useNavigationStore()
   const footRef = screenFoot()

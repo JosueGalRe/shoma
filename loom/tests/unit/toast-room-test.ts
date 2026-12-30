@@ -14,7 +14,7 @@ interface Place {
 }
 
 const SAFE_AREA = 34
-const layout = readFileSync('src/routes/connected/-route-component.tsx', 'utf8')
+const layout = readFileSync('src/screens/connected/connected-shell.tsx', 'utf8')
 const bottoms = [...layout.matchAll(/(\w+): \{\s+bottom:\s+'(.+)',/g)]
 
 function findBottom(isDocked: boolean): string {

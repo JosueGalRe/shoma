@@ -12,11 +12,11 @@ import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
 import { useTranslation } from '@/i18n'
 import { resolveSpellIcon } from '@/lib/asset-resolver'
 
-import { QuickPlayScreen } from './quick-play-screen'
+import { QuickPlayFrame } from './quick-play-frame'
 import { assignSpell } from './quick-play-screen-utils'
 import { QuickPlaySpellOption } from './quick-play-spell-option'
 
-import type { QuickPlaySpellPickerProps } from './quick-play-screen-types'
+import type { QuickPlaySpellScreenProps } from './quick-play-screen-types'
 import type { SummonerSpell } from '@/core/lcu/queries/summoner'
 import type { RoleSlot } from '@/features/lobby/utils/compute-role-preferences'
 
@@ -25,7 +25,7 @@ const SLOT_INDEX = { first: 0, second: 1 } as const
 // Figma "Spells Selection", laid out as Select Position: the option's two summoner spells by key. A pick lands on the key
 // Whose spell opened the screen, then moves on to the other while that one is empty; the other key's spell swaps keys with
 // It. Spells above the player's level are locked, as the client locks them
-export function QuickPlaySpellScreen(props: QuickPlaySpellPickerProps) {
+export function QuickPlaySpellScreen(props: QuickPlaySpellScreenProps) {
   const { t } = useTranslation()
   const navigation = useNavigationStore()
   const transport = useSharedLCUTransport()
@@ -109,7 +109,7 @@ export function QuickPlaySpellScreen(props: QuickPlaySpellPickerProps) {
   })
 
   return (
-    <QuickPlayScreen
+    <QuickPlayFrame
       confirmDisabled={picked().includes(0) || props.quickPlay.isPending}
       hasError={props.quickPlay.error !== null}
       subtitle={t(slot() === 'first' ? 'lobby.quickPlay.spellD' : 'lobby.quickPlay.spellF')}
@@ -156,7 +156,7 @@ export function QuickPlaySpellScreen(props: QuickPlaySpellPickerProps) {
       </div>
 
       <InfoSheet body={infoBody()} open={isInfoOpen()} title={info()?.name ?? ''} onOpenChange={setIsInfoOpen} />
-    </QuickPlayScreen>
+    </QuickPlayFrame>
   )
 }
 

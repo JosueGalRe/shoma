@@ -21,7 +21,7 @@ import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
 import { useAccountStore } from '@/core/state/account-store'
 import { useRelayStore } from '@/core/state/relay-store'
 import { i18n } from '@/i18n'
-import { ChampSelectRouteComponent } from '@/routes/connected/champ-select/-route-component'
+import { ChampSelectScreen } from '@/screens/champ-select/champ-select-screen'
 import { createMockLcuTransport } from '@/testing/lcu-mock'
 
 const A = { puuid: 'player-a', summonerId: 1, summonerLevel: 80 }
@@ -115,7 +115,7 @@ async function click(name: string) {
 function Screen() {
   useLcuCacheClear()
 
-  return <ChampSelectRouteComponent />
+  return <ChampSelectScreen />
 }
 
 async function open() {

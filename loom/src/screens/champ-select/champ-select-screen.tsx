@@ -11,22 +11,22 @@ import { useEmoteEditor } from '@/features/champ-select/hooks/use-emote-editor'
 import { focusSectionTab } from '@/features/champ-select/hooks/use-return-focus'
 import { useTranslation } from '@/i18n'
 
-import { AssignedPositions } from './-components/assigned-positions'
-import { ChampSelectFoot } from './-components/champ-select-foot'
-import { ChampSelectHeader } from './-components/champ-select-header'
-import { isBanStage, readChampSelectStage, STAGE_TITLES } from './-components/champ-select-screen-utils'
-import { ChampionPanel } from './-components/champion-panel'
-import { ChampionTradeModal } from './-components/champion-trade-modal'
-import { CompanionsPanel } from './-components/companions-panel'
-import { EmotesPanel } from './-components/emotes-panel'
-import { PicksPanel } from './-components/picks-panel'
-import { RunesPanel } from './-components/runes-panel'
-import { SpellsPanel } from './-components/spells-panel'
-import { TeamStrip } from './-components/team-strip'
-import { WardsPanel } from './-components/wards-panel'
-import { useChampSelectMap } from './-hooks/use-champ-select-map'
+import { AssignedPositions } from './components/assigned-positions'
+import { ChampSelectFoot } from './components/champ-select-foot'
+import { ChampSelectHeader } from './components/champ-select-header'
+import { isBanStage, readChampSelectStage, STAGE_TITLES } from './components/champ-select-screen-utils'
+import { ChampionPanel } from './components/champion-panel'
+import { ChampionTradeModal } from './components/champion-trade-modal'
+import { CompanionsPanel } from './components/companions-panel'
+import { EmotesPanel } from './components/emotes-panel'
+import { PicksPanel } from './components/picks-panel'
+import { RunesPanel } from './components/runes-panel'
+import { SpellsPanel } from './components/spells-panel'
+import { TeamStrip } from './components/team-strip'
+import { WardsPanel } from './components/wards-panel'
+import { useChampSelectMap } from './hooks/use-champ-select-map'
 
-import type { ChampSelectTab } from './-components/champ-select-screen-types'
+import type { ChampSelectTab } from './components/champ-select-screen-types'
 
 // How long champ select opens on the assigned positions, as the client's intro does
 const INTRO_MS = 3000
@@ -45,7 +45,7 @@ function isChampSelectTab(value: string): value is ChampSelectTab {
 
 // Figma "Champion Selection": the turn's title and timer, the section picked in the bottom tabs, the teams, and the
 // Section's button between them
-export function ChampSelectRouteComponent() {
+export function ChampSelectScreen() {
   const { t } = useTranslation()
   const champSelect = useChampSelect()
   const stage = createMemo(() => {

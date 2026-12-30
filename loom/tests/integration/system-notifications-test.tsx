@@ -24,9 +24,9 @@ import { useStickyLobbyStore } from '@/features/lobby/lobby-store'
 import { requestNotificationPermission } from '@/features/notifications/notification-manager'
 import { useQueue } from '@/features/queue/use-queue'
 import { i18n } from '@/i18n'
-import { ConnectedRouteComponent } from '@/routes/connected/-route-component'
-import { ChampSelectRouteComponent } from '@/routes/connected/champ-select/-route-component'
-import { LobbyRouteComponent } from '@/routes/connected/lobby/-route-component'
+import { ChampSelectScreen } from '@/screens/champ-select/champ-select-screen'
+import { ConnectedShell } from '@/screens/connected/connected-shell'
+import { LobbyScreen } from '@/screens/lobby/lobby-screen'
 import { createMockLcuTransport, type MockLcuTransport } from '@/testing/lcu-mock'
 
 import { MockRelayClient } from '../helpers/mock-relay-client'
@@ -116,17 +116,17 @@ function ConnectedApp() {
   const navigation = useNavigationStore()
 
   return (
-    <ConnectedRouteComponent>
-      <Switch fallback={<LobbyRouteComponent />}>
+    <ConnectedShell>
+      <Switch fallback={<LobbyScreen />}>
         <Match when={navigation.screen.screen === 'lobby'}>
-          <LobbyRouteComponent />
+          <LobbyScreen />
         </Match>
 
         <Match when={navigation.screen.screen === 'champ-select'}>
-          <ChampSelectRouteComponent />
+          <ChampSelectScreen />
         </Match>
       </Switch>
-    </ConnectedRouteComponent>
+    </ConnectedShell>
   )
 }
 

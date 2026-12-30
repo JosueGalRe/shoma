@@ -21,12 +21,12 @@ import { resolveSpellIcon } from '@/lib/asset-resolver'
 import { ChampSelectAction } from './champ-select-action'
 import { toggleSpell } from './champ-select-screen-utils'
 
-import type { ChampSelectPanelProps } from './champ-select-screen-types'
+import type { SpellsPanelProps } from './champ-select-screen-types'
 import type { SummonerSpell } from '@/core/lcu/queries/summoner'
 
 // Figma "Spells Selection": the mode's summoner spells, two picked, D then F. Spells above the player's level are locked,
 // As the client locks them. CONFIRM takes both into the game
-export function SpellsPanel(props: ChampSelectPanelProps & { isChecking: boolean }) {
+export function SpellsPanel(props: SpellsPanelProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
   const toast = useToast()

@@ -4,10 +4,10 @@ import { createMemo } from 'solid-js'
 import { useNavigationStore } from '@/core/navigation'
 import { useQuickPlaySlots } from '@/features/lobby/hooks/use-quick-play-slots'
 
-import { QuickPlayChampionScreen } from './-components/quick-play-champion-screen'
-import { QuickPlayPositionScreen } from './-components/quick-play-position-screen'
-import { QuickPlayRuneScreen } from './-components/quick-play-rune-screen'
-import { QuickPlaySpellScreen } from './-components/quick-play-spell-screen'
+import { QuickPlayChampionScreen } from './components/quick-play-champion-screen'
+import { QuickPlayPositionScreen } from './components/quick-play-position-screen'
+import { QuickPlayRuneScreen } from './components/quick-play-rune-screen'
+import { QuickPlaySpellScreen } from './components/quick-play-spell-screen'
 
 import type { SlotKey } from '@/core/navigation'
 import type { QuickPlayPart } from '@/features/lobby/utils/quick-play-slots'
@@ -25,7 +25,7 @@ const DEFAULT_PARAMS: QuickPlayParams = {
 }
 
 // Figma Swift Play pickers: one part of one of the local player's two options, saved on confirm
-export function QuickPlayRouteComponent() {
+export function QuickPlayScreen() {
   const navigation = useNavigationStore()
   const params = createMemo<QuickPlayParams>(() => {
     const current = navigation.screen
