@@ -20,6 +20,7 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create, keyframes } from '@stylexjs/stylex'
 
+import { ScreenEdges } from '@/components/layout/screen-edges'
 import { useIsLossShown } from '@/features/connect/hooks/use-is-loss-shown'
 import { useIsReadyCheckShown } from '@/features/ready-check/hooks/use-is-ready-check-shown'
 
@@ -293,6 +294,10 @@ export function SocialLayer(props: SocialLayerProps) {
                 )}
               >
                 <ScreenBackground />
+
+                <Show when={!docked()}>
+                  <ScreenEdges />
+                </Show>
 
                 <header {...attrs(styles.header)}>
                   <Show when={!props.pinned}>

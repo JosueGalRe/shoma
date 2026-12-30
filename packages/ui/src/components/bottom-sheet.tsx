@@ -231,8 +231,8 @@ const underToast = `calc(10px + ${toast.room})`
 
 // Over an open keyboard, less of the page above
 const fullHeightValue = {
-  '@container app (max-height: 500px)': `calc(100% - 8px + ${bleed})`,
-  default: `calc(100% - 24px + ${bleed})`,
+  '@container app (max-height: 500px)': `calc(100% - max(8px, var(--overlay-top, env(safe-area-inset-top))) + ${bleed})`,
+  default: `calc(100% - max(24px, var(--overlay-top, env(safe-area-inset-top))) + ${bleed})`,
 }
 
 const styles = create({
@@ -275,8 +275,8 @@ const styles = create({
     // Over an open keyboard, more room for the body
     paddingBlockStart: { '@container app (max-height: 500px)': 8, default: 16 },
     paddingBottom: {
-      '@container app (max-height: 500px)': 'calc(8px + env(safe-area-inset-bottom))',
-      default: 'calc(16px + env(safe-area-inset-bottom))',
+      '@container app (max-height: 500px)': 'calc(8px + var(--overlay-bottom, env(safe-area-inset-bottom)))',
+      default: 'calc(16px + var(--overlay-bottom, env(safe-area-inset-bottom)))',
     },
     paddingInline: 24,
   },
@@ -306,11 +306,11 @@ const styles = create({
     left: 0,
     marginBottom: `-${bleed}`,
     marginInline: 'auto',
-    maxHeight: `calc(100% - 72px + ${bleed})`,
+    maxHeight: `calc(100% - max(72px, var(--overlay-top, env(safe-area-inset-top))) + ${bleed})`,
     // Wider than any phone, so phones get the full width and desktop a centered column
     maxWidth: 480,
     outlineStyle: 'none',
-    paddingBottom: `calc(24px + env(safe-area-inset-bottom) + ${bleed})`,
+    paddingBottom: `calc(24px + var(--overlay-bottom, env(safe-area-inset-bottom)) + ${bleed})`,
     position: 'fixed',
     right: 0,
     touchAction: 'auto',
@@ -320,7 +320,7 @@ const styles = create({
     },
     transitionProperty: 'transform',
     transitionTimingFunction: 'cubic-bezier(0.32, 0.72, 0, 1)',
-    width: '100%',
+    width: 'var(--overlay-width, 100%)',
     willChange: 'transform',
     zIndex: 40,
   },

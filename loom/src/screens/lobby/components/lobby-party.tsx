@@ -264,8 +264,7 @@ const fadeIn = keyframes({
 })
 
 const styles = create({
-  // As in the client, only the banner's lower part shows: its ornament at the party's bottom, its top fading out behind the
-  // Title. The frame is a screen tall from the party's bottom, so the fade sits under the title on any phone
+  // Keep the ornament at the party's bottom while the cloth fades behind the title.
   banner: {
     animationDuration: '300ms',
     animationName: fadeIn,
@@ -276,14 +275,14 @@ const styles = create({
     position: 'absolute',
     width: '100%',
   },
-  // Behind the title and the top bar, which come before the party
+  // Start at most one TopBar above the party. A taller footer or safe inset must not push the fade offscreen.
   bannerFrame: {
     bottom: 0,
-    height: '100dvh',
     left: '50%',
-    maskImage: 'linear-gradient(transparent 80px, black 260px)',
+    maskImage: 'linear-gradient(transparent, black 180px)',
     pointerEvents: 'none',
     position: 'absolute',
+    top: -72,
     transform: 'translateX(-50%)',
     width: BANNER_WIDTH,
     zIndex: -1,

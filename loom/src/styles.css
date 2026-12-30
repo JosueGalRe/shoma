@@ -98,11 +98,22 @@
 }
 
 :root {
+  --app-background: #010a13;
+  /* Body portals are centered, even when the cutout is on just one side. */
+  --overlay-width: calc(100% - 2 * max(env(safe-area-inset-left), env(safe-area-inset-right)));
   color-scheme: dark;
 }
 
 html {
-  background-color: #010a13;
+  background-color: var(--app-background);
+}
+
+/* Opaque action bars sit above ScreenEdges. Continue its gradient underneath the controls. */
+@media (width < 740px), (display-mode: standalone) {
+  footer,
+  [data-sections] [role='tablist'] {
+    background-image: linear-gradient(to top, var(--app-background) calc(1px - env(safe-area-inset-bottom)), transparent 48px);
+  }
 }
 
 /* The connected layout's overlay layer lets taps through to the screen under it; what opens in it (Base UI's portals,
@@ -128,7 +139,7 @@ body {
   container: app / size;
   margin: 0;
   font-family: 'Playfair', serif;
-  background-color: #010a13;
+  background-color: var(--app-background);
   color: #f0e6d2;
 }
 

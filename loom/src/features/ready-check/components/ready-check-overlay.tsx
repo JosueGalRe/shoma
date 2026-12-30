@@ -318,8 +318,6 @@ const styles = create({
   },
   // On a phone held sideways, the ring beside the answers; what still doesn't fit scrolls
   panel: {
-    maxHeight: 'calc(100dvh - 16px)',
-    overflowY: 'auto',
     paddingBottom: { '@media (max-height: 440px) and (min-width: 600px)': 12, default: 24 },
     // The ring's 173 and 16 at each side
     paddingInlineStart: { '@media (max-height: 440px) and (min-width: 600px)': 205, default: 16 },

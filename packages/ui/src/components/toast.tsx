@@ -317,6 +317,7 @@ const styles = create({
     listStyle: 'none',
     margin: 0,
     marginInline: 'auto',
+    maxWidth: 'var(--overlay-width, 100%)',
     padding: 0,
     position: 'fixed',
     transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: 'var(--toast-glide, 200ms)' },

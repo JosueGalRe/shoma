@@ -7,6 +7,7 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { ScreenEdges } from '@/components/layout/screen-edges'
 import { readRole } from '@/core/lcu/parsers/lobby'
 import { ROLE_ICONS } from '@/features/lobby/role-icons'
 import { useTranslation } from '@/i18n'
@@ -27,6 +28,8 @@ export function AssignedPositions(props: AssignedPositionsProps) {
   return (
     <div aria-hidden={props.open ? 'false' : 'true'} inert={!props.open} {...attrs(styles.root, !props.open && styles.closed)}>
       <ScreenBackground image={props.mapUrl} />
+
+      <ScreenEdges />
 
       <div {...attrs(styles.title)}>
         <h2 {...attrs(text.heading2, styles.assigned)}>{t('champSelect.youWereAssigned')}</h2>
@@ -133,7 +136,7 @@ const styles = create({
     gap: 82,
     inset: 0,
     overflowY: 'auto',
-    paddingBlockEnd: 16,
+    paddingBlockEnd: 'calc(16px + env(safe-area-inset-bottom))',
     paddingBlockStart: 131,
     paddingInline: 8,
     position: 'fixed',

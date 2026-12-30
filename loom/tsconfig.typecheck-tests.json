@@ -4,6 +4,8 @@
     "src/core/config/env-config-test.ts",
     "src/vite-env.d.ts",
     "tests/e2e/connect-footer.pw.ts",
+    "tests/e2e/navigation.pw.ts",
+    "tests/e2e/screen-edges.pw.ts",
     "tests/integration/connect-screen-test.tsx",
     "tests/integration/pwa-safety-test.tsx",
     "tests/integration/pwa-sw-test.ts",

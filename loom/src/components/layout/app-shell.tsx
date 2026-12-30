@@ -4,6 +4,7 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
 import { LandscapeWarning } from './landscape-warning'
+import { ScreenEdges } from './screen-edges'
 import { trackVisualViewport } from './visual-viewport'
 
 import type { AppShellProps } from './app-shell-types'
@@ -18,6 +19,8 @@ export function AppShell(props: AppShellProps) {
       <LandscapeWarning />
 
       {props.children}
+
+      <ScreenEdges />
     </div>
   )
 }
@@ -42,6 +45,10 @@ const styles = create({
   },
   // The screens' 480px column and Social's 412px panel
   wide: {
+    // Docked portals are inside the padded columns. Body portals still use the window insets.
+    '--overlay-bottom': '0px',
+    '--overlay-top': '0px',
+    '--overlay-width': '100%',
     maxWidth: 892,
   },
 })
