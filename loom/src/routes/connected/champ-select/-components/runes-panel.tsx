@@ -223,7 +223,7 @@ export function RunesPanel(props: ChampSelectPanelProps) {
     },
     (lost) => {
       if (lost) {
-        showError()
+        untrack(showError)
       }
     },
   )

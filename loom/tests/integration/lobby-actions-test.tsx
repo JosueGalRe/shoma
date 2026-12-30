@@ -1417,6 +1417,8 @@ describe('the rune recommender in ARAM', () => {
     }
 
     test('an editor stays closed after its page becomes editable again', async () => {
+      using warn = vi.spyOn(console, 'warn')
+
       await editEight(SEVEN)
       expect(findSheetButton('Confirm')).toBeDefined()
 
@@ -1430,6 +1432,7 @@ describe('the rune recommender in ARAM', () => {
       await settle()
       expect(findSheetButton('Confirm')).toBeUndefined()
       expect(findButton('Edit Eight')).toBeDefined()
+      expect(warn).not.toHaveBeenCalled()
     })
 
     test('a pick follows later PC changes once confirmed with the sheet closed', async () => {
