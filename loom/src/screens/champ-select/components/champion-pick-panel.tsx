@@ -1,5 +1,7 @@
+import { Show } from '@solidjs/web'
 import { createMemo, createSignal } from 'solid-js'
 
+import { Loader } from '@shoma/ui/loader'
 import { useToast } from '@shoma/ui/use-toast'
 import { attrs, create } from '@stylexjs/stylex'
 
@@ -71,10 +73,13 @@ export function ChampionPickPanel(props: ChampionPickPanelProps) {
   const allowed = createMemo(() => {
     return new Set<number>(isBan() ? props.champSelect.bannableChampionIds : props.champSelect.pickableChampionIds)
   })
+  const waitingForBans = () => {
+    return isBan() && allowed().size === 0
+  }
   // Arena lists only what can be picked, as the client's grid does: Arena de Valentía deals five
   const options = createMemo(() => {
     if (isBan()) {
-      return props.champSelect.champions
+      return waitingForBans() ? [] : props.champSelect.champions
     }
 
     const currentAllowed = allowed()
@@ -107,6 +112,10 @@ export function ChampionPickPanel(props: ChampionPickPanelProps) {
       }),
     )
   })
+  // A hover can become unavailable while the ban confirmation dialog is open.
+  const isUnavailable = () => {
+    return (isBan() && !allowed().has(value())) || disabledIds().has(value()) || banIntent()?.isForbidden === true
+  }
 
   function consult(championId: number, opener: HTMLElement) {
     keepOpener(opener)
@@ -131,7 +140,9 @@ export function ChampionPickPanel(props: ChampionPickPanelProps) {
   }
 
   function ban() {
-    void send(props.champSelect.banChampion(ChampionId(value())))
+    if (isBan() && !isUnavailable()) {
+      void send(props.champSelect.banChampion(ChampionId(value())))
+    }
   }
 
   function handleAction() {
@@ -156,10 +167,14 @@ export function ChampionPickPanel(props: ChampionPickPanelProps) {
     <div {...attrs(styles.root)}>
       <BanRow champSelect={props.champSelect} />
 
+      <Show when={waitingForBans()}>
+        <Loader aria-label={t('common.loading')} style={styles.loading} />
+      </Show>
+
       <ChampionGrid
         bravery={props.champSelect.isArena && !isBan() ? t('champSelect.bravery') : undefined}
         disabledIds={disabledIds()}
-        isLoaded={isBan() ? props.champSelect.champions.length > 0 : queueChampions.isSuccess}
+        isLoaded={isBan() ? options().length > 0 : queueChampions.isSuccess}
         options={options()}
         value={value()}
         onInfo={props.champSelect.isArena ? consult : undefined}
@@ -174,14 +189,7 @@ export function ChampionPickPanel(props: ChampionPickPanelProps) {
       />
 
       <ChampSelectAction
-        // A hover the turn can't take (banned or picked meanwhile) waits for another tap
-        disabled={
-          isSending() ||
-          (value() <= 0 && value() !== BRAVERY_CHAMPION_ID) ||
-          !isTurn() ||
-          disabledIds().has(value()) ||
-          banIntent()?.isForbidden === true
-        }
+        disabled={isSending() || (value() <= 0 && value() !== BRAVERY_CHAMPION_ID) || !isTurn() || isUnavailable()}
         label={t(isBan() ? 'createLobby.confirm' : 'champSelect.lockIn')}
         secondary={
           props.champSelect.isArena
@@ -216,6 +224,11 @@ export function ChampionPickPanel(props: ChampionPickPanelProps) {
 }
 
 const styles = create({
+  loading: {
+    inset: 0,
+    margin: 'auto',
+    position: 'absolute',
+  },
   // Figma "Body": 16 above and below, 24 at the sides, 32 between the search and the grid
   root: {
     display: 'flex',
@@ -225,5 +238,6 @@ const styles = create({
     minHeight: 0,
     paddingBlock: 16,
     paddingInline: 24,
+    position: 'relative',
   },
 })

@@ -25,16 +25,20 @@ export function BanRowTeam(props: BanRowTeamProps) {
       role="group"
       {...attrs(styles.team)}
     >
-      <For each={props.slots}>
+      <For
+        each={props.slots}
+        keyed={(slot) => {
+          return slot.id
+        }}
+      >
         {(slot) => {
-          return (
-            <BanRowSlot
-              championId={slot.championId}
-              isAlly={props.isAlly}
-              isPending={slot.isPending}
-              name={slot.championId ? (getChampionName(slot.championId, props.champions) ?? '') : ''}
-            />
-          )
+          const name = () => {
+            const id = slot().championId
+
+            return id ? (getChampionName(id, props.champions) ?? '') : ''
+          }
+
+          return <BanRowSlot championId={slot().championId} isAlly={props.isAlly} isPending={slot().isPending} name={name()} />
         }}
       </For>
     </div>

@@ -58,6 +58,7 @@ import { type GameMode } from '@/features/modes/mode-engine'
 import { MULTITEAM_LOBBY_CONFIG } from '@/features/modes/multiteam-lobby'
 import { useCountdown } from '@/hooks/use-countdown'
 
+import { useBannableChampionIds } from './use-bannable-champion-ids'
 import { type ChampSelectContextIds, useChampSelectContext } from './use-champ-select-context'
 
 import type { ChampSelectTrade, WardSkin } from '@/core/lcu/parsers/champ-select'
@@ -158,9 +159,6 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
   const pickableChampionIdsQuery = useQuery(() => {
     return createLcuQueryOptions(pickableChampionIdsDescriptor, transport())
   })
-  const bannableChampionIdsQuery = useQuery(() => {
-    return createLcuQueryOptions(bannableChampionIdsDescriptor, transport())
-  })
   const championsQuery = useChampions()
   const queuesQuery = useQuery(() => {
     return createLcuQueryOptions(gameQueuesDescriptor, transport())
@@ -181,6 +179,7 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
   useLcuObserverSync(subsetChampionListDescriptor, transport)
   // Arena de Valentía deals its champions as champ select starts, by changing this list
   useLcuObserverSync(pickableChampionIdsDescriptor, transport)
+  useLcuObserverSync({ ...bannableChampionIdsDescriptor, isUpdatesOnly: true, supersedesReads: true }, transport)
 
   const session = createMemo(() => {
     return readQueryData(sessionQuery) ?? null
@@ -263,6 +262,9 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
   // A hover belongs to its action and context: the champion banned a turn ago is no pick.
   const previewResetKey = createMemo(() => {
     return `${context.id}:${currentActionId() ?? ''}`
+  })
+  const bannableChampionIds = useBannableChampionIds(transport, () => {
+    return session()?.timer?.phase === 'BAN_PICK' && derived().currentAction?.type === 'ban' ? previewResetKey() : null
   })
   const [previewOverride, setPreviewOverride] = createSignal<ChampionIdType | null>(() => {
     previewResetKey()
@@ -824,7 +826,7 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
     aram,
     banChampion,
     get bannableChampionIds() {
-      return readQueryData(bannableChampionIdsQuery) ?? []
+      return bannableChampionIds()
     },
     get bannedChampions() {
       return derived().bannedChampions

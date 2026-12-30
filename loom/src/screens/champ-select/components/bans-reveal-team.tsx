@@ -27,14 +27,20 @@ export function BansRevealTeam(props: BansRevealTeamProps) {
       </h2>
 
       <div {...attrs(styles.bans)}>
-        <For each={readBanSlots(props.champSelect.actions, props.isAlly)}>
+        <For
+          each={readBanSlots(props.champSelect.actions, props.isAlly)}
+          keyed={(slot) => {
+            return slot.id
+          }}
+        >
           {(slot) => {
-            return (
-              <BannedChampion
-                championId={slot.championId}
-                name={slot.championId ? (getChampionName(slot.championId, props.champSelect.champions) ?? '') : ''}
-              />
-            )
+            const name = () => {
+              const id = slot().championId
+
+              return id ? (getChampionName(id, props.champSelect.champions) ?? '') : ''
+            }
+
+            return <BannedChampion championId={slot().championId} name={name()} />
           }}
         </For>
       </div>
