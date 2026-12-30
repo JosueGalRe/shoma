@@ -10,13 +10,7 @@ import { useUpdateSafety } from '@/core/pwa/use-update-safety'
 import { useRelayStore } from '@/core/state/relay-store'
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
 import { useGlobalSessionReconnect } from '@/lib/reconnect-utils'
-
-const ConnectScreen = lazy(
-  () => {
-    return import('@/screens/connect/connect-screen')
-  },
-  { export: 'ConnectScreen' },
-)
+import { ConnectScreen } from '@/screens/connect/connect-screen'
 
 const ConnectedShell = lazy(
   () => {
