@@ -337,9 +337,7 @@ export function useQueries<
       return Reflect.get(list(), property, receiver)
     },
     getOwnPropertyDescriptor(_target, property) {
-      const descriptor = Reflect.getOwnPropertyDescriptor(list(), property)
-
-      return descriptor ? { ...descriptor, configurable: true } : undefined
+      return Reflect.getOwnPropertyDescriptor(list(), property)
     },
     has(_target, property) {
       return property in list()
