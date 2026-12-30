@@ -1,13 +1,15 @@
-import { createSignal, onCleanup } from 'solid-js'
+import { createSignal } from 'solid-js'
 
 import { Button } from '@shoma/ui/button'
 import { Icon } from '@shoma/ui/icon'
+import { IconButton } from '@shoma/ui/icon-button'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { font } from '@shoma/ui/tokens/font.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
 import { LINKS } from '../landing-data'
 
+import { ConduitConnectionCode } from './conduit-connection-code'
 import { GoldOrnament } from './gold-ornament'
 import { QrCodeSvg } from './qr-code-svg'
 
@@ -17,67 +19,31 @@ export interface ConduitWindowPreviewProps {
   readonly style?: StyleXStyles
 }
 
-const sampleCode = '482917'
+type Panel = 'settings' | 'devices'
 
 export function ConduitWindowPreview(props: ConduitWindowPreviewProps) {
-  const [copyLabel, setCopyLabel] = createSignal('Copy code')
-  let timer: ReturnType<typeof globalThis.setTimeout> | undefined
-  let request = 0
+  const [panel, setPanel] = createSignal<Panel | null>(null)
+  let opener: HTMLElement | undefined
 
-  onCleanup(() => {
-    request += 1
-    globalThis.clearTimeout(timer)
-  })
+  function toggle(next: Panel) {
+    return (event: MouseEvent & { currentTarget: HTMLElement }) => {
+      opener = event.currentTarget
 
-  async function copyCode() {
-    request += 1
-
-    const current = request
-    let copied = false
-
-    globalThis.clearTimeout(timer)
-
-    try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(sampleCode)
-        copied = true
-      } else if (document.execCommand) {
-        // The Clipboard API is unavailable on local HTTP previews.
-        const field = document.createElement('textarea')
-        const focus = document.activeElement
-
-        field.value = sampleCode
-        field.readOnly = true
-        field.style.position = 'fixed'
-        field.style.opacity = '0'
-        document.body.append(field)
-
-        try {
-          field.select()
-          copied = document.execCommand('copy')
-        } finally {
-          field.remove()
-
-          if (focus instanceof HTMLElement) {
-            focus.focus({ preventScroll: true })
-          }
-        }
-      }
-    } catch (error) {
-      if (!(error instanceof DOMException)) {
-        throw error
-      }
+      setPanel((current) => {
+        return current === next ? null : next
+      })
     }
+  }
 
-    if (current !== request) {
-      return
+  function dismiss() {
+    setPanel(null)
+    opener?.focus({ preventScroll: true })
+  }
+
+  function handleKey(event: KeyboardEvent) {
+    if (event.key === 'Escape' && panel()) {
+      dismiss()
     }
-
-    setCopyLabel(copied ? 'Copied' : 'Not copied')
-
-    timer = globalThis.setTimeout(() => {
-      setCopyLabel('Copy code')
-    }, 2000)
   }
 
   return (
@@ -85,38 +51,69 @@ export function ConduitWindowPreview(props: ConduitWindowPreviewProps) {
       <div {...attrs(styles.window)}>
         <span {...attrs(styles.brand)}>Sho’ma</span>
 
-        <div aria-hidden="true" {...attrs(styles.chrome)}>
-          <span title="Settings" {...attrs(styles.icon)}>
+        <div {...attrs(styles.chrome)}>
+          <IconButton
+            aria-expanded={panel() === 'settings' ? 'true' : 'false'}
+            aria-label="Settings"
+            size="small"
+            style={styles.pressable}
+            onClick={toggle('settings')}
+            onKeyDown={handleKey}
+          >
             <Icon name="settings" />
-          </span>
+          </IconButton>
 
-          <span title="Close" {...attrs(styles.icon)}>
+          <IconButton
+            aria-label="Close"
+            disabled={!panel()}
+            size="small"
+            style={[panel() && styles.pressable, styles.close]}
+            onClick={dismiss}
+            onKeyDown={handleKey}
+          >
             <Icon name="close" />
-          </span>
+          </IconButton>
         </div>
 
         <div aria-hidden="true" {...attrs(styles.headerRule)} />
 
-        <span {...attrs(styles.title, styles.codeTitle)}>Pairing code</span>
+        <span {...attrs(styles.title, styles.codeTitle)}>Connection code</span>
 
-        <span {...attrs(styles.digits)}>{`${sampleCode.slice(0, 3)} ${sampleCode.slice(3)}`}</span>
-
-        <Button aria-live="polite" style={styles.copy} variant="secondary" onClick={copyCode}>
-          {copyLabel()}
-        </Button>
+        <ConduitConnectionCode code="482917" style={styles.pressable} />
 
         <GoldOrnament orientation="vertical" style={styles.divider} />
 
-        <span {...attrs(styles.title, styles.qrTitle)}>Scan from your phone</span>
+        <span {...attrs(styles.title, styles.qrTitle)}>Scan with the app</span>
 
-        <QrCodeSvg label="Scan to open Loom" size={160} style={styles.qr} value={LINKS.app} />
+        <QrCodeSvg label="QR code to connect your phone" size={160} style={styles.qr} value={LINKS.app} />
 
         <div {...attrs(styles.footer)}>
-          <span {...attrs(styles.status)}>Relay</span>
+          <span {...attrs(styles.status)}>Relay connected</span>
 
-          <span {...attrs(styles.status)}>League Client</span>
+          <span {...attrs(styles.status)}>LoL connected</span>
 
-          <span {...attrs(styles.devices)}>Devices</span>
+          <Button
+            aria-expanded={panel() === 'devices' ? 'true' : 'false'}
+            size="medium"
+            style={[styles.pressable, styles.devices]}
+            variant="tertiary"
+            onClick={toggle('devices')}
+            onKeyDown={handleKey}
+          >
+            Devices
+          </Button>
+        </div>
+
+        <div
+          aria-hidden={panel() === 'settings' ? 'false' : 'true'}
+          role="status"
+          {...attrs(styles.panel, styles.settingsPanel)}
+        >
+          Language · English
+        </div>
+
+        <div aria-hidden={panel() === 'devices' ? 'false' : 'true'} role="status" {...attrs(styles.panel, styles.devicesPanel)}>
+          Linked devices · No authorized devices.
         </div>
       </div>
     </div>
@@ -135,30 +132,23 @@ const styles = create({
     position: 'absolute',
     top: 14,
   },
-  chrome: { color: color.icon, display: 'flex', gap: 9, left: 498, position: 'absolute', top: 16 },
+  // Center the 32px buttons inside the native 40px slots at x=498 and x=547.
+  chrome: { display: 'flex', gap: 17, left: 502, position: 'absolute', top: 20 },
+  close: { color: color.icon },
   codeTitle: { left: 26, width: 270 },
-  copy: {
-    backgroundColor: { ':active': color.pressed, ':hover': 'rgb(116 169 185 / 8%)', default: 'transparent' },
-    fontSize: 16,
-    height: 48,
-    left: 55.5,
-    position: 'absolute',
-    top: 247.5,
-    width: 211,
+  devices: {
+    color: color.brand,
+    fontFamily: font.body,
+    fontSize: 20,
+    height: 32,
+    justifySelf: 'center',
+    letterSpacing: '0.06em',
+    paddingBlock: 0,
+    paddingInline: 6,
+    textDecoration: 'underline',
+    textTransform: 'none',
   },
-  devices: { color: color.brand, fontSize: 20, letterSpacing: '0.06em', textAlign: 'center', textDecoration: 'underline' },
-  digits: {
-    color: '#fff9eb',
-    fontFamily: font.display,
-    fontSize: 47,
-    left: 26,
-    letterSpacing: 3,
-    lineHeight: '60px',
-    position: 'absolute',
-    textAlign: 'center',
-    top: 161,
-    width: 270,
-  },
+  devicesPanel: { right: 15, top: 307, width: 330 },
   divider: { height: 206, left: 296, position: 'absolute', top: 100 },
   footer: {
     '::before': {
@@ -197,26 +187,43 @@ const styles = create({
     top: 72,
     width: 558,
   },
-  icon: { alignItems: 'center', borderRadius: '50%', display: 'flex', height: 40, justifyContent: 'center', width: 40 },
+  panel: {
+    backgroundColor: color.menu,
+    borderColor: color.border,
+    borderStyle: 'solid',
+    borderWidth: 1,
+    fontSize: 16,
+    lineHeight: '30px',
+    opacity: { ':is([aria-hidden="false"])': 1, default: 0 },
+    pointerEvents: 'none',
+    position: 'absolute',
+    textAlign: 'center',
+    transitionDuration: '150ms',
+    transitionProperty: 'opacity',
+    transitionTimingFunction: 'ease-out',
+  },
+  pressable: {
+    backgroundColor: { ':active': color.pressed, ':hover': 'rgb(116 169 185 / 8%)', default: 'transparent' },
+  },
   qr: { left: 367, position: 'absolute', top: 146 },
   qrTitle: { left: 302, width: 290 },
+  settingsPanel: { right: 28, top: 62, width: 182 },
   status: {
     '::before': {
-      backgroundColor: '#8ad7b4',
+      backgroundImage: 'radial-gradient(circle, #8ad7b4 3.5px, rgb(138 215 180 / 8%) 3.5px)',
       borderRadius: '50%',
-      boxShadow: '0 0 0 3px rgb(138 215 180 / 8%)',
       content: '""',
-      height: 7,
-      width: 7,
+      flexShrink: 0,
+      height: 13,
+      width: 13,
     },
     alignItems: 'center',
     color: '#c0d3dc',
     display: 'flex',
     fontSize: 15.5,
     fontWeight: 500,
-    gap: 8,
+    gap: 5,
     letterSpacing: 0.1,
-    paddingLeft: 3,
   },
   title: {
     fontSize: 23,
@@ -246,6 +253,7 @@ const styles = create({
     borderRadius: 16,
     color: color.text,
     fontFamily: font.body,
+    fontVariationSettings: '"opsz" 18',
     height: 400,
     left: 0,
     overflow: 'hidden',

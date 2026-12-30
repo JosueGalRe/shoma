@@ -36,4 +36,4 @@ Fade the static horizon into the page at 88% and light the top with a 24% mana g
 
 ## 8. Accessibility and constraints
 
-Keyboard focus stays visible. Expose the copy result and selected champion, hide decorative marks and keep the desktop chrome out of the tab order. Both QR codes open Loom; the sample code grants no access. Check at 360, 375, 390, 768, 1280 and 1440px for overflow and action containment.
+Keyboard focus stays visible. Expose the copy result and selected champion and hide decorative marks. Settings and Devices open details inside Conduit. Close is disabled until a panel opens; Close and Escape restore focus to its opener. Both QR codes open Loom; the sample code grants no access. Check at 360, 375, 390, 768, 1280 and 1440px for overflow and action containment.

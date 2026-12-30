@@ -34,6 +34,9 @@ export function QrCodeSvg(props: QrCodeSvgProps) {
     // Native Conduit centers whole-pixel modules in the available space.
     return Math.floor(size() / code().width) * code().width || size()
   }
+  const origin = () => {
+    return Math.floor((size() - modules()) / 2)
+  }
 
   return (
     <svg
@@ -44,13 +47,7 @@ export function QrCodeSvg(props: QrCodeSvgProps) {
       width={size()}
       {...attrs(styles.paper, props.style)}
     >
-      <svg
-        height={modules()}
-        width={modules()}
-        x={(size() - modules()) / 2}
-        y={(size() - modules()) / 2}
-        viewBox={`0 0 ${code().width} ${code().width}`}
-      >
+      <svg height={modules()} width={modules()} x={origin()} y={origin()} viewBox={`0 0 ${code().width} ${code().width}`}>
         <path d={code().path} fill="#0b1b28" shape-rendering="crispEdges" />
       </svg>
     </svg>
