@@ -6,19 +6,18 @@
 
 ## OVERVIEW
 
-Sho'ma is a remote-control platform for the League of Legends client. This monorepo contains active next-gen packages (`loom`, `leyline`, `conduit`) alongside legacy copies (`legacy/web`, `legacy/rift`, `legacy/conduit`) plus shared packages (`protocol-contract`, `design-system`).
+Sho'ma is a remote-control platform for the League of Legends client. This monorepo contains active next-gen packages (`loom`, `leyline`, `conduit`) alongside legacy copies (`legacy/web`, `legacy/rift`, `legacy/conduit`) plus shared packages (`protocol-contract`, `ui`).
 
 ## STRUCTURE
 
 ```
 .
-├── loom/                # Next-gen mobile web UI (React + Vite + TanStack Router)
+├── loom/                # Next-gen mobile web UI (SolidJS 2 + Vite+ + StyleX)
 ├── leyline/             # Next-gen relay server (Elysia + Bun + Effect-TS)
 ├── conduit/             # Next-gen desktop bridge (native Rust: NSH + Tao)
 ├── packages/
 │   ├── protocol-contract/  # Shared protocol types/constants
-│   ├── ui/                 # New design system: StyleX tokens from the Figma (redesign)
-│   └── design-system/      # Legacy UI primitives + tokens (Tailwind), without users since conduit is native
+│   └── ui/                 # Design system: SolidJS 2 + Kobalte 2 + StyleX tokens from the Figma
 ├── legacy/
 │   ├── web/             # Legacy Vue 2 mobile UI
 │   ├── rift/            # Legacy Node/Express relay server
@@ -28,20 +27,19 @@ Sho'ma is a remote-control platform for the League of Legends client. This monor
 
 ## WHERE TO LOOK
 
-| Task                     | Location                          | Notes                                         |
-| ------------------------ | --------------------------------- | --------------------------------------------- |
-| Mobile UI (current)      | `loom/src/`                       | React 19, TanStack Router, StyleX             |
-| Mobile UI (legacy)       | `legacy/web/src/`                 | Vue 2 + Stylus, still functional              |
-| Relay server (current)   | `leyline/src/`                    | Elysia, Bun native test runner                |
-| Relay server (legacy)    | `legacy/rift/src/`                | Express + ws + SQLite                         |
-| Desktop bridge (current) | `conduit/src-tauri/src/`          | Native Rust: NSH window on Tao, no webview    |
-| Desktop bridge (legacy)  | `legacy/conduit/`                 | C# .NET Framework 4.6.1 WPF                   |
-| Shared protocol          | `packages/protocol-contract/src/` | Referenced via `@shoma/protocol-contract`     |
-| New design system        | `packages/ui/src/`                | `@shoma/ui`; tokens in `tokens/*.stylex.ts`   |
-| Figma reference          | `design/figma/`                   | Local only, not in git; read its README first |
-| Legacy shared UI         | `packages/design-system/src/`     | `@shoma/design-system`, nothing uses it       |
-| Build scripts            | Root `package.json`               | pnpm workspace filters                        |
-| End-to-end flow docs     | `CODEBASE_SUMMARY.md`             | 274-line architecture reference               |
+| Task                     | Location                          | Notes                                                |
+| ------------------------ | --------------------------------- | ---------------------------------------------------- |
+| Mobile UI (current)      | `loom/src/`                       | SolidJS 2, internal navigation state machine, StyleX |
+| Mobile UI (legacy)       | `legacy/web/src/`                 | Vue 2 + Stylus, still functional                     |
+| Relay server (current)   | `leyline/src/`                    | Elysia, Bun native test runner                       |
+| Relay server (legacy)    | `legacy/rift/src/`                | Express + ws + SQLite                                |
+| Desktop bridge (current) | `conduit/src-tauri/src/`          | Native Rust: NSH window on Tao, no webview           |
+| Desktop bridge (legacy)  | `legacy/conduit/`                 | C# .NET Framework 4.6.1 WPF                          |
+| Shared protocol          | `packages/protocol-contract/src/` | Referenced via `@shoma/protocol-contract`            |
+| Design system            | `packages/ui/src/`                | `@shoma/ui` (Solid 2 + Kobalte 2); `tokens/*.stylex` |
+| Figma reference          | `design/figma/`                   | Local only, not in git; read its README first        |
+| Build scripts            | Root `package.json`               | pnpm workspace filters                               |
+| End-to-end flow docs     | `CODEBASE_SUMMARY.md`             | 274-line architecture reference                      |
 
 ## TOOLCHAIN
 
@@ -66,7 +64,7 @@ These commands are used in `loom/`; `conduit/` only uses `vp fmt`, for its JSON 
 
 - **Formatter:** `oxfmt` (no Prettier). Config lives in `vite.fmt.ts`.
   - No semicolons, single quotes, printWidth 128, arrowParens always, trailingComma all.
-- **Linter:** Oxlint through vite-plus. Config lives in `vite.lint.ts`; ESLint-compatible plugins load via `jsPlugins` (no ESLint). React and a11y rules are oxlint-native (`react`, `jsx-a11y`).
+- **Linter:** Oxlint through vite-plus. Config lives in `vite.lint.ts`; ESLint-compatible plugins load via `jsPlugins` (no ESLint), including `@stylexjs/eslint-plugin` and `eslint-plugin-solid` (Solid reactivity/JSX rules). A11y rules are oxlint-native (`jsx-a11y`).
 - **TS baseline:** `strict`, `moduleResolution: Bundler`, `target: ES2022`, `isolatedModules`, `noEmit`
 - **Legacy code:** `legacy/web/` and `legacy/rift/` are excluded from modern lint/format configs
 - **Component structure:** 1 component per file. Exception: design-system compound components (shadcn-style, e.g. `card.tsx`, `alert.tsx`) keep their related sub-components in one file.
@@ -79,9 +77,8 @@ These commands are used in `loom/`; `conduit/` only uses `vp fmt`, for its JSON 
 
 - **Type safety:** No `any` (use `unknown` or specific types). No `as SomeType` assertions (`as const` is fine).
 - **Complexity:** No nested ternaries.
-- `unicorn/filename-case`: kebab-case required (except `__root`, `vite-env`, `routeTree.gen`, and TanStack Router route-local files prefixed with `-`, e.g. `-route-component.tsx`, `-utils.ts`)
-- React hooks rules are strict; `react-hooks/refs` and `react-hooks/incompatible-library` are intentionally off
-- `react-refresh/only-export-components` is disabled in route files
+- `unicorn/filename-case`: kebab-case required (except `vite-env` and screen-local files prefixed with `-`, e.g. `-route-component.tsx`, `-utils.ts`)
+- Solid reactivity lint rules (`solid/*`) are enforced: never destructure component `props`, never pass raw functions to `createSignal`, and wrap untracked reads in effect callbacks with `untrack(...)` (or move them into the effect's compute function)
 
 ## COMMANDS
 
@@ -119,20 +116,21 @@ pnpm run agents:update  # NOTE: currently a placeholder script
 
 ```bash
 pnpm --filter @shoma/loom dev        # vp dev
-pnpm --filter @shoma/loom build      # tsc + vp build
-pnpm --filter @shoma/loom typecheck  # tsc --noEmit
-pnpm --filter @shoma/loom lint        # vp lint --max-warnings=0
-pnpm --filter @shoma/loom test        # vitest run
+pnpm --filter @shoma/loom build      # tsrs + vp build
+pnpm --filter @shoma/loom typecheck  # tsrs -p tsconfig.build.json --noEmit --fast
+pnpm --filter @shoma/loom lint       # vp lint --max-warnings=0
+pnpm --filter @shoma/loom test       # vitest run
 pnpm --filter @shoma/loom fmt        # vp fmt --check
 ```
 
 **leyline:**
 
 ```bash
-pnpm --filter @shoma/leyline dev     # bun --watch src/index.ts
-pnpm --filter @shoma/leyline start    # bun src/index.ts
-pnpm --filter @shoma/leyline build    # tsc -p tsconfig.json
-pnpm --filter @shoma/leyline test     # bun test
+pnpm --filter @shoma/leyline dev       # bun --watch src/index.ts
+pnpm --filter @shoma/leyline start     # bun src/index.ts
+pnpm --filter @shoma/leyline build     # tsrs -p tsconfig.json
+pnpm --filter @shoma/leyline typecheck # tsrs --noEmit --fast -p tsconfig.json
+pnpm --filter @shoma/leyline test      # bun test
 ```
 
 **conduit:**
@@ -148,13 +146,14 @@ pnpm --filter @shoma/conduit test       # cargo test; on Windows it opens window
 
 ## TESTING
 
-| Package      | Runner     | Config                      | Notes                                                                                                                                             |
-| ------------ | ---------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `loom`       | Vitest     | `loom/vitest.config.ts`     | `jsdom` env; `-test.ts` colocated next to source for pure helpers/hooks, `tests/unit\|integration/` for cross-module (see `loom/tests/README.md`) |
-| `loom`       | Playwright | `loom/playwright.config.ts` | E2E tests in `tests/e2e/` with `*.pw.ts` suffix; viewport presets for mobile/tablet/desktop                                                       |
-| `leyline`    | Bun        | native `bun test`           | Tests in `tests/unit/`, `tests/integration/`                                                                                                      |
-| `conduit`    | Cargo      | `cargo test`                | In `src-tauri/`: unit tests in `src/`, the rest in `tests/` (see `conduit/AGENTS.md`)                                                             |
-| `packages/*` | Bun        | native `bun test`           | Flat `tests/` dir at package root (`*.test.ts`)                                                                                                   |
+| Package                      | Runner     | Config                         | Notes                                                                                                                                             |
+| ---------------------------- | ---------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `loom`                       | Vitest     | `loom/vitest.config.ts`        | `jsdom` env; `-test.ts` colocated next to source for pure helpers/hooks, `tests/unit\|integration/` for cross-module (see `loom/tests/README.md`) |
+| `loom`                       | Playwright | `loom/playwright.config.ts`    | E2E tests in `tests/e2e/` with `*.pw.ts` suffix; viewport presets for mobile/tablet/desktop                                                       |
+| `leyline`                    | Bun        | native `bun test`              | Tests in `tests/unit/`, `tests/integration/`                                                                                                      |
+| `conduit`                    | Cargo      | `cargo test`                   | In `src-tauri/`: unit tests in `src/`, the rest in `tests/` (see `conduit/AGENTS.md`)                                                             |
+| `packages/ui`                | Vitest     | `packages/ui/vitest.config.ts` | Solid 2 component tests in `tests/` (`*-test.tsx`)                                                                                                |
+| `packages/protocol-contract` | Bun        | native `bun test`              | Flat `tests/` dir at package root (`*.test.ts`)                                                                                                   |
 
 ## CI / RELEASE
 
@@ -168,20 +167,20 @@ pnpm --filter @shoma/conduit test       # cargo test; on Windows it opens window
 
 - Root README is stale: it references the old monorepo layout.
 - `packages/protocol-contract` exports TS source directly (`main`/`types` → `./src/index.ts`).
-- StyleX: loom compiles it with `@stylexjs/unplugin`, first in the Vite plugin list. Import with names (`import { create, props } from '@stylexjs/stylex'`); `import/no-namespace` stays on. Dynamic styles must be `(x) => ({ ... })` (a block body fails the build), so `arrow-body-style` is off in `packages/ui` and `*-styles.ts`. The `stylex/*` lint rules come from `@stylexjs/eslint-plugin`.
-- `packages/ui` also exports TS source; each app compiles it with its own StyleX plugin. Style components against the semantic `color` vars, not `palette`. StyleX only accepts `defineVars`/`defineConsts` as named exports of `.stylex.ts` files, so import tokens as `@shoma/ui/tokens/<name>.stylex`.
-- StyleX in `vp dev`: a route chunk's new rules only reach the page after a reload once that chunk has been loaded (lazy routes such as a new screen), so reload before judging a layout that looks unstyled.
-- `@shoma/ui` components: one per file in `packages/ui/src/components/<name>.tsx`, imported as `@shoma/ui/<name>`, built on Base UI (`@base-ui/react/<part>`). `create` lives in the component file, not a `-styles.ts`: `stylex/no-unused` skips exported styles. Variant and size names follow the Figma component properties. Consumers override with a `style` prop typed `StyleXStyles`, never `className`. `react/jsx-props-no-spreading` is off because StyleX spreads `props(...)`. Hooks go in their own `packages/ui/src/<name>.ts` with an explicit `exports` entry (e.g. `@shoma/ui/use-toast`), since `react/only-export-components` rejects them next to components; the Vite dev server only picks up a new `exports` entry after a restart. StyleX can't select Base UI's `data-*` attributes directly: style a part's own state through its `className={(state) => props(...).className}` callback (plus `style={(state) => props(...).style}` when a dynamic style may come in, or its inline values are lost), and a wrapper by its Base UI child's state with `when.descendant('[data-disabled]')` plus `defaultMarker()` on the child. Base UI's Select reads a `''` value as no selection (placeholder style), so every `Select` option needs a non-empty value.
+- StyleX: loom compiles it with `@stylexjs/unplugin`, first in the Vite plugin list (before `vite-plugin-solid`). Import with names (`import { attrs, create } from '@stylexjs/stylex'`); `import/no-namespace` stays on. Use `attrs(...)` (not `props(...)`) in Solid JSX so StyleX emits `class` rather than `className`. Dynamic styles must be `(x) => ({ ... })` (a block body fails the build), so `arrow-body-style` is off in `packages/ui` and `*-styles.ts`. The `stylex/*` lint rules come from `@stylexjs/eslint-plugin`.
+- `packages/ui` also exports TS source; each app compiles it with its own StyleX + Solid plugins. Style components against the semantic `color` vars, not `palette`. StyleX only accepts `defineVars`/`defineConsts` as named exports of `.stylex.ts` files, so import tokens as `@shoma/ui/tokens/<name>.stylex`.
+- StyleX in `vp dev`: a lazy screen chunk's new rules only reach the page after a reload once that chunk has been loaded, so reload before judging a layout that looks unstyled.
+- `@shoma/ui` components: one per file in `packages/ui/src/components/<name>.tsx`, imported as `@shoma/ui/<name>`, built on Kobalte 2 (`@kobalte/core/<part>`) and SolidJS 2 (`solid-js` + `@solidjs/web`). `create` lives in the component file, not a `-styles.ts`: `stylex/no-unused` skips exported styles. Variant and size names follow the Figma component properties. Consumers override with a `style` prop typed `StyleXStyles`, never `class`/`className`. Hooks/helpers go in their own `packages/ui/src/<name>.ts` with an explicit `exports` entry (e.g. `@shoma/ui/use-toast`); the Vite dev server only picks up a new `exports` entry after a restart. Style Kobalte state attributes (`[data-selected]`, `[data-checked]`, `[data-disabled]`, `[data-pressed]`, `[data-expanded]`, `[data-closed]`) with StyleX `:is([data-...])` pseudo-selectors, or `when.ancestor('[data-...]')` / `when.descendant('[data-...]')` plus `defaultMarker()`. Kobalte's `Drawer.Content` omits `onCloseAutoFocus`, so `BottomSheet` captures `opener` via `createRenderEffect` outside `Drawer.Portal` and restores `finalFocus` (or `opener`) after Kobalte's double-rAF `afterPaint`.
 - `ScrollArea` content is at least as wide as its min-content, so unbreakable text (`white-space: nowrap`, even with an ellipsis) widens the whole screen: let it break (`overflowWrap: 'anywhere'`).
 - Art that loads (champion, spell, rune, skin icons) goes through `FadeImage` (`@shoma/ui/fade-image`), which fades it in once loaded; `Tile` and `RoundTile` already use it.
-- Toasts (Figma "Snackbar"): the `ToastProvider` lives in the connected layout (`loom/src/routes/connected/-route-component.tsx`), 16px over the screens' bottom action (24px over Social's list), which each screen reports with `ref={screenFoot}` from `loom/src/components/layout/toast-feet.ts`: give it to a new screen's footer, or the toasts cover it; screens call `useToast()` from `@shoma/ui/use-toast`. Its `image` replaces the type's icon and `buttons` (icon buttons that answer it) replace the close, which keeps the toast until answered (no timeout, no swipe): received invites (`ReceivedInvites`) are such toasts, one at a time, under any passing toast. A full-height sheet covers the screen's foot, so the toasts go down to the sheet's (`--toast-screen`, `coverScreenFoot`). While one shows, `--toast-height` is its height, and full-height sheets and every `ScrollArea` scroll that much further, so their last row ends above it; a screen that scrolls without one gives its content `marginBlockEnd: toast.room` (`@shoma/ui/tokens/toast.stylex`). The toasts move with a footer that grows or animates its height, and glide only to where it leaves them (`toast-foot.ts`).
+- Toasts (Figma "Snackbar"): the `ToastProvider` lives in the connected layout (`loom/src/routes/connected/-route-component.tsx`), 16px over the screens' bottom action (24px over Social's list), which each screen reports with `ref={screenFoot()}` from `loom/src/components/layout/toast-feet.ts`: give it to a new screen's footer, or the toasts cover it; screens call `useToast()` from `@shoma/ui/use-toast`. Its `image` replaces the type's icon and `buttons` (icon buttons that answer it) replace the close, which keeps the toast until answered (no timeout, no swipe): received invites (`ReceivedInvites`) are such toasts, one at a time, under any passing toast. A full-height sheet covers the screen's foot, so the toasts go down to the sheet's (`--toast-screen`, `coverScreenFoot`). While one shows, `--toast-height` is its height, and full-height sheets and every `ScrollArea` scroll that much further, so their last row ends above it; a screen that scrolls without one gives its content `marginBlockEnd: toast.room` (`@shoma/ui/tokens/toast.stylex`). The toasts move with a footer that grows or animates its height, and glide only to where it leaves them (`toast-foot.ts`).
 - `@shoma/ui` overlays (`Modal`, `BottomSheet`, `ToastProvider`) portal into the nearest `OverlayContainer` (`@shoma/ui/overlay-container`), the body when there's none; give it a box that contains its fixed children (`contain: paint`) to keep them over one column. Bottom sheet titles are Heading 2 (23px), as every Figma sheet draws them.
-- Icons: `<Icon name size />` from `@shoma/ui/icon`, the Figma UI KIT "Icons" frame (98:2949) as paths in `packages/ui/src/icon-paths.ts`, drawn in `currentColor`. Use them instead of lucide; lucide stays only where the Figma draws a one-off vector (Checkbox, Tile's info badge, the lobby leader's crown) or has no icon for it (the magnifier of Swift Play's suggestions). New icons: export the frame as SVG (Figma MCP `download_assets` with `svg`, one read) and add the paths moved to a `0 0 24 24` box.
+- Icons: `<Icon name size />` from `@shoma/ui/icon`, the Figma UI KIT "Icons" frame (98:2949) plus `crown` and `search` as paths in `packages/ui/src/icon-paths.ts`, drawn in `currentColor` (zero lucide dependency). New icons: export the frame as SVG (Figma MCP `download_assets` with `svg`, one read) and add the paths moved to a `0 0 24 24` box.
 - Dev catalog of `@shoma/ui`: `loom/ui-kit.html` (`pnpm run dev:loom`, then `/ui-kit.html`; the build only bundles `index.html`). One `*-showcase.tsx` per component (or per group the screens use together, like the form controls) in `loom/src/ui-kit/`, laid out like its Figma UI KIT frame (`design/figma/png/ui-kit/`).
 - Client art in CommunityDragon's layout comes from netcup (`COMMUNITY_DRAGON_BASE_URL` = `https://api.shoma.lol/cdragon`): after each patch, with the client updated on pheonix, run `scripts/sync-client-assets.sh` (pulls the WADs, extracts them with CDTB, rsyncs to `/srv/shoma-assets`). nginx proxies misses to raw.communitydragon.org. Data Dragon stays direct. Challenge tokens (`assets/challenges/`) are excluded from the sync, so they always come through the proxy.
 - How the client drives an LCU feature (which endpoint, body, button states) is in its plugin JS on CommunityDragon: `https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-<plugin>/global/default/rcp-fe-lol-<plugin>.js` (minified Ember; grep the path or a `tra.` key), with copy in `.../global/en_us/trans.json`. The party ready of Swift Play was found this way in `rcp-fe-lol-parties`.
 - `pnpm run agents:update` is currently a placeholder; manual edits to `AGENTS.md` files are the source of truth.
-- TypeScript 7 (native). `prepare` runs `effect-tsgo patch --typescript` from `@effect/tsgo` so `tsc` reports Effect diagnostics (skipped in CI/Vercel). Editors need the TS 7 native server (`js/ts.experimental.useTsgo`).
+- TypeScript typechecking uses `tsrs` (`@effect/tsgo` stays patched in `prepare` for Effect diagnostics).
 - `leyline` tsconfig extends `tsconfig.base.json` but sets `rootDir: "../.."` and `outDir: "dist"`.
 
 ## Agent Skills
