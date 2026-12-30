@@ -1,6 +1,6 @@
 import { Show } from '@solidjs/web'
 import type { JSX } from '@solidjs/web'
-import { createEffect } from 'solid-js'
+import { createEffect, createRenderEffect, onCleanup } from 'solid-js'
 
 import { Drawer } from '@kobalte/core/drawer'
 import { attrs, create } from '@stylexjs/stylex'
@@ -72,6 +72,98 @@ export function BottomSheet(props: BottomSheetProps) {
       }
 
       return coverScreenFoot()
+    },
+  )
+
+  // Kobalte 2.2's Drawer.Content strips onCloseAutoFocus; its inner DialogContent schedules focus restore
+  // Via double-rAF (`afterPaint`) and loses its original opener if the Portal remounts on viewport resize.
+  // Capture the opener outside the Portal and restore `finalFocus` (or the captured opener) right after that paint.
+  let opener: Element | null = null
+  let wasOpenForOpener = false
+  let wasOpen = false
+  let restoreRaf1: number | undefined
+  let restoreRaf2: number | undefined
+
+  function cancelPendingRestore() {
+    if (restoreRaf1 !== undefined) {
+      cancelAnimationFrame(restoreRaf1)
+      restoreRaf1 = undefined
+    }
+
+    if (restoreRaf2 !== undefined) {
+      cancelAnimationFrame(restoreRaf2)
+      restoreRaf2 = undefined
+    }
+  }
+
+  onCleanup(cancelPendingRestore)
+
+  createRenderEffect(
+    () => {
+      return props.open
+    },
+    (isOpen) => {
+      if (isOpen && !wasOpenForOpener) {
+        opener = document.activeElement
+      }
+
+      wasOpenForOpener = isOpen
+    },
+  )
+
+  createEffect(
+    () => {
+      return props.open
+    },
+    (isOpen) => {
+      cancelPendingRestore()
+
+      if (wasOpen && !isOpen && props.finalFocus !== false) {
+        const { finalFocus } = props
+        const capturedOpener = opener
+
+        const applyFinalFocus = () => {
+          const active = document.activeElement
+
+          if (active?.closest('[role="alertdialog"]:not([data-closed])')) {
+            return
+          }
+
+          if (finalFocus !== undefined && finalFocus !== true) {
+            const target = typeof finalFocus === 'function' ? finalFocus() : finalFocus
+
+            if (target instanceof HTMLElement && target.isConnected && !target.closest('[inert]')) {
+              target.focus({ preventScroll: true })
+            }
+
+            return
+          }
+
+          if (
+            (!active || active === document.body || active.closest('[data-closed]')) &&
+            capturedOpener instanceof HTMLElement &&
+            capturedOpener.isConnected &&
+            !capturedOpener.closest('[inert]')
+          ) {
+            capturedOpener.focus({ preventScroll: true })
+          }
+        }
+
+        if (typeof requestAnimationFrame === 'function') {
+          restoreRaf1 = requestAnimationFrame(() => {
+            restoreRaf1 = undefined
+
+            restoreRaf2 = requestAnimationFrame(() => {
+              restoreRaf2 = undefined
+              queueMicrotask(applyFinalFocus)
+            })
+          })
+        } else {
+          queueMicrotask(applyFinalFocus)
+        }
+      }
+
+      wasOpen = isOpen
     },
   )
 

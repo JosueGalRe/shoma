@@ -12,7 +12,7 @@ export interface FadeImageProps {
   fallback?: JSX.Element
   // `lazy` for the art of long lists, loaded as it's scrolled to
   loading?: 'lazy'
-  onError?: () => void
+  onError?: (failedSrc: string) => void
   src: string
   style?: StyleXStyles
 }
@@ -34,12 +34,15 @@ export function FadeImage(props: FadeImageProps) {
     return current?.src === props.src && !current.loaded && props.fallback !== undefined
   }
 
-  function handleError() {
+  function handleError(event: Event) {
+    const failedSrc =
+      event.currentTarget instanceof HTMLImageElement ? (event.currentTarget.getAttribute('src') ?? props.src) : props.src
+
     if (props.fallback !== undefined) {
-      setResult({ loaded: false, src: props.src })
+      setResult({ loaded: false, src: failedSrc })
     }
 
-    props.onError?.()
+    props.onError?.(failedSrc)
   }
 
   function handleLoad() {

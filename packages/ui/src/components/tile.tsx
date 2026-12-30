@@ -92,10 +92,6 @@ export function Tile(props: TileProps) {
     return props.labelHidden ?? false
   }
 
-  function showLabel() {
-    setFailedSrc(props.image)
-  }
-
   return (
     <div {...attrs(styles.root, sizes[size()], props.style)}>
       <ToggleGroup.Item
@@ -111,7 +107,13 @@ export function Tile(props: TileProps) {
                 loading={props.loading}
                 src={src()}
                 style={styles.image}
-                onError={props.fallbackToLabel ? showLabel : undefined}
+                onError={
+                  props.fallbackToLabel
+                    ? (failed) => {
+                        setFailedSrc(failed)
+                      }
+                    : undefined
+                }
               />
             )
           }}

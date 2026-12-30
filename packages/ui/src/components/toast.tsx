@@ -56,8 +56,10 @@ function ToastItem(props: ToastItemProps) {
   return (
     <Toast
       ref={boxRef}
+      data-type={props.options().type}
       duration={duration()}
       persistent={isPersistent()}
+      priority="low"
       toastId={props.toastId}
       onSwipeMove={
         props.options().buttons

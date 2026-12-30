@@ -81,6 +81,10 @@ export function OtpField(props: OtpFieldProps) {
     }
 
     props.onValueChange?.(next)
+
+    if (next.length === props.length) {
+      props.onValueComplete?.(next)
+    }
   }
 
   function handleBeforeInput(event: InputEvent) {
@@ -99,7 +103,6 @@ export function OtpField(props: OtpFieldProps) {
       validationState={props.error ? 'invalid' : 'valid'}
       value={props.value}
       onChange={handleChange}
-      onComplete={props.onValueComplete}
       {...attrs(styles.root, props.style)}
     >
       <Show when={props.label}>

@@ -18,6 +18,9 @@ export function TileInfo(props: { label: string; onClick: (event: MouseEvent) =>
       onClick={(event) => {
         props.onClick(event)
       }}
+      onFocusIn={(event) => {
+        event.stopPropagation()
+      }}
       {...attrs(styles.info, props.style)}
     >
       <svg
