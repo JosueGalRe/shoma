@@ -61,7 +61,7 @@ async function loadApp(url: string): Promise<void> {
   const { flush } = await import('solid-js')
   const { initNavigationHistory, useNavigationStore } = await import('@/core/navigation')
   const { RelayClientProvider } = await import('@/core/relay/relay-client-provider')
-  const { ConnectScreen } = await import('@/features/connect')
+  const { ConnectScreen } = await import('@/screens/connect/connect-screen')
   const { i18n } = await import('@/i18n')
   const { useGlobalSessionReconnect } = await import('@/lib/reconnect-utils')
 

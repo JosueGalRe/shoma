@@ -10,11 +10,12 @@ import { useRelayStore } from '@/core/state/relay-store'
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
 import { useGlobalSessionReconnect } from '@/lib/reconnect-utils'
 
-const ConnectScreenRoute = lazy(async () => {
-  const mod = await import('@/routes/index/-route-component')
-
-  return { default: mod.IndexRouteComponent }
-})
+const ConnectScreen = lazy(
+  () => {
+    return import('@/screens/connect/connect-screen')
+  },
+  { export: 'ConnectScreen' },
+)
 
 const ConnectedShell = lazy(
   () => {
@@ -98,7 +99,7 @@ export function App() {
   return (
     <AppShell wide={isConnected() && docked()}>
       <Loading fallback={<ScreenFallback />} on={isConnected()}>
-        <Show fallback={<ConnectScreenRoute />} when={isConnected()}>
+        <Show fallback={<ConnectScreen />} when={isConnected()}>
           <ConnectedShell>
             <Loading fallback={<ScreenFallback />} on={navigation.screen.screen}>
               <Switch fallback={<LobbyScreen />}>

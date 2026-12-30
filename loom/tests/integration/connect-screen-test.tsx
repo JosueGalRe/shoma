@@ -12,9 +12,9 @@ import {
 } from '@/core/navigation'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { useRelayStore } from '@/core/state/relay-store'
-import { ConnectScreen } from '@/features/connect'
 import { useRecentSessionsStore } from '@/features/connect/recent-sessions-store'
 import { i18n } from '@/i18n'
+import { ConnectScreen, type ConnectScreenProps } from '@/screens/connect/connect-screen'
 
 const frame = vi.hoisted((): { text: string | null } => {
   return { text: null }
@@ -102,7 +102,7 @@ async function waitFor(assertion: () => void): Promise<void> {
   )
 }
 
-async function open(url: string, historyIndex = 0): Promise<void> {
+async function open(url: string, historyIndex = 0, props: ConnectScreenProps = {}): Promise<void> {
   const initialScreen = parseInitialScreen(url)
 
   globalThis.history.replaceState(createHistoryState(initialScreen, historyIndex), '', url)
@@ -119,7 +119,7 @@ async function open(url: string, historyIndex = 0): Promise<void> {
   document.body.append(container)
 
   dispose = render(() => {
-    return <ConnectScreen />
+    return <ConnectScreen {...props} />
   }, container)
 
   await settle()
@@ -181,6 +181,33 @@ afterEach(() => {
   useRelayStore.setState({ connect: realConnect })
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+describe('app installation', () => {
+  it('offers the browser prompt once it is available and hides it after use', async () => {
+    const prompt = vi.fn()
+    await open('/')
+    expect(findButton('Install app')).toBeUndefined()
+
+    globalThis.dispatchEvent(
+      Object.assign(new Event('beforeinstallprompt'), { prompt, userChoice: Promise.resolve({ outcome: 'accepted' }) }),
+    )
+    flush()
+    await tap('Install app')
+    await settle()
+
+    expect(prompt).toHaveBeenCalledOnce()
+    expect(findButton('Install app')).toBeUndefined()
+  })
+
+  it('uses the supplied label and action without a browser prompt', async () => {
+    const onInstallClick = vi.fn()
+    await open('/', 0, { installButtonLabel: 'Add to device', onInstallClick })
+
+    await tap('Add to device')
+
+    expect(onInstallClick).toHaveBeenCalledOnce()
+  })
 })
 
 describe('pairing link', () => {

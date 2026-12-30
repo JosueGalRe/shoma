@@ -7,22 +7,25 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create, keyframes } from '@stylexjs/stylex'
 
+import { useConnectionFlow } from '@/features/connect'
+import { PairingForm } from '@/features/connect/components/pairing-form'
+import { RecentSessionsScreen } from '@/features/connect/components/recent-sessions-screen'
+import { ScanScreen } from '@/features/connect/components/scan-screen'
+import { getConnectionStatusMessage, isConnectionPending } from '@/features/connect/connect-utils'
+import { useConnectView } from '@/features/connect/hooks/use-connect-view'
+import { useInstallPrompt } from '@/features/install'
 import { useTranslation } from '@/i18n'
 
-import { getConnectionStatusMessage, isConnectionPending } from '../connect-utils'
-import { useConnectView } from '../hooks/use-connect-view'
-import { useConnectionFlow } from '../hooks/use-connection-flow'
-
-import { PairingForm } from './pairing-form'
-import { RecentSessionsScreen } from './recent-sessions-screen'
-import { ScanScreen } from './scan-screen'
-
-import type { ConnectScreenProps } from '../connect-types'
+export interface ConnectScreenProps {
+  installButtonLabel?: string
+  onInstallClick?: () => void
+}
 
 // The code form, with the scanner and the recent sessions as screens over it. Any of them connects the same way, and the
 // Loader holds the screen until the relay answers
 export function ConnectScreen(props: ConnectScreenProps) {
   const { t } = useTranslation()
+  const { canInstall, promptInstall } = useInstallPrompt()
   const {
     clientState,
     code,
@@ -36,6 +39,14 @@ export function ConnectScreen(props: ConnectScreenProps) {
     status,
   } = useConnectionFlow()
   const { close, closedView, isScanTapped, open, view } = useConnectView()
+
+  const installLabel = createMemo(() => {
+    if (canInstall()) {
+      return props.installButtonLabel ?? t('pwa.install')
+    }
+
+    return props.onInstallClick ? props.installButtonLabel : undefined
+  })
 
   const hasRecentSessions = createMemo(() => {
     return recentSessions().length > 0
@@ -60,6 +71,14 @@ export function ConnectScreen(props: ConnectScreenProps) {
   const connectAndClose = (nextCode: string) => {
     fillAndConnect(nextCode)
     close()
+  }
+
+  const handleInstall = () => {
+    if (props.onInstallClick) {
+      props.onInstallClick()
+    } else {
+      void promptInstall()
+    }
   }
 
   return (
@@ -119,16 +138,10 @@ export function ConnectScreen(props: ConnectScreenProps) {
 
       <Show when={isConnecting() || !openView()}>
         <footer {...attrs(styles.footer)}>
-          <Show when={props.installButtonLabel && props.onInstallClick ? props.installButtonLabel : undefined}>
+          <Show when={installLabel()}>
             {(label) => {
               return (
-                <Button
-                  size="medium"
-                  variant="tertiary"
-                  onClick={() => {
-                    props.onInstallClick?.()
-                  }}
-                >
+                <Button size="medium" variant="tertiary" onClick={handleInstall}>
                   {label()}
                 </Button>
               )
