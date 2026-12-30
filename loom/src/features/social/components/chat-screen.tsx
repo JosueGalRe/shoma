@@ -214,11 +214,13 @@ export function ChatScreen(props: ChatScreenProps) {
       wide
       onOpenChange={props.onOpenChange}
     >
-      <ChatMessages
-        isLoading={chat.isLoading || (props.target !== null && !account.puuid)}
-        messages={messages()}
-        ownIconId={readCurrentUserIconId(readQueryData(currentSummonerQuery))}
-      />
+      <Show when={draftKey() ?? '__none__'} keyed>
+        <ChatMessages
+          isLoading={chat.isLoading || (props.target !== null && !account.puuid)}
+          messages={messages()}
+          ownIconId={readCurrentUserIconId(readQueryData(currentSummonerQuery))}
+        />
+      </Show>
 
       <form
         ref={footRef}

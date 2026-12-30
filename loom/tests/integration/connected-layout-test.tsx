@@ -1097,6 +1097,27 @@ describe('chat drafts', () => {
     await openChat(AHRI.id)
   })
 
+  test('a presence refresh preserves scroll until a new message arrives', async () => {
+    const path = LcuPaths.social.conversationMessages(AHRI.id)
+    const message = { body: 'hello', fromPuuid: 'ahri', id: '1', timestamp: 1, type: 'chat' }
+
+    await emit(path, [message])
+    const list = readField().closest('[role="dialog"]')?.querySelector('ol')?.parentElement
+
+    if (!list) {
+      throw new Error('No chat message list')
+    }
+
+    Object.defineProperty(list, 'scrollHeight', { value: 600 })
+    list.scrollTop = 120
+    list.dispatchEvent(new Event('scroll'))
+    await emit(LcuPaths.social.friends, [{ ...AHRI, availability: 'away' }, BRAUM])
+    expect(list.scrollTop).toBe(120)
+
+    await emit(path, [message, { ...message, body: 'again', id: '2' }])
+    expect(list.scrollTop).toBe(600)
+  })
+
   test('each chat keeps its own, from the first frame', async () => {
     await write('for Ahri')
 

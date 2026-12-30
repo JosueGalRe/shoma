@@ -1,5 +1,5 @@
 import { For, Show } from '@solidjs/web'
-import { createEffect, createSignal, onSettled } from 'solid-js'
+import { createEffect, createMemo, createSignal, onSettled } from 'solid-js'
 
 import { Avatar } from '@shoma/ui/avatar'
 import { MessageBubble } from '@shoma/ui/message-bubble'
@@ -28,6 +28,9 @@ export function ChatMessages(props: ChatMessagesProps) {
   const [language, setLanguage] = createSignal(i18n.resolvedLanguage ?? i18n.language)
   const ddragonVersionQuery = useLatestDdragonVersion()
   const [listElement, setListElement] = createSignal<HTMLDivElement | null>(null)
+  const messageCount = createMemo(() => {
+    return props.messages.length
+  })
   let isAtBottom = true
   // "Hoy" and "Ayer" as of when the chat opened; one left open past midnight keeps them until it's opened again
   const now = Date.now()
@@ -47,10 +50,10 @@ export function ChatMessages(props: ChatMessagesProps) {
   // Keeps the newest message in view as they come and when the chat opens
   createEffect(
     () => {
-      return { list: listElement(), messageCount: props.messages.length }
+      return { count: messageCount(), list: listElement() }
     },
-    ({ list, messageCount }) => {
-      if (list && messageCount > 0) {
+    ({ count, list }) => {
+      if (list && count > 0) {
         list.scrollTop = list.scrollHeight
       }
     },
