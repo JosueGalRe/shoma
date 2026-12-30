@@ -1,4 +1,4 @@
-import { type Accessor, createEffect, createMemo, createSignal } from 'solid-js'
+import { type Accessor, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { champSelectSessionDescriptor, createLcuQueryOptions, gameflowPhaseDescriptor } from '@/core/lcu/queries'
@@ -108,6 +108,8 @@ export function useGameflowNavigation(): SolidGameflowNavigationState {
     }, TRANSITION_DURATION_MS)
   }
 
+  onCleanup(clearTransitionTimer)
+
   createEffect(nextPhase, (currentPhase) => {
     // No phase: the cache was cleared (closing the connection-lost modal), so the next one is where the client is
     if (currentPhase === null) {
@@ -146,11 +148,11 @@ export function useGameflowNavigation(): SolidGameflowNavigationState {
     () => {
       const nav = resolvedNavigation()
 
-      return { isDocked: docked(), targetRoute: nav.shouldNavigate ? nav.targetRoute : null }
+      return nav.shouldNavigate ? nav.targetRoute : null
     },
-    ({ isDocked, targetRoute }) => {
+    (targetRoute) => {
       if (!targetRoute) {
-        return undefined
+        return
       }
 
       setTransitionTarget(targetRoute)
@@ -163,16 +165,12 @@ export function useGameflowNavigation(): SolidGameflowNavigationState {
         setSocialOpen(false)
 
         // Beside the screens, Social and its chat cover nothing
-        if (!isDocked) {
+        if (!untrack(docked)) {
           setOpenChat({ ...openChat, open: false })
         }
       }
 
       navigation.replaceScreen(pathToScreen(targetRoute))
-
-      return () => {
-        clearTransitionTimer()
-      }
     },
   )
 

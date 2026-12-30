@@ -173,7 +173,7 @@ export const lintConfig: UserConfig['lint'] = {
 
     'eslint/no-ternary': 'off',
 
-    'eslint/no-underscore-dangle': ['error', { allow: ['__shomaMockLcu', '__shomaHarnessRoot'] }],
+    'eslint/no-underscore-dangle': ['error', { allow: ['__shomaMockLcu', '__shomaHarnessRoot', '__shomaSim'] }],
 
     'eslint/one-var': 'off',
 
