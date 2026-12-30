@@ -1,46 +1,61 @@
-import { Radio as BaseRadio } from '@base-ui/react/radio'
-import { RadioGroup as BaseRadioGroup } from '@base-ui/react/radio-group'
-import { create, defaultMarker, props, when } from '@stylexjs/stylex'
+import type { JSX } from '@solidjs/web'
+import { omit } from 'solid-js'
+
+import { RadioGroup as BaseRadioGroup } from '@kobalte/core/radio-group'
+import { attrs, create, defaultMarker, when } from '@stylexjs/stylex'
 
 import { text } from '../text'
 import { color } from '../tokens/color.stylex'
 
 import type { StyleXStyles } from '@stylexjs/stylex'
 
-export type RadioGroupProps<Value> = Omit<BaseRadioGroup.Props<Value>, 'className' | 'style'> & { style?: StyleXStyles }
-
-export function RadioGroup<Value>({ style, ...rest }: RadioGroupProps<Value>) {
-  return <BaseRadioGroup<Value> {...rest} {...props(styles.group, style)} />
+export interface RadioGroupProps {
+  'aria-label'?: string
+  'aria-labelledby'?: string
+  children: JSX.Element
+  defaultValue?: string
+  disabled?: boolean
+  name?: string
+  onValueChange?: (value: string) => void
+  orientation?: 'horizontal' | 'vertical'
+  required?: boolean
+  style?: StyleXStyles
+  value?: string
 }
 
-export type RadioProps = Omit<BaseRadio.Root.Props, 'className' | 'style'> & {
+export function RadioGroup(props: RadioGroupProps) {
+  const rest = omit(props, 'onValueChange', 'style')
+
+  return <BaseRadioGroup {...rest} onChange={props.onValueChange} {...attrs(styles.group, props.style)} />
+}
+
+export interface RadioProps {
+  disabled?: boolean
   label: string
   // Overrides the label row, e.g. the uppercase Marcellus labels of the custom game screen
   style?: StyleXStyles
+  value: string
 }
 
 // Figma "Radio Button": a shimmer-400 diamond, filled with a shimmer-50 one when selected, beside a Body 1 label
-export function Radio({ label, style, ...rest }: RadioProps) {
+export function Radio(props: RadioProps) {
   return (
-    <label {...props(text.body1, styles.row, style)}>
-      <BaseRadio.Root
-        {...rest}
-        className={(state) => {
-          return props(defaultMarker(), styles.control, state.disabled && styles.controlDisabled).className
-        }}
-      >
-        <BaseRadio.Indicator {...props(styles.mark)} />
-      </BaseRadio.Root>
+    <BaseRadioGroup.Item disabled={props.disabled} value={props.value} {...attrs(text.body1, styles.row, props.style)}>
+      <BaseRadioGroup.ItemInput {...attrs(defaultMarker(), styles.input)} />
 
-      {label}
-    </label>
+      <BaseRadioGroup.ItemControl {...attrs(styles.control)}>
+        <BaseRadioGroup.ItemIndicator {...attrs(styles.mark)} />
+      </BaseRadioGroup.ItemControl>
+
+      <BaseRadioGroup.ItemLabel {...attrs(styles.label)}>{props.label}</BaseRadioGroup.ItemLabel>
+    </BaseRadioGroup.Item>
   )
 }
 
 const styles = create({
   control: {
     '::before': {
-      borderColor: color.control,
+      borderColor: { ':is([data-disabled])': color.textDisabled, default: color.control },
       borderStyle: 'solid',
       borderWidth: 2,
       boxSizing: 'border-box',
@@ -54,6 +69,7 @@ const styles = create({
     alignItems: 'center',
     backgroundColor: 'transparent',
     borderWidth: 0,
+    color: { ':is([data-disabled])': color.textDisabled, default: color.control },
     cursor: 'inherit',
     display: 'flex',
     flexShrink: 0,
@@ -62,7 +78,7 @@ const styles = create({
     margin: 0,
     outlineColor: color.focusRing,
     outlineOffset: 0,
-    outlineStyle: { ':focus-visible': 'solid', default: 'none' },
+    outlineStyle: { default: 'none', [when.siblingBefore(':focus-visible')]: 'solid' },
     outlineWidth: 2,
     padding: 0,
     position: 'relative',
@@ -70,14 +86,20 @@ const styles = create({
     scrollMargin: 8,
     width: 32,
   },
-  controlDisabled: {
-    '::before': { borderColor: color.textDisabled },
-    color: color.textDisabled,
-  },
   group: {
     display: 'flex',
     flexDirection: 'column',
     gap: 10,
+  },
+  input: {
+    height: 1,
+    margin: 0,
+    opacity: 0,
+    position: 'absolute',
+    width: 1,
+  },
+  label: {
+    cursor: 'inherit',
   },
   mark: {
     backgroundColor: color.controlMark,
@@ -88,11 +110,11 @@ const styles = create({
   row: {
     WebkitTapHighlightColor: 'transparent',
     alignItems: 'center',
-    // Dims with the control, whether the item or its whole group is disabled
-    color: { default: color.text, [when.descendant('[data-disabled]')]: color.textDisabled },
-    cursor: { default: 'pointer', [when.descendant('[data-disabled]')]: 'default' },
+    color: { ':is([data-disabled])': color.textDisabled, default: color.text },
+    cursor: { ':is([data-disabled])': 'default', default: 'pointer' },
     display: 'flex',
     gap: 12,
+    position: 'relative',
     userSelect: 'none',
   },
 })

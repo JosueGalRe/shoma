@@ -36,6 +36,7 @@
     "effect": "catalog:",
     "effect-solutions": "^0.5.3",
     "eslint-plugin-perfectionist": "^5.14.0",
+    "eslint-plugin-solid": "catalog:",
     "playwright": "^1.66.1",
     "tsrs": "catalog:",
     "vite-plus": "catalog:"

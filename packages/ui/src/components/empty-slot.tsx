@@ -1,16 +1,20 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, JSX } from '@solidjs/web'
+import { omit } from 'solid-js'
 
-import { Button as BaseButton } from '@base-ui/react/button'
-import { create, props } from '@stylexjs/stylex'
+import { Button as BaseButton } from '@kobalte/core/button'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { color } from '../tokens/color.stylex'
 
 import type { StyleXStyles } from '@stylexjs/stylex'
 
-export type EmptySlotProps = Omit<BaseButton.Props, 'aria-label' | 'children' | 'className' | 'style'> & {
+export type EmptySlotProps = Omit<
+  ComponentProps<typeof BaseButton>,
+  'aria-label' | 'children' | 'class' | 'classList' | 'style'
+> & {
   // Icon-only, so the accessible name is required ("Pick a champion", "Invite a friend")
   'aria-label': string
-  icon: ReactNode
+  icon: JSX.Element
   // Other sizes the screens use (40, 60): set width and height here
   style?: StyleXStyles
   variant?: 'champion' | 'friend'
@@ -18,10 +22,23 @@ export type EmptySlotProps = Omit<BaseButton.Props, 'aria-label' | 'children' | 
 
 // Figma "Champion Slot" (Slots/Square/Empty): a dotted mana-500 square for an unpicked champion, rune or spell, or a
 // Dotted circle to invite a friend
-export function EmptySlot({ disabled = false, icon, style, variant = 'champion', ...rest }: EmptySlotProps) {
+export function EmptySlot(props: EmptySlotProps) {
+  const rest = omit(props, 'disabled', 'icon', 'style', 'variant')
+
+  const variant = () => {
+    return props.variant ?? 'champion'
+  }
+  const disabled = () => {
+    return props.disabled ?? false
+  }
+
   return (
-    <BaseButton {...rest} disabled={disabled} {...props(styles.base, variants[variant], disabled && styles.disabled, style)}>
-      {icon}
+    <BaseButton
+      {...rest}
+      disabled={disabled()}
+      {...attrs(styles.base, variants[variant()], disabled() && styles.disabled, props.style)}
+    >
+      {props.icon}
     </BaseButton>
   )
 }

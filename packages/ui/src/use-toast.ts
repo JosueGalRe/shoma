@@ -1,11 +1,10 @@
-import type { ReactNode } from 'react'
-
-import { Toast } from '@base-ui/react/toast'
+import type { JSX } from '@solidjs/web'
+import { createContext, useContext } from 'solid-js'
 
 export type ToastType = 'error' | 'info' | 'success'
 
 export interface ToastData {
-  buttons?: ReactNode
+  buttons?: () => JSX.Element
   image?: string
 }
 
@@ -18,21 +17,22 @@ export interface ToastOptions extends ToastData {
   type: ToastType
 }
 
+export interface ToastManager {
+  add: (options: ToastOptions) => string
+  close: (id: string) => void
+}
+
+export const ToastContext = createContext<ToastManager | null>(null)
+
 // Shows a toast in the nearest ToastProvider (@shoma/ui/toast). `image` replaces the type's icon (a mode's art, as the
 // Figma's invite snackbar), and `buttons` (icon buttons that answer it) replace the close: such a toast stays until
 // Answered, so it neither times out on its own nor swipes away
-export function useToast() {
-  const manager = Toast.useToastManager<ToastData>()
+export function useToast(): ToastManager {
+  const manager = useContext(ToastContext)
 
-  return {
-    add: ({ action, buttons, image, ...options }: ToastOptions) => {
-      return manager.add({
-        ...options,
-        actionProps: action && { children: action.label, onClick: action.onClick },
-        data: { buttons, image },
-        timeout: buttons ? 0 : options.timeout,
-      })
-    },
-    close: manager.close,
+  if (!manager) {
+    throw new Error('useToast must be used within a ToastProvider.')
   }
+
+  return manager
 }

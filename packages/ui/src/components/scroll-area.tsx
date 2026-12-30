@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react'
+import type { JSX } from '@solidjs/web'
+import { createEffect, createSignal } from 'solid-js'
 
-import { ScrollArea as BaseScrollArea } from '@base-ui/react/scroll-area'
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { color } from '../tokens/color.stylex'
 import { toast } from '../tokens/toast.stylex'
@@ -9,34 +9,53 @@ import { toast } from '../tokens/toast.stylex'
 import type { StyleXStyles } from '@stylexjs/stylex'
 
 export interface ScrollAreaProps {
-  children: ReactNode
+  children: JSX.Element
   // The content box inside the scroll, e.g. its padding and layout
   contentStyle?: StyleXStyles
   // The scroll box itself, sized by its parent (e.g. flexGrow: 1)
   style?: StyleXStyles
 }
 
-// Not drawn in the Figma: a native scroll with a thin overlay thumb that shows while scrolling or hovering. While a toast
-// Shows it scrolls on until its end is above it, or makes what's around it do so where it doesn't scroll itself
-export function ScrollArea({ children, contentStyle, style }: ScrollAreaProps) {
-  return (
-    <BaseScrollArea.Root {...props(styles.root, style)}>
-      <BaseScrollArea.Viewport
-        className={(state) => {
-          return props(styles.viewport, !state.hasOverflowY && styles.viewportWhole).className
-        }}
-      >
-        <BaseScrollArea.Content {...props(contentStyle)}>{children}</BaseScrollArea.Content>
-      </BaseScrollArea.Viewport>
+// Not drawn in the Figma: a native scroll with a thin styled thumb. While a toast shows it scrolls on until its end
+// Is above it, or lets what's around it scroll when it has no vertical overflow itself
+export function ScrollArea(props: ScrollAreaProps) {
+  const [viewport, setViewport] = createSignal<HTMLDivElement | null>(null)
+  const [hasOverflowY, setHasOverflowY] = createSignal(false)
 
-      <BaseScrollArea.Scrollbar
-        className={(state) => {
-          return props(styles.scrollbar, (state.hovering || state.scrolling) && styles.scrollbarVisible).className
-        }}
-      >
-        <BaseScrollArea.Thumb {...props(styles.thumb)} />
-      </BaseScrollArea.Scrollbar>
-    </BaseScrollArea.Root>
+  createEffect(viewport, (node) => {
+    if (!node) {
+      return undefined
+    }
+
+    const update = () => {
+      setHasOverflowY(node.scrollHeight > node.clientHeight + 1)
+    }
+
+    update()
+
+    if (typeof ResizeObserver === 'undefined') {
+      return undefined
+    }
+
+    const observer = new ResizeObserver(update)
+
+    observer.observe(node)
+
+    if (node.firstElementChild) {
+      observer.observe(node.firstElementChild)
+    }
+
+    return () => {
+      observer.disconnect()
+    }
+  })
+
+  return (
+    <div {...attrs(styles.root, props.style)}>
+      <div ref={setViewport} {...attrs(styles.viewport, !hasOverflowY() && styles.viewportWhole)}>
+        <div {...attrs(props.contentStyle)}>{props.children}</div>
+      </div>
+    </div>
   )
 }
 
@@ -44,26 +63,6 @@ const styles = create({
   root: {
     minHeight: 0,
     position: 'relative',
-  },
-  scrollbar: {
-    display: 'flex',
-    margin: 2,
-    // Always there on a short screen, where content that fits on the others gets cut
-    opacity: { '@media (max-height: 620px)': 1, default: 0 },
-    pointerEvents: 'none',
-    transitionDuration: '200ms',
-    transitionProperty: 'opacity',
-    transitionTimingFunction: 'ease-out',
-    width: 4,
-  },
-  scrollbarVisible: {
-    opacity: 1,
-    pointerEvents: 'auto',
-  },
-  thumb: {
-    backgroundColor: color.border,
-    borderRadius: 2,
-    width: '100%',
   },
   viewport: {
     // After the content, whose own height and centering stay as they are
@@ -80,8 +79,11 @@ const styles = create({
     outlineOffset: -2,
     outlineStyle: { ':focus-visible': 'solid', default: 'none' },
     outlineWidth: 2,
+    overflowY: 'auto',
     overscrollBehavior: 'contain',
     scrollPaddingBlockEnd: toast.room,
+    scrollbarColor: `${color.border} transparent`,
+    scrollbarWidth: 'thin',
   },
   // On a short screen what's around it may be what scrolls, also from over it
   viewportWhole: {

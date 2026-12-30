@@ -1,5 +1,7 @@
-import { Avatar as BaseAvatar } from '@base-ui/react/avatar'
-import { create, props } from '@stylexjs/stylex'
+import { Show } from '@solidjs/web'
+
+import { Image } from '@kobalte/core/image'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { text } from '../text'
 import { color } from '../tokens/color.stylex'
@@ -21,33 +23,43 @@ export interface AvatarProps {
 }
 
 // Figma "Avatar": a round profile icon with a white edge and an optional presence dot
-export function Avatar({ image, name, online = false, size = 'medium', status, style }: AvatarProps) {
-  const picture = (
-    <BaseAvatar.Root {...props(styles.picture, sizes[size], status === undefined && style)}>
-      {image ? <BaseAvatar.Image alt={status === undefined ? name : ''} src={image} {...props(styles.image)} /> : null}
+export function Avatar(props: AvatarProps) {
+  const size = () => {
+    return props.size ?? 'medium'
+  }
 
-      <BaseAvatar.Fallback aria-hidden {...props(styles.initials)}>
-        {initials(name)}
-      </BaseAvatar.Fallback>
+  function renderPicture() {
+    return (
+      <Image {...attrs(styles.picture, sizes[size()], props.status === undefined && props.style)}>
+        <Show when={props.image}>
+          {(image) => {
+            return <Image.Img alt={props.status === undefined ? props.name : ''} src={image()} {...attrs(styles.image)} />
+          }}
+        </Show>
 
-      {online ? <span aria-hidden {...props(styles.badge, badges[size])} /> : null}
-    </BaseAvatar.Root>
-  )
+        <Image.Fallback aria-hidden="true" {...attrs(styles.initials)}>
+          {initials(props.name)}
+        </Image.Fallback>
 
-  if (status === undefined) {
-    return picture
+        <Show when={props.online}>
+          <span aria-hidden="true" {...attrs(styles.badge, badges[size()])} />
+        </Show>
+      </Image>
+    )
   }
 
   return (
-    <div {...props(styles.row, style)}>
-      {picture}
+    <Show fallback={renderPicture()} when={props.status !== undefined}>
+      <div {...attrs(styles.row, props.style)}>
+        {renderPicture()}
 
-      <div {...props(styles.text)}>
-        <span {...props(text.heading3Medium, styles.line)}>{name}</span>
+        <div {...attrs(styles.text)}>
+          <span {...attrs(text.heading3Medium, styles.line)}>{props.name}</span>
 
-        <span {...props(text.body1, styles.line)}>{status}</span>
+          <span {...attrs(text.body1, styles.line)}>{props.status}</span>
+        </div>
       </div>
-    </div>
+    </Show>
   )
 }
 

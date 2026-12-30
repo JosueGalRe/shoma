@@ -1,8 +1,9 @@
-import { useRef } from 'react'
-import type { ReactNode } from 'react'
+import { Show } from '@solidjs/web'
+import type { ComponentProps, JSX } from '@solidjs/web'
+import { omit } from 'solid-js'
 
-import { Field } from '@base-ui/react/field'
-import { create, props } from '@stylexjs/stylex'
+import { TextField as BaseTextField } from '@kobalte/core/text-field'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { FieldMessage } from '../field-message'
 import { text } from '../text'
@@ -16,66 +17,104 @@ import type { StyleXStyles } from '@stylexjs/stylex'
 // A visible label, or an aria-label when the screen shows none (search fields)
 type TextFieldLabelProps = { 'aria-label'?: never; label: string } | { 'aria-label': string; label?: never }
 
-export type TextFieldProps = Omit<Field.Control.Props, 'aria-label' | 'className' | 'onValueChange' | 'style' | 'value'> &
+export type TextFieldProps = Omit<
+  ComponentProps<typeof BaseTextField.Input>,
+  'aria-label' | 'class' | 'classList' | 'disabled' | 'name' | 'onChange' | 'readonly' | 'required' | 'style' | 'value'
+> &
   TextFieldLabelProps & {
     // Shows the clear button while there is text; it needs its own accessible name
     clearLabel?: string
     description?: string
+    disabled?: boolean
     error?: string
+    name?: string
     onValueChange: (value: string) => void
+    readOnly?: boolean
+    required?: boolean
     // Inside the box before the text, e.g. a small IconButton
-    start?: ReactNode
+    start?: JSX.Element
     style?: StyleXStyles
     value: string
   }
 
 // Figma "Text Field" (UI KIT): label, 48px box, helper or error text. Errors only recolor the helper text, as in Figma.
-export function TextField({
-  clearLabel,
-  description,
-  disabled = false,
-  error,
-  label,
-  onValueChange,
-  start,
-  style,
-  value,
-  ...rest
-}: TextFieldProps) {
-  const inputRef = useRef<HTMLInputElement>(null)
+export function TextField(props: TextFieldProps) {
+  const rest = omit(
+    props,
+    'clearLabel',
+    'description',
+    'disabled',
+    'error',
+    'label',
+    'name',
+    'onValueChange',
+    'readOnly',
+    'required',
+    'start',
+    'style',
+    'value',
+  )
+
+  let inputRef: HTMLInputElement | undefined
+
+  const disabled = () => {
+    return props.disabled ?? false
+  }
 
   return (
-    <Field.Root disabled={disabled} invalid={Boolean(error)} {...props(styles.root, style)}>
-      {label ? <Field.Label {...props(text.marcellus13, styles.label)}>{label}</Field.Label> : null}
+    <BaseTextField
+      disabled={disabled()}
+      name={props.name}
+      readOnly={props.readOnly}
+      required={props.required}
+      validationState={props.error ? 'invalid' : 'valid'}
+      value={props.value}
+      onChange={props.onValueChange}
+      {...attrs(styles.root, props.style)}
+    >
+      <Show when={props.label}>
+        {(label) => {
+          return <BaseTextField.Label {...attrs(text.marcellus13, styles.label)}>{label()}</BaseTextField.Label>
+        }}
+      </Show>
 
-      <div {...props(styles.box)}>
-        {start}
+      <div {...attrs(styles.box)}>
+        {props.start}
 
-        <Field.Control
+        <BaseTextField.Input
           {...rest}
-          ref={inputRef}
-          value={value}
-          onValueChange={onValueChange}
-          {...props(text.marcellus16, styles.input, disabled && styles.inputDisabled)}
+          ref={(node: HTMLInputElement) => {
+            inputRef = node
+          }}
+          {...attrs(text.marcellus16, styles.input, disabled() && styles.inputDisabled)}
         />
 
-        {clearLabel && value !== '' && !disabled ? (
-          <IconButton
-            aria-label={clearLabel}
-            size="small"
-            style={styles.clear}
-            onClick={() => {
-              onValueChange('')
-              inputRef.current?.focus()
-            }}
-          >
-            <Icon name="close" />
-          </IconButton>
-        ) : null}
+        <Show when={props.clearLabel && props.value !== '' && !disabled() ? props.clearLabel : undefined}>
+          {(clearLabel) => {
+            return (
+              <IconButton
+                aria-label={clearLabel()}
+                size="small"
+                style={styles.clear}
+                onClick={() => {
+                  props.onValueChange('')
+                  inputRef?.focus()
+                }}
+              >
+                <Icon name="close" />
+              </IconButton>
+            )
+          }}
+        </Show>
       </div>
 
-      <FieldMessage description={description} error={error} />
-    </Field.Root>
+      <FieldMessage
+        Description={BaseTextField.Description}
+        Error={BaseTextField.ErrorMessage}
+        description={props.description}
+        error={props.error}
+      />
+    </BaseTextField>
   )
 }
 

@@ -1,5 +1,8 @@
-import { Button as BaseButton } from '@base-ui/react/button'
-import { create, props } from '@stylexjs/stylex'
+import type { ComponentProps } from '@solidjs/web'
+import { omit } from 'solid-js'
+
+import { Button as BaseButton } from '@kobalte/core/button'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { text } from '../text'
 import { color } from '../tokens/color.stylex'
@@ -11,21 +14,36 @@ type ButtonVariantProps =
   | { size?: 'large'; variant?: 'primary' | 'secondary' }
   | { size?: 'large' | 'medium'; variant: 'tertiary' }
 
-export type ButtonProps = Omit<BaseButton.Props, 'className' | 'style'> & ButtonVariantProps & { style?: StyleXStyles }
+export type ButtonProps = Omit<ComponentProps<typeof BaseButton>, 'class' | 'classList' | 'style'> &
+  ButtonVariantProps & {
+    style?: StyleXStyles
+  }
 
-export function Button({ disabled = false, size = 'large', style, variant = 'primary', ...rest }: ButtonProps) {
+export function Button(props: ButtonProps) {
+  const rest = omit(props, 'disabled', 'size', 'style', 'variant')
+
+  const size = () => {
+    return props.size ?? 'large'
+  }
+  const variant = () => {
+    return props.variant ?? 'primary'
+  }
+  const disabled = () => {
+    return props.disabled ?? false
+  }
+
   return (
     <BaseButton
       {...rest}
-      disabled={disabled}
-      {...props(
+      disabled={disabled()}
+      {...attrs(
         styles.base,
-        size === 'large' ? text.marcellus16 : text.marcellus13,
-        size === 'medium' && styles.medium,
-        variant !== 'tertiary' && styles.dots,
-        variants[variant],
-        disabled && disabledVariants[variant],
-        style,
+        size() === 'large' ? text.marcellus16 : text.marcellus13,
+        size() === 'medium' && styles.medium,
+        variant() !== 'tertiary' && styles.dots,
+        variants[variant()],
+        disabled() && disabledVariants[variant()],
+        props.style,
       )}
     />
   )
@@ -89,7 +107,7 @@ const variants = create({
   },
 })
 
-// Later in props() than variants, so they replace the :active values too
+// Later in attrs() than variants, so they replace the :active values too
 const disabledVariants = create({
   primary: {
     backgroundImage: color.primaryGradientDisabled,

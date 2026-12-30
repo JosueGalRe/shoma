@@ -1,103 +1,200 @@
-import type { ReactNode } from 'react'
+import { Portal, Show } from '@solidjs/web'
+import type { JSX } from '@solidjs/web'
+import { type Accessor, createSignal, createUniqueId, onCleanup, type Setter } from 'solid-js'
 
-import { Toast } from '@base-ui/react/toast'
-import { create, props } from '@stylexjs/stylex'
+import { Toast } from '@kobalte/core/toast'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { useOverlayContainer } from '../overlay-container'
 import { text } from '../text'
 import { toastBox } from '../toast-foot'
 import { color } from '../tokens/color.stylex'
+import { ToastContext, type ToastManager, type ToastOptions } from '../use-toast'
 
 import { Button } from './button'
 import { FadeImage } from './fade-image'
 import { Icon } from './icon'
 import { IconButton } from './icon-button'
 
-import type { ToastData, ToastType } from '../use-toast'
 import type { StyleXStyles } from '@stylexjs/stylex'
 
-// Figma "Snackbar" (UI KIT): one at a time at the bottom of the screen; a newer one fades over the older
-export function ToastProvider({
-  children,
-  closeLabel,
-  hideOnExit,
-  style,
-}: {
-  children: ReactNode
+export interface ToastProviderProps {
+  children: JSX.Element
   // Accessible name of every toast's close button
   closeLabel: string
   hideOnExit?: (id: string) => boolean
   // The viewport sits 24px above the bottom, or 16 over a sheet's footer; screens with bottom actions lift it with this,
   // And it glides between lifts, unless what it's over is moving it (toast-foot.ts)
   style?: StyleXStyles
-}) {
-  const container = useOverlayContainer()
+}
+
+interface ToastItemProps {
+  closeLabel: string
+  hiddenOnExit: boolean
+  onUnmount: () => void
+  options: Accessor<ToastOptions>
+  toastId: number
+}
+
+function ToastItem(props: ToastItemProps) {
+  const boxRef = toastBox()
+  const isPersistent = () => {
+    const current = props.options()
+
+    return current.buttons !== undefined || current.timeout === 0
+  }
+  const duration = () => {
+    const { timeout } = props.options()
+
+    return timeout && timeout > 0 ? timeout : undefined
+  }
+
+  onCleanup(() => {
+    props.onUnmount()
+  })
 
   return (
-    <Toast.Provider limit={1}>
-      {children}
+    <Toast
+      ref={boxRef}
+      duration={duration()}
+      persistent={isPersistent()}
+      toastId={props.toastId}
+      onSwipeMove={
+        props.options().buttons
+          ? (event) => {
+              event.preventDefault()
+            }
+          : undefined
+      }
+      {...attrs(styles.toast, bars[props.options().type], props.hiddenOnExit && styles.hideOnClose)}
+    >
+      <Show
+        when={props.options().image}
+        fallback={<Icon name={props.options().type === 'success' ? 'success' : 'error'} style={icons[props.options().type]} />}
+      >
+        {(image) => {
+          return <FadeImage src={image()} style={styles.image} />
+        }}
+      </Show>
 
-      <Toast.Portal container={container ?? undefined}>
-        <Toast.Viewport {...props(styles.viewport, style)}>
-          <ToastList closeLabel={closeLabel} hideOnExit={hideOnExit} />
-        </Toast.Viewport>
-      </Toast.Portal>
-    </Toast.Provider>
+      <Toast.Title {...attrs(text.marcellus13, styles.title)}>{props.options().title}</Toast.Title>
+
+      <Show
+        when={props.options().buttons}
+        fallback={
+          <>
+            <Show when={props.options().action}>
+              {(action) => {
+                return (
+                  <Button
+                    size="medium"
+                    variant="tertiary"
+                    onClick={() => {
+                      action().onClick()
+                      Toast.toaster.dismiss(props.toastId)
+                    }}
+                  >
+                    {action().label}
+                  </Button>
+                )
+              }}
+            </Show>
+
+            <Toast.CloseButton aria-label={props.closeLabel} as={IconButton} size="small">
+              <Icon name="close" />
+            </Toast.CloseButton>
+          </>
+        }
+      >
+        {(buttons) => {
+          return <div {...attrs(styles.buttons)}>{buttons()()}</div>
+        }}
+      </Show>
+    </Toast>
   )
 }
 
-function ToastList({ closeLabel, hideOnExit }: { closeLabel: string; hideOnExit?: (id: string) => boolean }) {
-  const { toasts } = Toast.useToastManager<ToastData>()
-
-  return toasts.map((toast) => {
-    // Leave the root to finish closing, without keeping expired actions mounted.
-    if (toast.transitionStatus === 'ending' && hideOnExit?.(toast.id)) {
-      return <Toast.Root key={toast.id} toast={toast} {...props(styles.removed)} />
-    }
-
-    const type = isToastType(toast.type) ? toast.type : 'info'
-    const buttons = toast.data?.buttons
-    const image = toast.data?.image
-
-    return (
-      <Toast.Root
-        key={toast.id}
-        // Not one on its way out, nor under a newer one: their heights would add up
-        ref={toast.transitionStatus === 'ending' || toast.limited === true ? undefined : toastBox}
-        swipeDirection={buttons ? [] : undefined}
-        toast={toast}
-        {...props(styles.toast, bars[type], (toast.transitionStatus !== undefined || toast.limited === true) && styles.hidden)}
-      >
-        {image ? (
-          <FadeImage src={image} style={styles.image} />
-        ) : (
-          <Icon name={type === 'success' ? 'success' : 'error'} style={icons[type]} />
-        )}
-
-        <Toast.Title {...props(text.marcellus13, styles.title)} />
-
-        {buttons ? (
-          <div {...props(styles.buttons)}>{buttons}</div>
-        ) : (
-          <>
-            <Toast.Action render={<Button size="medium" variant="tertiary" />} />
-
-            <Toast.Close
-              render={
-                <IconButton aria-label={closeLabel} size="small">
-                  <Icon name="close" />
-                </IconButton>
-              }
-            />
-          </>
-        )}
-      </Toast.Root>
-    )
-  })
+interface ToastEntry {
+  numericId: number
+  options: Accessor<ToastOptions>
+  setOptions: Setter<ToastOptions>
 }
 
-function isToastType(type: string | undefined): type is ToastType {
-  return type === 'error' || type === 'info' || type === 'success'
+// Figma "Snackbar" (UI KIT): one at a time at the bottom of the screen; a newer one fades over the older
+export function ToastProvider(props: ToastProviderProps) {
+  const container = useOverlayContainer()
+  const regionId = createUniqueId()
+  const entries = new Map<string, ToastEntry>()
+  let sequence = 0
+
+  const manager: ToastManager = {
+    add(options) {
+      const id = options.id ?? `toast-${(sequence += 1)}`
+      const existing = entries.get(id)
+
+      if (existing !== undefined) {
+        existing.setOptions(() => {
+          return options
+        })
+
+        return id
+      }
+
+      const [readOptions, setOptions] = createSignal(options)
+      const numericId = Toast.toaster.show(
+        (toastProps) => {
+          return (
+            <ToastItem
+              closeLabel={props.closeLabel}
+              hiddenOnExit={props.hideOnExit?.(id) ?? false}
+              options={readOptions}
+              toastId={toastProps.toastId}
+              onUnmount={() => {
+                if (entries.get(id)?.numericId === numericId) {
+                  entries.delete(id)
+                }
+              }}
+            />
+          )
+        },
+        { region: regionId },
+      )
+
+      entries.set(id, { numericId, options: readOptions, setOptions })
+
+      return id
+    },
+    close(id) {
+      const entry = entries.get(id)
+
+      if (entry === undefined) {
+        return
+      }
+
+      entries.delete(id)
+      Toast.toaster.dismiss(entry.numericId)
+    },
+  }
+
+  onCleanup(() => {
+    for (const entry of entries.values()) {
+      Toast.toaster.dismiss(entry.numericId)
+    }
+
+    entries.clear()
+  })
+
+  return (
+    <ToastContext value={manager}>
+      {props.children}
+
+      <Portal mount={container() ?? undefined}>
+        <Toast.Region limit={1} regionId={regionId} swipeDirection="down" topLayer>
+          <Toast.List {...attrs(styles.viewport, props.style)} />
+        </Toast.Region>
+      </Portal>
+    </ToastContext>
+  )
 }
 
 const styles = create({
@@ -105,10 +202,8 @@ const styles = create({
     display: 'flex',
     flexShrink: 0,
   },
-  // Enter, exit and replaced-by-a-newer-toast; Base UI waits for the transition before unmounting
-  hidden: {
-    opacity: 0,
-    transform: { '@media (prefers-reduced-motion: reduce)': 'none', default: 'translateY(16px)' },
+  hideOnClose: {
+    display: { ':is([data-closed])': 'none', default: 'flex' },
   },
   // Figma: the art 24px, where the type's icon goes
   image: {
@@ -116,9 +211,6 @@ const styles = create({
     height: 24,
     objectFit: 'contain',
     width: 24,
-  },
-  removed: {
-    display: 'none',
   },
   title: {
     color: color.text,
@@ -138,29 +230,36 @@ const styles = create({
     borderColor: color.border,
     borderStyle: 'solid',
     borderWidth: 1,
-    bottom: 0,
     boxShadow: '0 12px 32px rgb(0 0 0 / 45%)',
     boxSizing: 'border-box',
     display: 'flex',
     gap: 14,
-    insetInline: 0,
     minHeight: 54,
-    opacity: 1,
+    opacity: { ':is([data-closed])': 0, default: 1 },
     paddingBlock: 10,
     paddingInlineEnd: 10,
     paddingInlineStart: 16,
-    position: 'absolute',
-    // Follows the finger while swiping it away (down or right)
-    transform: 'translate(var(--toast-swipe-movement-x, 0px), var(--toast-swipe-movement-y, 0px))',
-    transitionDuration: '200ms',
+    position: 'relative',
+    // Follows the finger while swiping it away
+    transform: {
+      ':is([data-closed])': 'translateY(16px)',
+      default: 'translate(var(--kb-toast-swipe-move-x, 0px), var(--kb-toast-swipe-move-y, 0px))',
+    },
+    transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
     transitionProperty: 'opacity, transform',
     transitionTimingFunction: 'ease-out',
+    width: '100%',
   },
   viewport: {
     // The sheet's footer already takes in the safe area
     bottom: 'max(24px + env(safe-area-inset-bottom), var(--toast-sheet-foot, 0px) + 16px)',
+    display: 'flex',
+    flexDirection: 'column',
     insetInline: 0,
+    listStyle: 'none',
+    margin: 0,
     marginInline: 'auto',
+    padding: 0,
     position: 'fixed',
     transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: 'var(--toast-glide, 200ms)' },
     transitionProperty: 'bottom',

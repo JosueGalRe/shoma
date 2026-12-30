@@ -1,7 +1,4 @@
-import type { MouseEvent } from 'react'
-
-import { create, props } from '@stylexjs/stylex'
-import { Info } from 'lucide-react'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { color } from '../tokens/color.stylex'
 
@@ -9,22 +6,38 @@ import type { StyleXStyles } from '@stylexjs/stylex'
 
 // The optional info badge of Tile and RoundTile: both take either both props or neither
 export type TileInfoProps =
-  | { infoLabel: string; onInfoClick: (event: MouseEvent<HTMLButtonElement>) => void }
+  | { infoLabel: string; onInfoClick: (event: MouseEvent) => void }
   | { infoLabel?: never; onInfoClick?: never }
 
 // Figma "info": a shimmer-500 dot with a mana-50 outline and "i", a button of its own beside the tile's toggle
-export function TileInfo({
-  label,
-  onClick,
-  style,
-}: {
-  label: string
-  onClick: (event: MouseEvent<HTMLButtonElement>) => void
-  style: StyleXStyles
-}) {
+export function TileInfo(props: { label: string; onClick: (event: MouseEvent) => void; style: StyleXStyles }) {
   return (
-    <button aria-label={label} type="button" onClick={onClick} {...props(styles.info, style)}>
-      <Info size={22} strokeWidth={1.5} {...props(styles.icon)} />
+    <button
+      aria-label={props.label}
+      type="button"
+      onClick={(event) => {
+        props.onClick(event)
+      }}
+      {...attrs(styles.info, props.style)}
+    >
+      <svg
+        aria-hidden="true"
+        fill="none"
+        height={22}
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width={1.5}
+        viewBox="0 0 24 24"
+        width={22}
+        {...attrs(styles.icon)}
+      >
+        <circle cx="12" cy="12" r="10" />
+
+        <path d="M12 16v-4" />
+
+        <path d="M12 8h.01" />
+      </svg>
     </button>
   )
 }

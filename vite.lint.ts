@@ -57,6 +57,10 @@ export const lintConfig: UserConfig['lint'] = {
       specifier: '@tanstack/eslint-plugin-router',
     },
     {
+      name: 'solid',
+      specifier: 'eslint-plugin-solid',
+    },
+    {
       name: 'style',
       specifier: '@stylistic/eslint-plugin',
     },
@@ -115,6 +119,29 @@ export const lintConfig: UserConfig['lint'] = {
       },
     },
     {
+      files: ['packages/ui/**/*.{ts,tsx}'],
+      rules: {
+        'react/capitalized-calls': 'off',
+        'react/exhaustive-deps': 'off',
+        'react/exhaustive-effect-dependencies': 'off',
+        'react/globals': 'off',
+        'react/immutability': 'off',
+        'react/jsx-handler-names': 'off',
+        'react/no-array-index-key': 'off',
+        'react/no-unstable-nested-components': 'off',
+        'react/only-export-components': 'off',
+        'react/purity': 'off',
+        'react/rules-of-hooks': 'off',
+        'react/set-state-in-effect': 'off',
+        'solid/jsx-no-undef': 'error',
+        'solid/no-destructure': 'error',
+        'solid/no-react-deps': 'error',
+        'solid/no-react-specific-props': 'error',
+        'solid/prefer-for': 'error',
+        'solid/reactivity': 'error',
+      },
+    },
+    {
       files: [
         'scripts/**/*',
         '**/tests/**/*',
@@ -127,6 +154,7 @@ export const lintConfig: UserConfig['lint'] = {
         'playwright.config.*',
         'loom/vite.config.ts',
         'leyline/vite.config.ts',
+        'packages/ui/vite.config.ts',
       ],
       rules: {
         'import/no-nodejs-modules': 'off',
@@ -316,12 +344,12 @@ export const lintConfig: UserConfig['lint'] = {
       {
         customGroups: [
           {
-            elementNamePattern: ['^react$'],
+            elementNamePattern: ['^react$', '^solid-js$', '^@solidjs/web$'],
             groupName: 'react',
             selector: 'type',
           },
           {
-            elementNamePattern: ['^react$'],
+            elementNamePattern: ['^react$', '^solid-js$', '^@solidjs/web$'],
             groupName: 'react',
           },
         ],

@@ -1,5 +1,8 @@
-// The controls at the bottom of what's in front, which the toasts stay over: a ref for each element of them, whose heights
-// Add up in a CSS variable as they grow, shrink, come and go. `slidesIn` when they come with an animation of their own
+import { createEffect, createSignal } from 'solid-js'
+
+// The controls at the bottom of what's in front, which the toasts stay over: call the returned factory inside a
+// Component body to get a ref callback whose element's height adds up in a CSS variable as it grows, shrinks, comes
+// And goes. `slidesIn` when it comes with an animation of its own
 export function createToastFoot(property: `--${string}`, { slidesIn = false } = {}) {
   const heights = new Map<HTMLElement, number>()
   let last = 0
@@ -32,42 +35,48 @@ export function createToastFoot(property: `--${string}`, { slidesIn = false } = 
     }
   }
 
-  return (element: HTMLElement | null) => {
-    if (!element) {
-      return undefined
-    }
+  return function useToastFootRef(): (element: HTMLElement | null) => void {
+    const [element, setElement] = createSignal<HTMLElement | null>(null)
 
-    const observer =
-      typeof ResizeObserver === 'undefined'
-        ? undefined
-        : new ResizeObserver(() => {
-            heights.set(element, element.offsetHeight)
+    createEffect(element, (node) => {
+      if (!node) {
+        return undefined
+      }
 
-            write((isGrowing) => {
-              return isGrowing || element.getAnimations().length > 0
+      const observer =
+        typeof ResizeObserver === 'undefined'
+          ? undefined
+          : new ResizeObserver(() => {
+              heights.set(node, node.offsetHeight)
+
+              write((isGrowing) => {
+                return isGrowing || node.getAnimations().length > 0
+              })
             })
+
+      heights.set(node, node.offsetHeight)
+
+      write((isGrowing) => {
+        return isGrowing && !slidesIn
+      })
+
+      // Its padding too: over an open keyboard that's all that changes
+      observer?.observe(node, { box: 'border-box' })
+
+      return () => {
+        observer?.disconnect()
+        heights.delete(node)
+
+        // After the commit, where the next screen's may take its place
+        queueMicrotask(() => {
+          write(() => {
+            return false
           })
-
-    heights.set(element, element.offsetHeight)
-
-    write((isGrowing) => {
-      return isGrowing && !slidesIn
+        })
+      }
     })
 
-    // Its padding too: over an open keyboard that's all that changes
-    observer?.observe(element, { box: 'border-box' })
-
-    return () => {
-      observer?.disconnect()
-      heights.delete(element)
-
-      // After the commit, where the next screen's may take its place
-      queueMicrotask(() => {
-        write(() => {
-          return false
-        })
-      })
-    }
+    return setElement
   }
 }
 

@@ -1,4 +1,6 @@
-import { create, props } from '@stylexjs/stylex'
+import { Show } from '@solidjs/web'
+
+import { attrs, create } from '@stylexjs/stylex'
 
 import { color } from '../tokens/color.stylex'
 
@@ -9,18 +11,25 @@ export interface ScreenBackgroundProps {
 
 // Figma "Backgroun Gradient": fixed behind the whole screen. The Figma's blurred ellipses are kept as blurred
 // Ellipses: a mana glow at the top of the plain one, dark vignettes at the top of the art and the bottom of both.
-export function ScreenBackground({ image }: ScreenBackgroundProps) {
+export function ScreenBackground(props: ScreenBackgroundProps) {
   return (
-    <div aria-hidden {...props(styles.root)}>
-      {image ? (
-        <div
-          {...props(styles.art, styles.artImage(`linear-gradient(${color.artScrim}, ${color.artScrim}), url("${image}")`))}
-        />
-      ) : null}
+    <div aria-hidden="true" {...attrs(styles.root)}>
+      <Show when={props.image}>
+        {(image) => {
+          return (
+            <div
+              {...attrs(
+                styles.art,
+                styles.artImage(`linear-gradient(${color.artScrim}, ${color.artScrim}), url("${image()}")`),
+              )}
+            />
+          )
+        }}
+      </Show>
 
-      <div {...props(styles.ellipse, image ? styles.topVignette : styles.glow)} />
+      <div {...attrs(styles.ellipse, props.image ? styles.topVignette : styles.glow)} />
 
-      <div {...props(styles.ellipse, styles.bottomVignette)} />
+      <div {...attrs(styles.ellipse, styles.bottomVignette)} />
     </div>
   )
 }

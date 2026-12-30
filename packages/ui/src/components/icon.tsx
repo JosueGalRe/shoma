@@ -1,4 +1,6 @@
-import { create, props } from '@stylexjs/stylex'
+import { For } from '@solidjs/web'
+
+import { attrs, create } from '@stylexjs/stylex'
 
 import { icons } from '../icon-paths'
 import { color } from '../tokens/color.stylex'
@@ -16,18 +18,34 @@ export interface IconProps {
 }
 
 // Figma "Icons" (UI KIT), drawn in currentColor. Decorative: the control that holds it carries the label.
-export function Icon({ name, size = 24, style }: IconProps) {
-  const { main, muted = [] }: IconPaths = icons[name]
+export function Icon(props: IconProps) {
+  const paths = (): IconPaths => {
+    return icons[props.name]
+  }
+  const size = () => {
+    return props.size ?? 24
+  }
 
   return (
-    <svg aria-hidden fill="currentColor" height={size} viewBox="0 0 24 24" width={size} {...props(styles.base, style)}>
-      {main.map((d) => {
-        return <path key={d} d={d} />
-      })}
+    <svg
+      aria-hidden="true"
+      fill="currentColor"
+      height={size()}
+      viewBox="0 0 24 24"
+      width={size()}
+      {...attrs(styles.base, props.style)}
+    >
+      <For each={paths().main}>
+        {(d) => {
+          return <path d={d} />
+        }}
+      </For>
 
-      {muted.map((d) => {
-        return <path key={d} d={d} {...props(styles.muted)} />
-      })}
+      <For each={paths().muted ?? []}>
+        {(d) => {
+          return <path d={d} {...attrs(styles.muted)} />
+        }}
+      </For>
     </svg>
   )
 }

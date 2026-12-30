@@ -1,4 +1,4 @@
-import { create, keyframes, props } from '@stylexjs/stylex'
+import { attrs, create, keyframes } from '@stylexjs/stylex'
 
 import { color } from '../tokens/color.stylex'
 
@@ -11,12 +11,12 @@ export interface LoaderProps {
 }
 
 // Figma "Loader": a thin mana ring that fades along its length and spins around a still dot
-export function Loader({ 'aria-label': ariaLabel, style }: LoaderProps) {
+export function Loader(props: LoaderProps) {
   return (
-    <div aria-label={ariaLabel} role="progressbar" {...props(styles.loader, style)}>
-      <span {...props(styles.ring)} />
+    <div aria-label={props['aria-label']} role="progressbar" {...attrs(styles.loader, props.style)}>
+      <span {...attrs(styles.ring)} />
 
-      <span {...props(styles.dot)} />
+      <span {...attrs(styles.dot)} />
     </div>
   )
 }

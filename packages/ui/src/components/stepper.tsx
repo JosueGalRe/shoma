@@ -1,5 +1,8 @@
-import { Progress } from '@base-ui/react/progress'
-import { create, props } from '@stylexjs/stylex'
+import { For } from '@solidjs/web'
+import { createMemo, omit } from 'solid-js'
+
+import { Progress } from '@kobalte/core/progress'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { color } from '../tokens/color.stylex'
 
@@ -16,13 +19,39 @@ export interface StepperProps {
 }
 
 // Figma "Stepper": the create-lobby flow's progress, one 4px segment per step, lit in mana-500 up to the current one
-export function Stepper({ step, steps = 3, style, ...rest }: StepperProps) {
+export function Stepper(props: StepperProps) {
+  const rest = omit(props, 'aria-valuetext', 'step', 'steps', 'style')
+
+  const steps = () => {
+    return props.steps ?? 3
+  }
+  const indices = createMemo(() => {
+    return Array.from({ length: steps() }, (_, index) => {
+      return index
+    })
+  })
+
   return (
-    <Progress.Root {...rest} max={steps} min={0} value={step} {...props(styles.root, style)}>
-      {Array.from({ length: steps }, (_, index) => {
-        return <span key={index} {...props(styles.segment, index < step && styles.done)} />
-      })}
-    </Progress.Root>
+    <Progress
+      {...rest}
+      getValueLabel={
+        props['aria-valuetext']
+          ? () => {
+              return props['aria-valuetext'] ?? ''
+            }
+          : undefined
+      }
+      maxValue={steps()}
+      minValue={0}
+      value={props.step}
+      {...attrs(styles.root, props.style)}
+    >
+      <For each={indices()}>
+        {(index) => {
+          return <span {...attrs(styles.segment, index < props.step && styles.done)} />
+        }}
+      </For>
+    </Progress>
   )
 }
 

@@ -1,8 +1,10 @@
-import type { ReactNode } from 'react'
+import { Show } from '@solidjs/web'
+import type { JSX } from '@solidjs/web'
 
-import { AlertDialog } from '@base-ui/react/alert-dialog'
-import { create, props } from '@stylexjs/stylex'
+import { AlertDialog } from '@kobalte/core/alert-dialog'
+import { attrs, create } from '@stylexjs/stylex'
 
+import { applyFocusTarget, type FocusTarget } from '../focus-target'
 import { useCountedOverlay, useOverlayContainer } from '../overlay-container'
 import { color } from '../tokens/color.stylex'
 import { font } from '../tokens/font.stylex'
@@ -11,75 +13,75 @@ import type { StyleXStyles } from '@stylexjs/stylex'
 
 export interface ModalProps {
   // The answers, usually a primary and a secondary Button at full width
-  children: ReactNode
-  description?: ReactNode
+  children: JSX.Element
+  description?: JSX.Element
   // What takes the focus as it closes, if not what had it before
-  finalFocus?: AlertDialog.Popup.Props['finalFocus']
+  finalFocus?: FocusTarget
   // Over the title, e.g. the error icon of "No Internet Connection"
-  icon?: ReactNode
+  icon?: JSX.Element
   // What takes the focus as it opens, if not its first button
-  initialFocus?: AlertDialog.Popup.Props['initialFocus']
+  initialFocus?: FocusTarget
   onOpenChange: (open: boolean) => void
   open: boolean
   // Replaces the panel's background, e.g. the map art behind "Match found"
   style?: StyleXStyles
   // Usually text; "Match found" wraps it in its countdown ring
-  title: ReactNode
+  title: JSX.Element
 }
 
 // Figma "Modal" (swap request, match found): a centered panel over the dimmed screen with a gradient border and
 // Bracket corners. Built on AlertDialog because it asks for a decision: a stray tap outside must not dismiss it.
-export function Modal({ children, description, finalFocus, icon, initialFocus, onOpenChange, open, style, title }: ModalProps) {
+export function Modal(props: ModalProps) {
   const container = useOverlayContainer()
 
-  useCountedOverlay(open)
-
-  const popupProps = (state: AlertDialog.Popup.State) => {
-    return props(styles.popup, state.transitionStatus !== undefined && styles.popupHidden, style)
-  }
+  useCountedOverlay(() => {
+    return props.open
+  })
 
   return (
-    <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
-      <AlertDialog.Portal container={container ?? undefined}>
-        <AlertDialog.Backdrop
-          className={(state) => {
-            return props(styles.backdrop, state.transitionStatus !== undefined && styles.hidden).className
-          }}
-        />
+    <AlertDialog open={props.open} onOpenChange={props.onOpenChange}>
+      <AlertDialog.Portal mount={container() ?? undefined}>
+        <AlertDialog.Overlay {...attrs(styles.backdrop)} />
 
-        <AlertDialog.Popup
-          finalFocus={finalFocus}
-          initialFocus={initialFocus}
-          className={(state) => {
-            return popupProps(state).className
+        <AlertDialog.Content
+          onCloseAutoFocus={(event) => {
+            applyFocusTarget(event, props.finalFocus)
           }}
-          // A dynamic `style` (the art's url) sets its value inline
-          style={(state) => {
-            return popupProps(state).style
+          onOpenAutoFocus={(event) => {
+            applyFocusTarget(event, props.initialFocus)
           }}
+          {...attrs(styles.popup, props.style)}
         >
-          <span aria-hidden {...props(styles.corner, styles.topLeft)} />
+          <span aria-hidden="true" {...attrs(styles.corner, styles.topLeft)} />
 
-          <span aria-hidden {...props(styles.corner, styles.topRight)} />
+          <span aria-hidden="true" {...attrs(styles.corner, styles.topRight)} />
 
-          <span aria-hidden {...props(styles.corner, styles.bottomLeft)} />
+          <span aria-hidden="true" {...attrs(styles.corner, styles.bottomLeft)} />
 
-          <span aria-hidden {...props(styles.corner, styles.bottomRight)} />
+          <span aria-hidden="true" {...attrs(styles.corner, styles.bottomRight)} />
 
-          {icon ? (
-            <span aria-hidden {...props(styles.icon)}>
-              {icon}
-            </span>
-          ) : null}
+          <Show when={props.icon}>
+            {(icon) => {
+              return (
+                <span aria-hidden="true" {...attrs(styles.icon)}>
+                  {icon()}
+                </span>
+              )
+            }}
+          </Show>
 
-          <AlertDialog.Title {...props(styles.title)}>{title}</AlertDialog.Title>
+          <AlertDialog.Title {...attrs(styles.title)}>{props.title}</AlertDialog.Title>
 
-          {description ? <AlertDialog.Description {...props(styles.description)}>{description}</AlertDialog.Description> : null}
+          <Show when={props.description}>
+            {(description) => {
+              return <AlertDialog.Description {...attrs(styles.description)}>{description()}</AlertDialog.Description>
+            }}
+          </Show>
 
-          {children}
-        </AlertDialog.Popup>
+          {props.children}
+        </AlertDialog.Content>
       </AlertDialog.Portal>
-    </AlertDialog.Root>
+    </AlertDialog>
   )
 }
 
@@ -89,7 +91,7 @@ const styles = create({
   backdrop: {
     backgroundColor: color.overlay,
     inset: 0,
-    opacity: 1,
+    opacity: { ':is([data-closed])': 0, default: 1 },
     position: 'fixed',
     transitionDuration: '200ms',
     transitionProperty: 'opacity',
@@ -129,9 +131,6 @@ const styles = create({
     margin: 0,
     textAlign: 'center',
   },
-  hidden: {
-    opacity: 0,
-  },
   icon: {
     alignSelf: 'center',
     display: 'flex',
@@ -151,22 +150,18 @@ const styles = create({
     height: 'fit-content',
     inset: 0,
     margin: 'auto',
-    opacity: 1,
+    opacity: { ':is([data-closed])': 0, default: 1 },
     outlineStyle: 'none',
     paddingBottom: 24,
     paddingInline: 16,
     paddingTop: 16,
     position: 'fixed',
-    transform: 'scale(1)',
-    transitionDuration: '200ms',
+    transform: { ':is([data-closed])': 'scale(0.96)', default: 'scale(1)' },
+    transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '200ms' },
     transitionProperty: 'opacity, transform',
     transitionTimingFunction: 'ease-out',
     width: 'min(356px, 100% - 56px)',
     zIndex: 60,
-  },
-  popupHidden: {
-    opacity: 0,
-    transform: { '@media (prefers-reduced-motion: reduce)': 'none', default: 'scale(0.96)' },
   },
   title: {
     fontFamily: font.display,

@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react'
+import type { JSX } from '@solidjs/web'
 
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { color } from '../tokens/color.stylex'
 import { font } from '../tokens/font.stylex'
@@ -8,15 +8,15 @@ import { font } from '../tokens/font.stylex'
 import type { StyleXStyles } from '@stylexjs/stylex'
 
 export interface MessageBubbleProps {
-  children: ReactNode
+  children: JSX.Element
   style?: StyleXStyles
   // Figma Type=Sender is the friend's message (left, shimmer), Type=Send is yours (right, navy)
   variant: 'received' | 'sent'
 }
 
 // Figma "Bubble Message": a chat message, squared at the bottom corner on its own side
-export function MessageBubble({ children, style, variant }: MessageBubbleProps) {
-  return <div {...props(styles.bubble, variants[variant], style)}>{children}</div>
+export function MessageBubble(props: MessageBubbleProps) {
+  return <div {...attrs(styles.bubble, variants[props.variant], props.style)}>{props.children}</div>
 }
 
 const styles = create({

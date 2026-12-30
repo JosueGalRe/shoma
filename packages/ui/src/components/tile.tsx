@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { Show } from '@solidjs/web'
+import type { JSX } from '@solidjs/web'
+import { createSignal, omit } from 'solid-js'
 
-import { Toggle } from '@base-ui/react/toggle'
-import { ToggleGroup } from '@base-ui/react/toggle-group'
-import { create, defaultMarker, props, when } from '@stylexjs/stylex'
+import { ToggleGroup } from '@kobalte/core/toggle-group'
+import { attrs, create, defaultMarker, when } from '@stylexjs/stylex'
 
 import { text } from '../text'
 import { color } from '../tokens/color.stylex'
@@ -13,11 +14,50 @@ import { TileInfo } from './tile-info'
 import type { TileInfoProps } from './tile-info'
 import type { StyleXStyles } from '@stylexjs/stylex'
 
-export type TileGroupProps = Omit<ToggleGroup.Props, 'className' | 'style'> & { style?: StyleXStyles }
+export interface TileGroupProps {
+  'aria-label'?: string
+  'aria-labelledby'?: string
+  children: JSX.Element
+  defaultValue?: readonly string[]
+  disabled?: boolean
+  multiple?: boolean
+  onValueChange?: (value: string[]) => void
+  orientation?: 'horizontal' | 'vertical'
+  style?: StyleXStyles
+  value?: readonly string[]
+}
 
 // Single choice by default (champions), `multiple` for picks like the two summoner spells. Arrow keys move between tiles.
-export function TileGroup({ style, ...rest }: TileGroupProps) {
-  return <ToggleGroup {...rest} {...props(styles.group, style)} />
+export function TileGroup(props: TileGroupProps) {
+  const rest = omit(props, 'defaultValue', 'multiple', 'onValueChange', 'style', 'value')
+
+  return (
+    <Show
+      when={props.multiple}
+      fallback={
+        <ToggleGroup
+          {...rest}
+          defaultValue={props.defaultValue?.[0]}
+          value={props.value === undefined ? undefined : (props.value[0] ?? null)}
+          onChange={(next) => {
+            props.onValueChange?.(next === null ? [] : [next])
+          }}
+          {...attrs(styles.group, props.style)}
+        />
+      }
+    >
+      <ToggleGroup
+        {...rest}
+        multiple
+        defaultValue={props.defaultValue ? [...props.defaultValue] : undefined}
+        value={props.value ? [...props.value] : undefined}
+        onChange={(next) => {
+          props.onValueChange?.(next)
+        }}
+        {...attrs(styles.group, props.style)}
+      />
+    </Show>
+  )
 }
 
 export type TileProps = TileInfoProps & {
@@ -39,59 +79,70 @@ export type TileProps = TileInfoProps & {
 
 // Figma "Champions" (Slots/Square/Filled): champion, spell and skin art with a shimmer-300 edge.
 // Selected: a shimmer ring past a background-colored gap, bracket corners and the name over a fade at the bottom.
-export function Tile({
-  disabled = false,
-  fallbackToLabel = false,
-  image: src,
-  infoLabel,
-  label,
-  labelHidden = false,
-  loading,
-  onInfoClick,
-  size = 'default',
-  style,
-  value,
-}: TileProps) {
-  const [failedSrc, setFailedSrc] = useState<string>()
-  const image = fallbackToLabel && failedSrc === src ? '' : src
+export function Tile(props: TileProps) {
+  const [failedSrc, setFailedSrc] = createSignal<string | undefined>(undefined)
 
-  if (failedSrc !== undefined && failedSrc !== src) {
-    setFailedSrc(undefined)
+  const image = () => {
+    return props.fallbackToLabel && failedSrc() === props.image ? '' : props.image
+  }
+  const size = () => {
+    return props.size ?? 'default'
+  }
+  const labelHidden = () => {
+    return props.labelHidden ?? false
   }
 
   function showLabel() {
-    setFailedSrc(src)
+    setFailedSrc(props.image)
   }
 
   return (
-    <div {...props(styles.root, sizes[size], style)}>
-      <Toggle
-        aria-label={labelHidden || !image ? label : undefined}
-        disabled={disabled}
-        value={value}
-        className={(state) => {
-          return props(defaultMarker(), styles.tile, state.pressed && styles.pressed, state.disabled && styles.disabled)
-            .className
-        }}
+    <div {...attrs(styles.root, sizes[size()], props.style)}>
+      <ToggleGroup.Item
+        aria-label={labelHidden() || !image() ? props.label : undefined}
+        disabled={props.disabled ?? false}
+        value={props.value}
+        {...attrs(defaultMarker(), styles.tile)}
       >
-        {image ? (
-          <FadeImage loading={loading} src={image} style={styles.image} onError={fallbackToLabel ? showLabel : undefined} />
-        ) : null}
+        <Show when={image()}>
+          {(src) => {
+            return (
+              <FadeImage
+                loading={props.loading}
+                src={src()}
+                style={styles.image}
+                onError={props.fallbackToLabel ? showLabel : undefined}
+              />
+            )
+          }}
+        </Show>
 
-        <span aria-hidden {...props(styles.corner, styles.topLeft)} />
+        <span aria-hidden="true" {...attrs(styles.corner, styles.topLeft)} />
 
-        <span aria-hidden {...props(styles.corner, styles.topRight)} />
+        <span aria-hidden="true" {...attrs(styles.corner, styles.topRight)} />
 
-        <span aria-hidden {...props(styles.corner, styles.bottomLeft)} />
+        <span aria-hidden="true" {...attrs(styles.corner, styles.bottomLeft)} />
 
-        <span aria-hidden {...props(styles.corner, styles.bottomRight)} />
+        <span aria-hidden="true" {...attrs(styles.corner, styles.bottomRight)} />
 
-        {labelHidden && image ? null : (
-          <span {...props(text.marcellus13, styles.name, !image && styles.nameAlone)}>{label}</span>
-        )}
-      </Toggle>
+        <Show when={!(labelHidden() && image())}>
+          <span {...attrs(text.marcellus13, styles.name, !image() && styles.nameAlone)}>{props.label}</span>
+        </Show>
+      </ToggleGroup.Item>
 
-      {infoLabel !== undefined && onInfoClick ? <TileInfo label={infoLabel} style={styles.info} onClick={onInfoClick} /> : null}
+      <Show when={props.infoLabel}>
+        {(infoLabel) => {
+          return (
+            <TileInfo
+              label={infoLabel()}
+              style={styles.info}
+              onClick={(event) => {
+                props.onInfoClick?.(event)
+              }}
+            />
+          )
+        }}
+      </Show>
     </div>
   )
 }
@@ -111,12 +162,6 @@ const styles = create({
     transitionDuration: '150ms',
     transitionProperty: 'opacity',
     width: '33%',
-  },
-  // Not in the Figma: greyed out for champions that can't be picked
-  disabled: {
-    cursor: 'default',
-    filter: 'grayscale(1)',
-    opacity: 0.4,
   },
   group: {
     display: 'flex',
@@ -164,11 +209,6 @@ const styles = create({
     overflowWrap: 'anywhere',
     whiteSpace: 'normal',
   },
-  pressed: {
-    '::after': { borderColor: 'transparent' },
-    // Gap in the page background, then the 2px ring the Figma's 5px outside stroke leaves visible
-    boxShadow: `0 0 0 3px ${color.background}, 0 0 0 5px ${color.accent}`,
-  },
   root: {
     flexShrink: 0,
     position: 'relative',
@@ -176,7 +216,7 @@ const styles = create({
   tile: {
     // The 1px edge sits over the art, as the Figma's inside stroke does
     '::after': {
-      borderColor: color.tileBorder,
+      borderColor: { ':is([data-pressed])': 'transparent', default: color.tileBorder },
       borderStyle: 'solid',
       borderWidth: 1,
       content: '""',
@@ -189,11 +229,18 @@ const styles = create({
     WebkitTapHighlightColor: 'transparent',
     backgroundColor: color.surface,
     borderWidth: 0,
-    boxShadow: `0 0 0 0 ${color.background}, 0 0 0 0 ${color.accent}`,
-    cursor: 'pointer',
+    // Gap in the page background, then the 2px ring the Figma's 5px outside stroke leaves visible
+    boxShadow: {
+      ':is([data-pressed])': `0 0 0 3px ${color.background}, 0 0 0 5px ${color.accent}`,
+      default: `0 0 0 0 ${color.background}, 0 0 0 0 ${color.accent}`,
+    },
+    cursor: { ':is([data-disabled])': 'default', default: 'pointer' },
     display: 'block',
+    // Not in the Figma: greyed out for champions that can't be picked
+    filter: { ':is([data-disabled])': 'grayscale(1)', default: 'none' },
     height: '100%',
     margin: 0,
+    opacity: { ':is([data-disabled])': 0.4, default: 1 },
     outlineColor: color.focusRing,
     outlineOffset: 7,
     outlineStyle: { ':focus-visible': 'solid', default: 'none' },

@@ -1,14 +1,17 @@
-import type { ReactNode } from 'react'
+import type { JSX } from '@solidjs/web'
+import { omit } from 'solid-js'
 
-import { Tabs as BaseTabs } from '@base-ui/react/tabs'
-import { create, props } from '@stylexjs/stylex'
+import { Tabs as BaseTabs } from '@kobalte/core/tabs'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { color } from '../tokens/color.stylex'
 import { font } from '../tokens/font.stylex'
 
 import type { StyleXStyles } from '@stylexjs/stylex'
 
-export type BottomNavProps = Omit<BaseTabs.List.Props, 'className' | 'style'> & {
+export interface BottomNavProps {
+  'aria-label'?: string
+  children: JSX.Element
   // With six sections or more, so a small phone fits them all
   dense?: boolean
   style?: StyleXStyles
@@ -16,28 +19,29 @@ export type BottomNavProps = Omit<BaseTabs.List.Props, 'className' | 'style'> & 
 
 // Figma "Bottom Nav Bar": champ select's sections as tabs along the bottom edge. Goes inside `Tabs` from
 // @shoma/ui/tabs with the matching `TabsPanel`s; the screen decides where it sits, over the safe area.
-export function BottomNav({ dense = false, style, ...rest }: BottomNavProps) {
-  return <BaseTabs.List {...rest} {...props(styles.bar, dense && styles.barDense, style)} />
+export function BottomNav(props: BottomNavProps) {
+  const rest = omit(props, 'dense', 'style')
+
+  return <BaseTabs.List {...rest} {...attrs(styles.bar, props.dense && styles.barDense, props.style)} />
 }
 
-export type BottomNavTabProps = Omit<BaseTabs.Tab.Props, 'className' | 'style'> & {
-  children: ReactNode
-  icon: ReactNode
+export interface BottomNavTabProps {
+  children: JSX.Element
+  disabled?: boolean
+  icon: JSX.Element
+  value: string
 }
 
 // Figma "Bottom Tab": a 24px icon over a Marcellus 12 uppercase label, both shimmer-500 when selected
-export function BottomNavTab({ children, icon, ...rest }: BottomNavTabProps) {
-  return (
-    <BaseTabs.Tab
-      {...rest}
-      className={(state) => {
-        return props(styles.tab, state.active && styles.tabActive).className
-      }}
-    >
-      {icon}
+export function BottomNavTab(props: BottomNavTabProps) {
+  const rest = omit(props, 'children', 'icon')
 
-      {children}
-    </BaseTabs.Tab>
+  return (
+    <BaseTabs.Trigger {...rest} {...attrs(styles.tab)}>
+      {props.icon}
+
+      {props.children}
+    </BaseTabs.Trigger>
   )
 }
 
@@ -64,7 +68,7 @@ const styles = create({
     backgroundColor: 'transparent',
     borderRadius: 4,
     borderWidth: 0,
-    color: color.text,
+    color: { ':is([data-selected])': color.accent, default: color.text },
     cursor: 'pointer',
     display: 'flex',
     // Each tab takes its label's width and they share the rest, as the Figma's hug-then-fill tabs do
@@ -93,8 +97,5 @@ const styles = create({
     transitionTimingFunction: 'ease-out',
     userSelect: 'none',
     whiteSpace: 'nowrap',
-  },
-  tabActive: {
-    color: color.accent,
   },
 })

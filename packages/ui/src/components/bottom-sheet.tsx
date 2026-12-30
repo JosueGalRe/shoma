@@ -1,8 +1,11 @@
-import { type ReactNode, useLayoutEffect } from 'react'
+import { Show } from '@solidjs/web'
+import type { JSX } from '@solidjs/web'
+import { createEffect } from 'solid-js'
 
-import { Drawer } from '@base-ui/react/drawer'
-import { create, props } from '@stylexjs/stylex'
+import { Drawer } from '@kobalte/core/drawer'
+import { attrs, create } from '@stylexjs/stylex'
 
+import { applyFocusTarget, type FocusTarget } from '../focus-target'
 import { useCountedOverlay, useOverlayContainer } from '../overlay-container'
 import { text } from '../text'
 import { coverScreenFoot, sheetFoot } from '../toast-foot'
@@ -15,16 +18,16 @@ import { IconButton } from './icon-button'
 import type { StyleXStyles } from '@stylexjs/stylex'
 
 export interface BottomSheetProps {
-  children: ReactNode
+  children: JSX.Element
   // The close button's icon: the back arrow (Figma "Options", "Add Friend") or an X (Figma "Invite")
   closeIcon?: 'arrow-left' | 'close'
   // Shows the close button before the title
   closeLabel?: string
   description?: string
   // What takes the focus as it closes, if not what had it before
-  finalFocus?: Drawer.Popup.Props['finalFocus']
+  finalFocus?: FocusTarget
   // Figma "Bottom Action": a bar pinned under the scrolling body, for the sheet's main button
-  footer?: ReactNode
+  footer?: JSX.Element
   // Figma "Invite": the screen's whole height and a line under the header
   fullHeight?: boolean
   onOpenChange: (open: boolean) => void
@@ -33,78 +36,89 @@ export interface BottomSheetProps {
   title: string
 }
 
-// Figma "Bottom Sheet": navy-600 panel with 16px top corners, sized to its content, swipe down to close.
-// No backdrop: the Figma screens keep the page behind undimmed.
-export function BottomSheet({
-  children,
-  closeIcon = 'arrow-left',
-  closeLabel,
-  description,
-  finalFocus,
-  footer,
-  fullHeight = false,
-  onOpenChange,
-  open,
-  style,
-  title,
-}: BottomSheetProps) {
-  const container = useOverlayContainer()
-
-  useCountedOverlay(open)
-
-  useLayoutEffect(() => {
-    return open && fullHeight ? coverScreenFoot() : undefined
-  }, [fullHeight, open])
+function SheetFooter(props: { children: JSX.Element }) {
+  const footerRef = sheetFoot()
 
   return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange}>
-      <Drawer.Portal container={container ?? undefined}>
-        <Drawer.Viewport {...props(styles.viewport)}>
-          <Drawer.Popup
-            finalFocus={finalFocus}
-            className={(state) => {
-              return props(
-                styles.popup,
-                fullHeight && styles.fullHeight,
-                footer !== undefined && styles.withFooter,
-                state.transitionStatus !== undefined && styles.offscreen,
-                state.transitionStatus === 'ending' && styles.ending,
-                state.swiping && styles.swiping,
-                style,
-              ).className
-            }}
-          >
-            <div {...props(styles.header, fullHeight && styles.dividedHeader)}>
-              {closeLabel ? (
-                <Drawer.Close
-                  render={
-                    <IconButton aria-label={closeLabel}>
-                      <Icon name={closeIcon} />
-                    </IconButton>
-                  }
-                />
-              ) : null}
+    <div ref={footerRef} {...attrs(styles.footer)}>
+      {props.children}
+    </div>
+  )
+}
 
-              <Drawer.Title {...props(text.heading2, styles.title)}>{title}</Drawer.Title>
-            </div>
+// Figma "Bottom Sheet": navy-600 panel with 16px top corners, sized to its content, swipe down to close.
+// No backdrop: the Figma screens keep the page behind undimmed.
+export function BottomSheet(props: BottomSheetProps) {
+  const container = useOverlayContainer()
 
-            <Drawer.Content {...props(styles.body, fullHeight && styles.bodyUnderToast)}>
-              {description ? (
-                <Drawer.Description {...props(text.heading3, styles.description)}>{description}</Drawer.Description>
-              ) : null}
+  const closeIcon = () => {
+    return props.closeIcon ?? 'arrow-left'
+  }
+  const fullHeight = () => {
+    return props.fullHeight ?? false
+  }
 
-              {children}
-            </Drawer.Content>
+  useCountedOverlay(() => {
+    return props.open
+  })
 
-            {footer === undefined ? null : (
-              <div ref={sheetFoot} {...props(styles.footer)}>
-                {footer}
-              </div>
-            )}
-          </Drawer.Popup>
-        </Drawer.Viewport>
+  createEffect(
+    () => {
+      return props.open && fullHeight()
+    },
+    (shouldCover) => {
+      if (!shouldCover) {
+        return undefined
+      }
+
+      return coverScreenFoot()
+    },
+  )
+
+  return (
+    <Drawer open={props.open} side="bottom" onOpenChange={props.onOpenChange}>
+      <Drawer.Portal mount={container() ?? undefined}>
+        <Drawer.Content
+          onCloseAutoFocus={(event) => {
+            applyFocusTarget(event, props.finalFocus)
+          }}
+          {...attrs(
+            styles.popup,
+            fullHeight() && styles.fullHeight,
+            props.footer !== undefined && styles.withFooter,
+            props.style,
+          )}
+        >
+          <div {...attrs(styles.header, fullHeight() && styles.dividedHeader)}>
+            <Show when={props.closeLabel}>
+              {(closeLabel) => {
+                return (
+                  <Drawer.CloseButton aria-label={closeLabel()} as={IconButton}>
+                    <Icon name={closeIcon()} />
+                  </Drawer.CloseButton>
+                )
+              }}
+            </Show>
+
+            <Drawer.Title {...attrs(text.heading2, styles.title)}>{props.title}</Drawer.Title>
+          </div>
+
+          <div {...attrs(styles.body, fullHeight() && styles.bodyUnderToast)}>
+            <Show when={props.description}>
+              {(description) => {
+                return <Drawer.Description {...attrs(text.heading3, styles.description)}>{description()}</Drawer.Description>
+              }}
+            </Show>
+
+            {props.children}
+          </div>
+
+          <Show when={props.footer !== undefined}>
+            <SheetFooter>{props.footer}</SheetFooter>
+          </Show>
+        </Drawer.Content>
       </Drawer.Portal>
-    </Drawer.Root>
+    </Drawer>
   )
 }
 
@@ -115,7 +129,7 @@ const bleed = '48px'
 const underToast = `calc(10px + ${toast.room})`
 
 // Over an open keyboard, less of the page above
-const fullHeight = {
+const fullHeightValue = {
   '@media (max-height: 500px)': `calc(100dvh - 8px + ${bleed})`,
   default: `calc(100dvh - 24px + ${bleed})`,
 }
@@ -151,10 +165,6 @@ const styles = create({
     borderBottomStyle: 'solid',
     borderBottomWidth: 1,
   },
-  // Closes in proportion to the swipe's strength, as Base UI's examples do
-  ending: {
-    transitionDuration: 'calc(var(--drawer-swipe-strength) * 400ms)',
-  },
   footer: {
     backgroundColor: color.background,
     borderTopColor: color.text,
@@ -171,8 +181,8 @@ const styles = create({
   },
   // Leaves a strip of the page above, so it still reads as a sheet
   fullHeight: {
-    height: fullHeight,
-    maxHeight: fullHeight,
+    height: fullHeightValue,
+    maxHeight: fullHeightValue,
   },
   header: {
     alignItems: 'center',
@@ -182,46 +192,39 @@ const styles = create({
     paddingBlock: { '@media (max-height: 500px)': 8, default: 16 },
     paddingInline: 24,
   },
-  offscreen: {
-    transform: `translateY(calc(100% - ${bleed} + 2px))`,
-  },
   popup: {
     backgroundColor: color.sheet,
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
+    bottom: 0,
     boxShadow: '0 -4px 32px 4px rgb(61 68 75 / 25%)',
     boxSizing: 'border-box',
     color: color.text,
     display: 'flex',
     flexDirection: 'column',
+    left: 0,
     marginBottom: `-${bleed}`,
+    marginInline: 'auto',
     maxHeight: `calc(100dvh - 72px + ${bleed})`,
     // Wider than any phone, so phones get the full width and desktop a centered column
     maxWidth: 480,
     outlineStyle: 'none',
     paddingBottom: `calc(24px + env(safe-area-inset-bottom) + ${bleed})`,
+    position: 'fixed',
+    right: 0,
     touchAction: 'auto',
-    transform: 'translateY(var(--drawer-swipe-movement-y))',
-    transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '450ms' },
+    transitionDuration: {
+      '@media (prefers-reduced-motion: reduce)': '0s',
+      default: '400ms',
+    },
     transitionProperty: 'transform',
     transitionTimingFunction: 'cubic-bezier(0.32, 0.72, 0, 1)',
     width: '100%',
     willChange: 'transform',
-  },
-  swiping: {
-    transitionDuration: '0s',
-    userSelect: 'none',
+    zIndex: 40,
   },
   title: {
     margin: 0,
-  },
-  viewport: {
-    alignItems: 'flex-end',
-    display: 'flex',
-    inset: 0,
-    justifyContent: 'center',
-    position: 'fixed',
-    zIndex: 40,
   },
   // The footer reaches the screen's bottom edge instead
   withFooter: {

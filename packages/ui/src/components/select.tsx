@@ -1,6 +1,8 @@
-import { Field } from '@base-ui/react/field'
-import { Select as BaseSelect } from '@base-ui/react/select'
-import { create, props } from '@stylexjs/stylex'
+import { Show } from '@solidjs/web'
+import { createMemo } from 'solid-js'
+
+import { Select as BaseSelect } from '@kobalte/core/select'
+import { attrs, create, defaultMarker, when } from '@stylexjs/stylex'
 
 import { FieldMessage } from '../field-message'
 import { text } from '../text'
@@ -35,106 +37,94 @@ export type SelectProps = SelectLabelProps & {
 }
 
 // Figma "Dropdown": the Text Field box with a chevron, and a list of 48px items opening flush below it
-export function Select({
-  'aria-label': ariaLabel,
-  description,
-  disabled = false,
-  error,
-  iconOnly = false,
-  label,
-  name,
-  onValueChange,
-  options,
-  placeholder,
-  style,
-  value,
-}: SelectProps) {
+export function Select(props: SelectProps) {
+  const disabled = () => {
+    return props.disabled ?? false
+  }
+  const iconOnly = () => {
+    return props.iconOnly ?? false
+  }
+  const selectedOption = createMemo(() => {
+    return (
+      props.options.find((option) => {
+        return option.value === props.value
+      }) ?? null
+    )
+  })
+
   return (
-    <Field.Root disabled={disabled} invalid={Boolean(error)} name={name} {...props(styles.root, style)}>
-      {label ? <Field.Label {...props(text.marcellus13, styles.label)}>{label}</Field.Label> : null}
+    <BaseSelect<SelectOption>
+      disabled={disabled()}
+      name={props.name}
+      optionTextValue="label"
+      optionValue="value"
+      options={[...props.options]}
+      placeholder={props.placeholder}
+      placement={iconOnly() ? 'bottom-end' : 'bottom'}
+      sameWidth={!iconOnly()}
+      validationState={props.error ? 'invalid' : 'valid'}
+      value={selectedOption()}
+      onChange={(next) => {
+        if (next !== null) {
+          props.onValueChange(next.value)
+        }
+      }}
+      itemComponent={(itemProps) => {
+        const option = itemProps.item.rawValue
 
-      <BaseSelect.Root
-        disabled={disabled}
-        items={options}
-        value={value}
-        onValueChange={(next) => {
-          if (next !== null) {
-            onValueChange(next)
-          }
-        }}
-      >
-        <BaseSelect.Trigger
-          aria-label={ariaLabel}
-          className={(state) => {
-            return props(text.marcellus16, styles.trigger, iconOnly && styles.triggerIconOnly, state.open && styles.triggerOpen)
-              .className
-          }}
-        >
-          <BaseSelect.Value
-            placeholder={placeholder}
-            className={(state) => {
-              return props(styles.value, state.placeholder && styles.placeholder, disabled && styles.valueDisabled).className
-            }}
-          >
-            {iconOnly
-              ? (picked: string | null) => {
-                  const icon = options.find((option) => {
-                    return option.value === picked
-                  })?.icon
-
-                  // Nothing picked yet reads as a question
-                  return <Icon name={icon ?? 'question-mark'} size={20} style={styles.valueIcon} />
-                }
-              : undefined}
-          </BaseSelect.Value>
-
-          <BaseSelect.Icon
-            className={(state) => {
-              return props(styles.icon, state.open && styles.iconOpen).className
-            }}
-          >
-            <Icon name="arrow-down" size={20} />
-          </BaseSelect.Icon>
-        </BaseSelect.Trigger>
-
-        <BaseSelect.Portal>
-          <BaseSelect.Positioner align={iconOnly ? 'end' : 'center'} alignItemWithTrigger={false} {...props(styles.positioner)}>
-            <BaseSelect.Popup
-              className={(state) => {
-                return props(
-                  styles.popup,
-                  iconOnly && styles.popupFit,
-                  state.transitionStatus !== undefined && styles.popupHidden,
-                ).className
+        return (
+          <BaseSelect.Item item={itemProps.item} {...attrs(text.marcellus16, styles.item)}>
+            <Show when={option.icon}>
+              {(icon) => {
+                return <Icon name={icon()} size={20} />
               }}
-            >
-              {options.map((option) => {
-                return (
-                  <BaseSelect.Item
-                    key={option.value}
-                    value={option.value}
-                    className={(state) => {
-                      return props(
-                        text.marcellus16,
-                        styles.item,
-                        state.selected && styles.itemSelected,
-                        state.highlighted && styles.itemHighlighted,
-                      ).className
-                    }}
-                  >
-                    {option.icon ? <Icon name={option.icon} size={20} /> : null}
+            </Show>
 
-                    <BaseSelect.ItemText>{option.label}</BaseSelect.ItemText>
-                  </BaseSelect.Item>
-                )
-              })}
-            </BaseSelect.Popup>
-          </BaseSelect.Positioner>
-        </BaseSelect.Portal>
-      </BaseSelect.Root>
+            <BaseSelect.ItemLabel>{option.label}</BaseSelect.ItemLabel>
+          </BaseSelect.Item>
+        )
+      }}
+      {...attrs(styles.root, props.style)}
+    >
+      <Show when={props.label}>
+        {(label) => {
+          return <BaseSelect.Label {...attrs(text.marcellus13, styles.label)}>{label()}</BaseSelect.Label>
+        }}
+      </Show>
 
-      <FieldMessage description={description} error={error} />
-    </Field.Root>
+      <BaseSelect.Trigger
+        aria-label={props['aria-label']}
+        {...attrs(defaultMarker(), text.marcellus16, styles.trigger, iconOnly() && styles.triggerIconOnly)}
+      >
+        <BaseSelect.Value<SelectOption> {...attrs(styles.value, disabled() && styles.valueDisabled)}>
+          {(state) => {
+            if (iconOnly()) {
+              // Nothing picked yet reads as a question
+              return <Icon name={state.selectedOption()?.icon ?? 'question-mark'} size={20} style={styles.valueIcon} />
+            }
+
+            return state.selectedOption()?.label
+          }}
+        </BaseSelect.Value>
+
+        <BaseSelect.Icon {...attrs(styles.icon)}>
+          <Icon name="arrow-down" size={20} />
+        </BaseSelect.Icon>
+      </BaseSelect.Trigger>
+
+      <BaseSelect.Portal>
+        <BaseSelect.Content {...attrs(styles.popup, iconOnly() && styles.popupFit)}>
+          <BaseSelect.Listbox {...attrs(styles.listbox)} />
+        </BaseSelect.Content>
+      </BaseSelect.Portal>
+
+      <FieldMessage
+        Description={BaseSelect.Description}
+        Error={BaseSelect.ErrorMessage}
+        description={props.description}
+        error={props.error}
+      />
+    </BaseSelect>
   )
 }
 
@@ -142,17 +132,20 @@ const styles = create({
   icon: {
     display: 'flex',
     flexShrink: 0,
+    transform: { default: 'rotate(0deg)', [when.ancestor('[data-expanded]')]: 'rotate(180deg)' },
     transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '150ms' },
     transitionProperty: 'transform',
     transitionTimingFunction: 'ease-out',
   },
-  iconOpen: {
-    transform: 'rotate(180deg)',
-  },
   item: {
     WebkitTapHighlightColor: 'transparent',
     alignItems: 'center',
-    backgroundColor: color.menu,
+    backgroundColor: { ':is([data-selected])': color.selected, default: color.menu },
+    // Pointer or keyboard: the pressed wash over the item's own color, selected or not
+    backgroundImage: {
+      ':is([data-highlighted])': `linear-gradient(${color.pressed}, ${color.pressed})`,
+      default: 'none',
+    },
     color: color.text,
     cursor: 'pointer',
     display: 'flex',
@@ -162,19 +155,14 @@ const styles = create({
     paddingInline: 16,
     userSelect: 'none',
   },
-  // Pointer or keyboard: the pressed wash over the item's own color, selected or not
-  itemHighlighted: {
-    backgroundImage: `linear-gradient(${color.pressed}, ${color.pressed})`,
-  },
-  itemSelected: {
-    backgroundColor: color.selected,
-  },
   label: {
     color: color.textLabel,
     textTransform: 'uppercase',
   },
-  placeholder: {
-    color: color.textMuted,
+  listbox: {
+    listStyle: 'none',
+    margin: 0,
+    padding: 0,
   },
   popup: {
     borderBottomLeftRadius: 4,
@@ -185,29 +173,21 @@ const styles = create({
     borderWidth: 1,
     boxShadow: '0 12px 32px rgb(0 0 0 / 45%)',
     boxSizing: 'border-box',
-    maxHeight: 'var(--available-height)',
-    opacity: 1,
+    maxHeight: 'var(--kb-popper-content-available-height, 320px)',
+    opacity: { ':is([data-closed])': 0, default: 1 },
     outlineStyle: 'none',
     overflowY: 'auto',
     overscrollBehavior: 'contain',
-    transform: 'translateY(0)',
+    transform: { ':is([data-closed])': 'translateY(-4px)', default: 'translateY(0)' },
     transitionDuration: { '@media (prefers-reduced-motion: reduce)': '0s', default: '150ms' },
     transitionProperty: 'opacity, transform',
     transitionTimingFunction: 'ease-out',
-    width: 'var(--anchor-width)',
+    zIndex: 45,
   },
   // Its labels are wider than an icon trigger, which it lines up with on the right
   popupFit: {
-    minWidth: 'var(--anchor-width)',
+    minWidth: 'var(--kb-popper-anchor-width)',
     width: 'max-content',
-  },
-  popupHidden: {
-    opacity: 0,
-    transform: { '@media (prefers-reduced-motion: reduce)': 'none', default: 'translateY(-4px)' },
-  },
-  positioner: {
-    outlineStyle: 'none',
-    zIndex: 45,
   },
   root: {
     display: 'flex',
@@ -218,7 +198,7 @@ const styles = create({
     WebkitTapHighlightColor: 'transparent',
     alignItems: 'center',
     backgroundColor: color.fieldBackground,
-    borderColor: { ':focus-visible': color.focusRing, default: color.border },
+    borderColor: { ':focus-visible': color.focusRing, ':is([data-expanded])': color.focusRing, default: color.border },
     borderStyle: 'solid',
     borderWidth: 1,
     boxSizing: 'border-box',
@@ -239,10 +219,8 @@ const styles = create({
   triggerIconOnly: {
     width: 'auto',
   },
-  triggerOpen: {
-    borderColor: color.focusRing,
-  },
   value: {
+    color: { ':is([data-placeholder-shown])': color.textMuted, default: 'inherit' },
     flexGrow: 1,
     minWidth: 0,
     overflow: 'hidden',

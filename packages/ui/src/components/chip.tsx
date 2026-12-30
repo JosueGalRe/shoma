@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react'
+import type { JSX } from '@solidjs/web'
 
-import { create, props } from '@stylexjs/stylex'
+import { attrs, create } from '@stylexjs/stylex'
 
 import { color } from '../tokens/color.stylex'
 import { font } from '../tokens/font.stylex'
@@ -8,17 +8,17 @@ import { font } from '../tokens/font.stylex'
 import type { StyleXStyles } from '@stylexjs/stylex'
 
 export interface ChipProps {
-  children: ReactNode
+  children: JSX.Element
   style?: StyleXStyles
 }
 
 // Figma "Chips" as the dashboard shows it: a dark green pill with a white dot, the client's "CONNECTED" status
-export function Chip({ children, style }: ChipProps) {
+export function Chip(props: ChipProps) {
   return (
-    <span {...props(styles.chip, style)}>
-      <span aria-hidden {...props(styles.dot)} />
+    <span {...attrs(styles.chip, props.style)}>
+      <span aria-hidden="true" {...attrs(styles.dot)} />
 
-      {children}
+      {props.children}
     </span>
   )
 }

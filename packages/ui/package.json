@@ -13,21 +13,26 @@
     "./*": "./src/components/*.tsx"
   },
   "scripts": {
-    "typecheck": "tsrs --noEmit --fast -p tsconfig.json"
+    "typecheck": "tsrs --noEmit --fast -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@base-ui/react": "^1.9.0",
-    "@stylexjs/stylex": "catalog:",
-    "lucide-react": "catalog:"
+    "@kobalte/core": "catalog:",
+    "@stylexjs/stylex": "catalog:"
   },
   "devDependencies": {
-    "@types/react": "catalog:",
-    "react": "catalog:",
-    "react-dom": "catalog:",
-    "tsrs": "catalog:"
+    "@solidjs/testing-library": "catalog:",
+    "@solidjs/vite-plugin": "catalog:",
+    "@solidjs/web": "catalog:",
+    "@stylexjs/unplugin": "catalog:",
+    "jsdom": "^31.3.0",
+    "solid-js": "catalog:",
+    "tsrs": "catalog:",
+    "vite-plus": "catalog:",
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
-    "react": "catalog:",
-    "react-dom": "catalog:"
+    "@solidjs/web": "catalog:",
+    "solid-js": "catalog:"
   }
 }
