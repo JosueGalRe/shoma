@@ -135,7 +135,7 @@ export const lintConfig: UserConfig['lint'] = {
       },
     },
     {
-      files: ['packages/ui/**/*.{ts,tsx}', 'loom/**/*.{ts,tsx}'],
+      files: ['packages/ui/**/*.{ts,tsx}', 'loom/**/*.{ts,tsx}', 'landing/**/*.{ts,tsx}'],
       rules: {
         'solid/jsx-no-undef': 'error',
         'solid/no-destructure': 'error',
@@ -157,6 +157,7 @@ export const lintConfig: UserConfig['lint'] = {
         'vitest.config.*',
         'playwright.config.*',
         'loom/vite.config.ts',
+        'landing/vite.config.ts',
         'leyline/vite.config.ts',
         'packages/ui/vite.config.ts',
       ],
@@ -169,7 +170,12 @@ export const lintConfig: UserConfig['lint'] = {
       env: {
         es2026: true,
       },
-      files: ['leyline/**/*.{js,jsx,ts,tsx}', 'loom/**/*.{js,jsx,ts,tsx}', 'packages/**/*.{js,jsx,ts,tsx}'],
+      files: [
+        'leyline/**/*.{js,jsx,ts,tsx}',
+        'loom/**/*.{js,jsx,ts,tsx}',
+        'landing/**/*.{js,jsx,ts,tsx}',
+        'packages/**/*.{js,jsx,ts,tsx}',
+      ],
     },
   ],
   plugins: ['eslint', 'import', 'jsx-a11y', 'oxc', 'typescript', 'unicorn'],

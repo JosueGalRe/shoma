@@ -1,0 +1,67 @@
+@import '@shoma/ui/fonts.css';
+
+@layer reset {
+  *,
+  ::after,
+  ::before {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid;
+  }
+
+  html {
+    color-scheme: dark;
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    min-height: 100dvh;
+    font-family: 'Playfair', serif;
+    color: #f0e6d2;
+  }
+
+  h1,
+  h2,
+  h3,
+  button {
+    font: inherit;
+  }
+
+  button,
+  a {
+    color: inherit;
+    text-decoration: inherit;
+    touch-action: manipulation;
+  }
+
+  button {
+    background-color: transparent;
+    letter-spacing: inherit;
+  }
+
+  img,
+  svg {
+    display: block;
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+  }
+
+  [id] {
+    scroll-margin-top: 88px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0s;
+    animation-duration: 0s;
+  }
+}

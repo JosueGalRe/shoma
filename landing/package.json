@@ -1,0 +1,33 @@
+{
+  "name": "@shoma/landing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "tsrs -p tsconfig.build.json --noEmit --fast --pretty false && vp build",
+    "typecheck": "tsrs -p tsconfig.json --noEmit --fast --pretty false",
+    "fmt": "vp fmt --check",
+    "lint": "vp lint --max-warnings=0",
+    "preview": "vp preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@shoma/ui": "workspace:*",
+    "@solidjs/web": "catalog:",
+    "@stylexjs/stylex": "catalog:",
+    "qr": "^0.7.3",
+    "solid-js": "catalog:"
+  },
+  "devDependencies": {
+    "@solidjs/testing-library": "catalog:",
+    "@solidjs/vite-plugin": "catalog:",
+    "@stylexjs/unplugin": "catalog:",
+    "@types/node": "^26.6.12",
+    "jsdom": "^31.3.0",
+    "tsrs": "catalog:",
+    "vite": "^0.1.20",
+    "vite-plus": "catalog:",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,33 @@
+# Sho’ma landing
+
+## 1. Atmosphere and identity
+
+The Atmospheric Editorial layout frames the two live previews against Loom’s Summoner’s Rift horizon. Keep the gold wordmark, fine diamond ornaments and bracketed download panel.
+
+## 2. Color
+
+Use `@shoma/ui` semantic colors. The page starts at `#090f15`; editorial text uses `#c0d3dc`, lead text `#d4e4e9` and ornaments `#dcc99a`. Conduit follows the native colors in `conduit/src/native/art.rs` and `view.rs`.
+
+## 3. Typography
+
+Use `@shoma/ui/fonts.css`: Marcellus for display (40–72px hero), controls and labels; Playfair for reading (15–20px, 1.6–1.65 line height). Keep Conduit’s 34px wordmark, 23px titles and 47px digits in design coordinates.
+
+## 4. Spacing and layout
+
+The document scrolls. Limit sections to 1180px and narrow content to 900px, with 16–48px gutters. Allow 88px above anchor targets for navigation. Use a [ratio frame](https://github.com/changeroa/StyleGallery/blob/main/patterns/media-fit/frame.md) for Conduit: scale all 608 × 400 coordinates together. The 320px phone may move below the window; the window itself never reflows.
+
+## 5. Components
+
+`BracketFrame` has mana and subtle borders. `BrandIcon` carries Sho’ma, platform and source marks. `GoldOrnament` runs horizontally around a label or vertically between columns. `QrCodeSvg` preserves a clear margin. Use `@shoma/ui` buttons, icons, chips and progress steps in Loom’s lobby, queue, ready check and champion selection scenes.
+
+## 6. Motion and interaction
+
+Keep controls stationary through hover, focus and press. Use 150–200ms feedback with reduced motion respected. Copy feedback replaces the label in place for two seconds. Selecting a champion updates its pressed state and enables locking.
+
+## 7. Depth and surface
+
+Layer navy scrims over map art. Reproduce Conduit’s three radial lights, 16px corners, 1px translucent rim and shadowed 160px QR card. The phone has a 28px dark bezel and 20px screen corners.
+
+## 8. Accessibility and constraints
+
+Keyboard focus stays visible. Expose the copy result and selected champion, hide decorative marks and keep the desktop chrome out of the tab order. Both QR codes open Loom; the sample code grants no access. Check at 360, 375, 390, 768, 1280 and 1440px for overflow and action containment.

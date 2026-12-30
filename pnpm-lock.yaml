@@ -274,6 +274,52 @@ importers:
 
   conduit: {}
 
+  landing:
+    dependencies:
+      '@shoma/ui':
+        specifier: workspace:*
+        version: link:../packages/ui
+      '@solidjs/web':
+        specifier: 'catalog:'
+        version: 2.0.6(solid-js@2.0.6)
+      '@stylexjs/stylex':
+        specifier: 'catalog:'
+        version: 0.19.2
+      qr:
+        specifier: ^0.7.3
+        version: 0.7.3
+      solid-js:
+        specifier: 'catalog:'
+        version: 2.0.6
+    devDependencies:
+      '@solidjs/testing-library':
+        specifier: 'catalog:'
+        version: 1.0.0-rc.2(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
+      '@solidjs/vite-plugin':
+        specifier: 'catalog:'
+        version: 3.0.1(@babel/core@7.29.13)(@solidjs/web@2.0.6(solid-js@2.0.6))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(terser@5.51.2)(typescript@6.0.3)(yaml@2.9.1))(solid-js@2.0.6)
+      '@stylexjs/unplugin':
+        specifier: 'catalog:'
+        version: 0.19.2(unplugin@2.3.11)
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      jsdom:
+        specifier: ^31.3.0
+        version: 31.3.0
+      tsrs:
+        specifier: 'catalog:'
+        version: 7.1.0
+      vite:
+        specifier: npm:@voidzero-dev/vite-plus-core@8.4.5000
+        version: '@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(terser@5.51.2)(typescript@6.0.3)(yaml@2.9.1)'
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(jsdom@31.3.0)(playwright@1.66.1)(terser@5.51.2)(typescript@6.0.3)(yaml@2.9.1)
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(terser@5.51.2)(typescript@6.0.3)(yaml@2.9.1))(jsdom@31.3.0)
+
   leyline:
     dependencies:
       '@shoma/protocol-contract':
