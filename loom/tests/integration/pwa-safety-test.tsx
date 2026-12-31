@@ -75,7 +75,7 @@ afterEach(() => {
   flush()
 })
 
-test.each(['Matchmaking', 'ReadyCheck', 'ChampSelect', 'GameStart', 'InProgress', 'Reconnect', null])(
+test.each(['Matchmaking', 'ReadyCheck', 'ChampSelect', null])(
   'defers updates during %s until post-game',
   (phase) => {
     query.setQueryData(gameflowPhaseDescriptor.queryKey, phase)
@@ -84,6 +84,11 @@ test.each(['Matchmaking', 'ReadyCheck', 'ChampSelect', 'GameStart', 'InProgress'
     expect(status()).toBe('idle')
   },
 )
+
+test.each(['GameStart', 'InProgress', 'Reconnect'])('allows updates during %s while the match runs in the client', (phase) => {
+  query.setQueryData(gameflowPhaseDescriptor.queryKey, phase)
+  expect(status()).toBe('idle')
+})
 
 test('guards matchmaking before the phase catches up and while champ select leaves', () => {
   query.setQueryData(queueDescriptor.queryKey, { isSearching: true })

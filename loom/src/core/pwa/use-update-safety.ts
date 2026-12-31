@@ -7,7 +7,17 @@ import { useNavigationStore } from '@/core/navigation'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useRelayStore } from '@/core/state/relay-store'
 
-const IDLE_PHASES = new Set(['None', 'Lobby', 'WaitingForStats', 'PreEndOfGame', 'EndOfGame'])
+// Active match phases are passive in Loom ("match in progress") and reloading never interrupts the League client.
+const IDLE_PHASES = new Set([
+  'None',
+  'Lobby',
+  'GameStart',
+  'InProgress',
+  'Reconnect',
+  'WaitingForStats',
+  'PreEndOfGame',
+  'EndOfGame',
+])
 const SESSION_QUERIES = new Set(
   [gameflowPhaseDescriptor, queueDescriptor, queueSearchDescriptor, readyCheckDescriptor].map(({ queryKey }) => {
     return hashKey(queryKey)
