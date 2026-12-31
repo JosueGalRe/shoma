@@ -73,13 +73,18 @@ export function ChampionPickPanel(props: ChampionPickPanelProps) {
   const allowed = createMemo(() => {
     return new Set<number>(isBan() ? props.champSelect.bannableChampionIds : props.champSelect.pickableChampionIds)
   })
+  const banChampions = createMemo(() => {
+    return props.champSelect.champions.length > 0 ? props.champSelect.champions : (readQueryData(queueChampions) ?? [])
+  })
   const waitingForBans = () => {
-    return isBan() && allowed().size === 0
+    return isBan() && banChampions().length === 0
   }
-  // Arena lists only what can be picked, as the client's grid does: Arena de Valentía deals five
+  // Arena lists only what can be picked, as the client's grid does: Arena de Valentía deals five.
+  // During bans, match Riot's client: never hide the roster while bannableChampionIds is empty or [-1].
+  // Apply restrictions only when positive bannable IDs are present.
   const options = createMemo(() => {
     if (isBan()) {
-      return waitingForBans() ? [] : props.champSelect.champions
+      return banChampions()
     }
 
     const currentAllowed = allowed()
@@ -114,7 +119,13 @@ export function ChampionPickPanel(props: ChampionPickPanelProps) {
   })
   // A hover can become unavailable while the ban confirmation dialog is open.
   const isUnavailable = () => {
-    return (isBan() && !allowed().has(value())) || disabledIds().has(value()) || banIntent()?.isForbidden === true
+    const currentAllowed = allowed()
+
+    return (
+      (isBan() && currentAllowed.size > 0 && !currentAllowed.has(value())) ||
+      disabledIds().has(value()) ||
+      banIntent()?.isForbidden === true
+    )
   }
 
   function consult(championId: number, opener: HTMLElement) {

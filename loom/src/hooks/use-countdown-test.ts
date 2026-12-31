@@ -137,4 +137,34 @@ describe('useCountdown', () => {
 
     expect(countdown.remaining).toBe(5)
   })
+
+  it('resynchronizes immediately with wall-clock time on visibilitychange after background suspension', () => {
+    const onExpire = vi.fn()
+    const countdown = createRoot((stop) => {
+      dispose = stop
+
+      return useCountdown(30, onExpire)
+    })
+
+    flush()
+    expect(countdown.remaining).toBe(30)
+
+    // Simulate mobile browser freezing setInterval for 12s while backgrounded.
+    vi.setSystemTime(Date.now() + 12_000)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+    document.dispatchEvent(new Event('visibilitychange'))
+    flush()
+
+    expect(countdown.remaining).toBe(18)
+    expect(onExpire).not.toHaveBeenCalled()
+
+    // Simulate returning after the timer has already expired in the background.
+    vi.setSystemTime(Date.now() + 20_000)
+    document.dispatchEvent(new Event('visibilitychange'))
+    flush()
+
+    expect(countdown.remaining).toBe(0)
+    expect(countdown.isActive).toBe(false)
+    expect(onExpire).toHaveBeenCalledTimes(1)
+  })
 })

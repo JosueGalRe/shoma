@@ -28,7 +28,7 @@ export const STAGE_TITLES: Record<ChampSelectStage, TranslationKey> = {
   'bans-revealed': 'champSelect.bansLockedIn',
   declare: 'champSelect.pickYourChampion',
   finalization: 'champSelect.prepareForBattle',
-  locked: 'champSelect.pickYourChampion',
+  locked: 'champSelect.prepareYourLoadout',
   pick: 'champSelect.pickYourChampion',
   'picks-allies': 'champSelect.allyTeamPicking',
   'picks-enemies': 'champSelect.enemyTeamPicking',

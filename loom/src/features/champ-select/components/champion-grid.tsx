@@ -256,22 +256,25 @@ const styles = create({
   // Room for the picked tile's ring, which reaches past the tile
   content: {
     paddingBlock: 6,
+    paddingInline: 16,
   },
   // And for the info badges, which reach further
   contentWithInfo: {
     paddingBlock: 16,
+    paddingInline: 16,
   },
   empty: {
     color: color.textSecondary,
     margin: 0,
     textAlign: 'center',
   },
-  // Figma: 80px tiles three to a row, 16 apart, centered
+  // 80px square tiles adapting cleanly to the available width (3 cols on compact phones, 4 on wide phones, 5+ on desktop)
   grid: {
+    columnGap: 12,
     display: 'grid',
-    gap: 16,
-    gridTemplateColumns: 'repeat(3, 80px)',
+    gridTemplateColumns: 'repeat(auto-fill, 80px)',
     justifyContent: 'center',
+    rowGap: 16,
   },
   scroll: {
     flexGrow: 1,

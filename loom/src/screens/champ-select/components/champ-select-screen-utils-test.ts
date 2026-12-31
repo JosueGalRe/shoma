@@ -7,6 +7,7 @@ import {
   readActingActions,
   readBanIntent,
   readChampSelectStage,
+  STAGE_TITLES,
   toggleSpell,
 } from './champ-select-screen-utils'
 
@@ -99,6 +100,7 @@ describe('readChampSelectStage', () => {
     expect(readChampSelectStage(session('BAN_PICK', enemiesTurn))).toBe('picks-enemies')
     expect(readChampSelectStage(session('BAN_PICK', myTurn))).toBe('pick')
     expect(readChampSelectStage(session('BAN_PICK', locked))).toBe('locked')
+    expect(STAGE_TITLES.locked).toBe('champSelect.prepareYourLoadout')
     expect(readChampSelectStage(session('FINALIZATION', locked))).toBe('finalization')
     expect(readChampSelectStage(session('GAME_STARTING', locked))).toBe('finalization')
   })

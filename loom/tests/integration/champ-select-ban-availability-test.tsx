@@ -199,27 +199,62 @@ test('a restricted list keeps Naafiri disabled without refetching', async () => 
   expect(button('Confirm').disabled).toBe(true)
 })
 
-test('a sentinel shows loading and backs off across session ticks until the roster arrives', async () => {
+test('a sentinel keeps the ban grid usable while backing off across session ticks until a roster arrives', async () => {
   transport.mockChampSelectSession({ ...draft, actions: [[{ ...ban, championId: 950 }]] })
   await open()
   expect(reads()).toBe(2)
-  expect(document.querySelector('[role="progressbar"]')).not.toBeNull()
-  expect(button('Confirm').disabled).toBe(true)
+  // Never hide the champion grid behind an infinite loader when the LCU only sends [-1].
+  expect(document.querySelector('[role="progressbar"]')).toBeNull()
+  expect(button('Naafiri').disabled).toBe(false)
+  expect(button('Confirm').disabled).toBe(false)
 
   transport.emitUpdate(session, { ...draft, timer: { ...draft.timer, adjustedTimeLeftInPhase: 24_000 } })
   await advance(249)
   expect(reads()).toBe(2)
   await advance(1)
   expect(reads()).toBe(3)
-  transport.setState(bannableChampionIds, allIds)
+  // Once a restricted roster arrives, champions outside it are immediately disabled.
+  transport.setState(bannableChampionIds, [1, 2])
   await advance(499)
   expect(reads()).toBe(3)
   await advance(1)
-  expect(document.querySelector('[role="progressbar"]')).toBeNull()
-  expect(button('Naafiri').disabled).toBe(false)
+  expect(button('Annie').disabled).toBe(false)
+  expect(button('Naafiri').disabled).toBe(true)
+  expect(button('Confirm').disabled).toBe(true)
   await advance(30_000)
   expect(reads()).toBe(4)
   expect(reads(session)).toBe(1)
+})
+
+test('shows a loader only when no champion catalog has loaded yet during ban', async () => {
+  client.setQueryData(['ddragon', 'champions', '1.0.0', 'en'], [])
+  transport.mockChampSelectSession(draft)
+  await open()
+  expect(document.querySelector('[role="progressbar"]')).not.toBeNull()
+
+  client.setQueryData(['ddragon', 'champions', '1.0.0', 'en'], champions)
+  await advance()
+  expect(document.querySelector('[role="progressbar"]')).toBeNull()
+  expect(button('Naafiri').disabled).toBe(false)
+})
+
+test('resyncs the champ-select session and countdown when the page becomes visible again', async () => {
+  transport.mockChampSelectSession({
+    ...draft,
+    timer: { adjustedTimeLeftInPhase: 26_000, phase: 'BAN_PICK', totalTimeInPhase: 30_000 },
+  })
+  await open()
+  expect(reads(session)).toBe(1)
+
+  transport.setState(session, {
+    ...draft,
+    timer: { adjustedTimeLeftInPhase: 14_000, phase: 'BAN_PICK', totalTimeInPhase: 30_000 },
+  })
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+  document.dispatchEvent(new Event('visibilitychange'))
+  await advance()
+
+  expect(reads(session)).toBe(2)
 })
 
 test('retries are bounded per game and action even if the sentinel persists', async () => {

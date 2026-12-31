@@ -357,19 +357,64 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
     },
   }
 
+  const [resyncNonce, setResyncNonce] = createSignal(0)
   const countdown = useCountdown(
     () => {
       return session() ? derived().timer : 0
     },
     undefined,
     () => {
-      return readClockKey(session())
+      return `${readClockKey(session())}:${resyncNonce()}`
     },
   )
 
   function invalidateSession() {
     void queryClient.invalidateQueries({ queryKey: champSelectSessionDescriptor.queryKey })
   }
+
+  function resyncSession() {
+    void queryClient
+      .refetchQueries({ exact: true, queryKey: champSelectSessionDescriptor.queryKey })
+      .then(() => {
+        setResyncNonce((count) => {
+          return count + 1
+        })
+      })
+      .catch(() => {
+        // Next visibility resume or LCU update will retry.
+      })
+  }
+
+  function handleVisibilityChange() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      resyncSession()
+    }
+  }
+
+  // Resynchronize the champ-select session and timer with the League client when returning from background.
+  createEffect(transport, (activeTransport) => {
+    if (!activeTransport) {
+      return undefined
+    }
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange)
+    }
+
+    if (typeof globalThis.addEventListener === 'function') {
+      globalThis.addEventListener('pageshow', resyncSession)
+    }
+
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange)
+      }
+
+      if (typeof globalThis.removeEventListener === 'function') {
+        globalThis.removeEventListener('pageshow', resyncSession)
+      }
+    }
+  })
 
   async function runActionPatch(completed: boolean, championId: ChampionIdType | null): Promise<boolean> {
     const currentTransport = transport()
