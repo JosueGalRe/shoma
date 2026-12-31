@@ -1,5 +1,3 @@
-import { createSignal } from 'solid-js'
-
 import { Button } from '@shoma/ui/button'
 import { Chip } from '@shoma/ui/chip'
 import { ScreenBackground } from '@shoma/ui/screen-background'
@@ -13,15 +11,12 @@ import { useNavigationStore } from '@/core/navigation'
 import { useRelayStore } from '@/core/state/relay-store'
 import { useTranslation } from '@/i18n'
 
-import { SettingsSheet } from './settings-sheet'
-
 // Figma "Dashboard": connected with no lobby yet, the way into the create-lobby steps. DISCONNECTED (Figma Errors)
 // While the relay is away, until the session comes back by itself
 export function DashboardScreen() {
   const { t } = useTranslation()
   const navigation = useNavigationStore()
   const relay = useRelayStore()
-  const [isSettingsOpen, setIsSettingsOpen] = createSignal(false)
   const isLost = () => {
     return relay.status === 'lost'
   }
@@ -30,12 +25,7 @@ export function DashboardScreen() {
     <div {...attrs(styles.screen)}>
       <ScreenBackground image="/backgrounds/dashboard.webp" />
 
-      <TopBar
-        title={<Logo size="small" />}
-        onOpenSettings={() => {
-          setIsSettingsOpen(true)
-        }}
-      />
+      <TopBar title={<Logo size="small" />} />
 
       <main {...attrs(styles.content)}>
         <Chip style={isLost() ? styles.lostChip : undefined}>
@@ -59,8 +49,6 @@ export function DashboardScreen() {
           {t('dashboard.createLobby')}
         </Button>
       </main>
-
-      <SettingsSheet open={isSettingsOpen()} onOpenChange={setIsSettingsOpen} />
     </div>
   )
 }

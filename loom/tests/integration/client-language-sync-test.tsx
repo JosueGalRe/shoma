@@ -6,9 +6,13 @@ import { ToastProvider } from '@shoma/ui/toast'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { TopBar } from '@/components/layout/top-bar'
 import { gameflowPhaseDescriptor } from '@/core/lcu/queries'
 import { PwaUpdateContext } from '@/core/pwa/pwa-update-context'
+import { RelayClientState } from '@/core/relay/relay-client'
+import { RelayClientContext } from '@/core/relay/relay-client-context'
 import { initialSettingsStoreState, useSettingsStore } from '@/core/state/settings-store'
+import { initialUiStoreState, useUiStore } from '@/core/state/ui-store'
 import { ClientLanguageSync } from '@/features/settings/client-language-sync'
 import { i18n, resolveEffectiveLanguage } from '@/i18n'
 import { SettingsSheet } from '@/screens/lobby/components/settings-sheet'
@@ -39,6 +43,7 @@ async function settle(ms = 30): Promise<void> {
 
 function resetSettings() {
   useSettingsStore.setState({ ...initialSettingsStoreState })
+  useUiStore.setState({ ...initialUiStoreState })
 }
 
 describe('resolveEffectiveLanguage priority order', () => {
@@ -343,6 +348,60 @@ describe('ClientLanguageSync', () => {
       updateNowButton?.click()
       await settle(20)
       expect(update).toHaveBeenCalledWith(true)
+    } finally {
+      dispose()
+      root.remove()
+      queryClient.clear()
+    }
+  })
+
+  test('TopBar renders the settings gear across connected screens and opens the shared settings state', async () => {
+    transport = createMockLcuTransport({
+      '/riotclient/region-locale': { locale: 'en_US', region: 'NA1', webLanguage: 'en', webRegion: 'na' },
+    })
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const root = document.createElement('div')
+
+    document.body.append(root)
+
+    const dispose = render(() => {
+      const ui = useUiStore()
+
+      return (
+        <QueryClientProvider client={queryClient}>
+          <RelayClientContext
+            value={{
+              client: () => {
+                return null
+              },
+              state: () => {
+                return RelayClientState.CONNECTED
+              },
+              transport: () => {
+                return transport
+              },
+            }}
+          >
+            <TopBar title={<span>Draft Pick</span>} onBack={() => {}} />
+
+            <SettingsSheet open={ui.isSettingsOpen} onOpenChange={ui.setSettingsOpen} />
+          </RelayClientContext>
+        </QueryClientProvider>
+      )
+    }, root)
+
+    try {
+      await settle(40)
+      expect(useUiStore.getState().isSettingsOpen).toBe(false)
+
+      const settingsButton = root.querySelector('button[aria-label="Open settings"]')
+
+      expect(settingsButton).not.toBeNull()
+      settingsButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await settle(60)
+      expect(useUiStore.getState().isSettingsOpen).toBe(true)
+      expect(document.body.textContent).toContain('App version')
     } finally {
       dispose()
       root.remove()

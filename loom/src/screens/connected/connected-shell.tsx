@@ -1,6 +1,6 @@
 import { Show } from '@solidjs/web'
 import type { JSX } from '@solidjs/web'
-import { createSignal } from 'solid-js'
+import { createSignal, onCleanup } from 'solid-js'
 
 import { OverlayContainer, OverlayCounter } from '@shoma/ui/overlay-container'
 import { ToastProvider } from '@shoma/ui/toast'
@@ -21,6 +21,7 @@ import { ClientLanguageSync } from '@/features/settings/client-language-sync'
 import { SocialScreen } from '@/features/social/components/social-screen'
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
 import { useTranslation } from '@/i18n'
+import { SettingsSheet } from '@/screens/lobby/components/settings-sheet'
 
 import { PanelSlot } from './components/panel-slot'
 import { useDdragonPrefetch } from './hooks/use-dd-prefetch'
@@ -55,6 +56,10 @@ export function ConnectedShell(props: ConnectedShellProps) {
 
   useQueuePopFeedback(phase)
 
+  onCleanup(() => {
+    useUiStore.getState().setSettingsOpen(false)
+  })
+
   return (
     <OverlayContainer
       value={() => {
@@ -78,6 +83,8 @@ export function ConnectedShell(props: ConnectedShellProps) {
                 <ReceivedInvites />
 
                 <KickedModal />
+
+                <SettingsSheet open={ui.isSettingsOpen} onOpenChange={ui.setSettingsOpen} />
 
                 <GameflowTransitionOverlay isOpen={isTransitioning()} targetRoute={transitionTarget()} />
               </div>

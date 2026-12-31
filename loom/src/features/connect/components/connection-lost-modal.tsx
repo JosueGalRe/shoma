@@ -62,12 +62,13 @@ export function ConnectionLostModal() {
   })
 
   const close = () => {
-    const { openChat, setLobbyInviteOverlayOpen, setLossDismissed, setOpenChat } = useUiStore.getState()
+    const { openChat, setLobbyInviteOverlayOpen, setLossDismissed, setOpenChat, setSettingsOpen } = useUiStore.getState()
 
     setLossDismissed(true)
     // Social stays, disconnected; its chat has no one to show
     setOpenChat({ ...openChat, open: false })
     setLobbyInviteOverlayOpen(false)
+    setSettingsOpen(false)
     // The screens' data is from before the loss: the dashboard waits without it, and the client's phase loads again
     // Once it's back, taking the screens where the client is
     queryClient.removeQueries({ queryKey: ['lcu'] })

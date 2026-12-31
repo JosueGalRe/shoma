@@ -11,6 +11,7 @@ export interface UiStoreState {
   isLobbyInviteOverlayOpen: boolean
   // The connection lost notice was closed: the app waits, disconnected, until the session is back
   isLossDismissed: boolean
+  isSettingsOpen: boolean
   isSocialOpen: boolean
   openChat: OpenChat
 }
@@ -19,6 +20,7 @@ export interface UiStoreActions {
   setLobbyInviteOverlayOpen: (open: boolean) => void
   setLossDismissed: (dismissed: boolean) => void
   setOpenChat: (chat: OpenChat) => void
+  setSettingsOpen: (open: boolean) => void
   setSocialOpen: (open: boolean) => void
 }
 
@@ -29,6 +31,7 @@ type UiStoreSelector<T> = (state: UiStore) => T
 export const initialUiStoreState: UiStoreState = {
   isLobbyInviteOverlayOpen: false,
   isLossDismissed: false,
+  isSettingsOpen: false,
   isSocialOpen: false,
   openChat: { id: null, kind: 'friend', open: false },
 }
@@ -39,6 +42,10 @@ export function selectIsLobbyInviteOverlayOpen(state: UiStore): boolean {
 
 export function selectIsLossDismissed(state: UiStore): boolean {
   return state.isLossDismissed
+}
+
+export function selectIsSettingsOpen(state: UiStore): boolean {
+  return state.isSettingsOpen
 }
 
 export function selectIsSocialOpen(state: UiStore): boolean {
@@ -65,6 +72,10 @@ export function selectSetLossDismissed(state: UiStore): UiStoreActions['setLossD
   return state.setLossDismissed
 }
 
+export function selectSetSettingsOpen(state: UiStore): UiStoreActions['setSettingsOpen'] {
+  return state.setSettingsOpen
+}
+
 export function selectSetSocialOpen(state: UiStore): UiStoreActions['setSocialOpen'] {
   return state.setSocialOpen
 }
@@ -73,11 +84,13 @@ export const uiStoreSelectors = {
   isChatOpen: selectIsChatOpen,
   isLobbyInviteOverlayOpen: selectIsLobbyInviteOverlayOpen,
   isLossDismissed: selectIsLossDismissed,
+  isSettingsOpen: selectIsSettingsOpen,
   isSocialOpen: selectIsSocialOpen,
   openChat: selectOpenChat,
   setLobbyInviteOverlayOpen: selectSetLobbyInviteOverlayOpen,
   setLossDismissed: selectSetLossDismissed,
   setOpenChat: selectSetOpenChat,
+  setSettingsOpen: selectSetSettingsOpen,
   setSocialOpen: selectSetSocialOpen,
 } satisfies Record<string, UiStoreSelector<unknown>>
 
@@ -92,6 +105,9 @@ export const useUiStore = createSolidStore<UiStore>((set) => {
     },
     setOpenChat(chat) {
       set({ openChat: chat })
+    },
+    setSettingsOpen(open) {
+      set({ isSettingsOpen: open })
     },
     setSocialOpen(open) {
       set({ isSocialOpen: open })

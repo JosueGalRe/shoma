@@ -159,9 +159,10 @@ export function useGameflowNavigation(): SolidGameflowNavigationState {
       scheduleTransitionEnd()
 
       if (targetRoute === '/connected/champ-select') {
-        const { openChat, setLobbyInviteOverlayOpen, setOpenChat, setSocialOpen } = useUiStore.getState()
+        const { openChat, setLobbyInviteOverlayOpen, setOpenChat, setSettingsOpen, setSocialOpen } = useUiStore.getState()
 
         setLobbyInviteOverlayOpen(false)
+        setSettingsOpen(false)
         setSocialOpen(false)
 
         // Beside the screens, Social and its chat cover nothing

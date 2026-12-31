@@ -4,6 +4,7 @@ import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { useUiStore } from '@/core/state/ui-store'
 import { useTranslation } from '@/i18n'
 
 import { ChatButton } from './chat-button'
@@ -11,9 +12,16 @@ import { ChatButton } from './chat-button'
 import type { TopBarProps } from './top-bar-types'
 
 // Figma "Title" and "Top Nav": the back arrow and the screen's title (the dashboard's is the logo) on the left; on the
-// Right the dashboard's gear and the chat button
+// Right the settings gear and the chat button
 export function TopBar(props: TopBarProps) {
   const { t } = useTranslation()
+  const ui = useUiStore()
+  const actionSize = () => {
+    return props.onBack ? 'medium' : 'small'
+  }
+  const showSettings = () => {
+    return props.showSettings !== false
+  }
 
   return (
     <header {...attrs(styles.bar)}>
@@ -33,21 +41,27 @@ export function TopBar(props: TopBarProps) {
         {props.title}
       </div>
 
-      <div {...attrs(styles.actions)}>
-        <Show when={Boolean(props.onOpenSettings)}>
+      <div {...attrs(styles.actions, Boolean(props.onBack) && styles.actionsMedium)}>
+        <Show when={showSettings()}>
           <IconButton
             aria-haspopup="dialog"
             aria-label={t('settings.open')}
-            size="small"
+            size={actionSize()}
             onClick={() => {
-              props.onOpenSettings?.()
+              if (props.onOpenSettings) {
+                props.onOpenSettings()
+
+                return
+              }
+
+              ui.setSettingsOpen(true)
             }}
           >
             <Icon name="settings" />
           </IconButton>
         </Show>
 
-        <ChatButton size={props.onBack ? 'medium' : 'small'} />
+        <ChatButton size={actionSize()} />
       </div>
     </header>
   )
@@ -55,9 +69,14 @@ export function TopBar(props: TopBarProps) {
 
 const styles = create({
   actions: {
+    alignItems: 'center',
     display: 'flex',
     flexShrink: 0,
     gap: 16,
+  },
+  // Medium IconButtons pad 4px more on each side than small ones, so 8px keeps the same 24px visual gap between icons
+  actionsMedium: {
+    gap: 8,
   },
   bar: {
     alignItems: 'center',
