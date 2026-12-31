@@ -10,6 +10,7 @@ Next-gen desktop bridge for Sho'ma. Native Rust application (NSH and Tao, withou
 
 ```
 conduit/
+├── locales/<tag>/main.ftl    # Embedded Fluent messages for the window, tray and menu bar
 ├── src/
 │   ├── main.rs               # Entry: logging, flags, the only instance, and the app
 │   ├── lib.rs                # App library exports
@@ -19,7 +20,8 @@ conduit/
 │   ├── protocol.rs           # Mobile frame protocol
 │   ├── persistence.rs        # Keys, token + approved-devices storage
 │   ├── preferences.rs        # Language + dismissed update, in preferences.json
-│   ├── tray.rs               # What the tray says, in each language
+│   ├── i18n.rs               # Languages, Fluent bundles, English fallback and catalog parity tests
+│   ├── tray.rs               # Tray state and tooltip selection
 │   ├── approvals.rs          # Device approvals waiting for an answer
 │   ├── installation.rs       # Whether an update may replace what's running
 │   ├── updates.rs            # Which update is on offer and how it goes
@@ -64,7 +66,7 @@ conduit/
 | Lockfile watcher        | `src/lcu/lockfile.rs`   | Drives connect/reconnect lifecycle                                  |
 | Mobile protocol session | `src/mobile/session.rs` | Encrypts/decrypts frames and proxies LCU requests                   |
 | Crypto                  | `src/crypto.rs`         | RSA keypair generation for handshake                                |
-| Tray                    | `src/desktop/tray.rs`   | Icon + context menu; its texts are in `src/tray.rs`                 |
+| Tray                    | `src/desktop/tray.rs`   | Icon + context menu; its state is in `src/tray.rs`                  |
 | Window                  | `src/native/`           | Drawn with NSH; `desktop/` is the app around it                     |
 | Names and updater       | `app.json`              | Name, identifier, minimum macOS, and the updater's address and key  |
 | Version                 | `Cargo.toml`            | The only place with it: the packages and the updater read it there  |
@@ -123,6 +125,7 @@ cargo run -- --leyline-http-url http://localhost:51001 --leyline-ws-url ws://loc
 
 - `src/native/mod.rs` knows its app only as the traits `App` and `Window` (`native/app.rs`): Conduit's own are in `desktop/`, which the fixtures and the tests use too. It puts NSH's `AppView` in the app's window and forwards `ConnectionManager`'s events over a `HostChannel`; `state.rs` derives the screen from them.
 - The view tells which language it speaks (`host::SPEAKS`), chosen or the system's, as it starts and on each change. The tray and the menu bar follow it (`Main::Speaks`): don't let them decide on their own. The environment's (`detect_language`) is only for the instant before.
+- Keep message IDs and named arguments in sync across `locales/*/main.ftl`. Run `cargo test --locked --lib i18n::` to check every message, including the absence of bidi isolation marks in native labels.
 - Settings (`native/settings.rs`): the language goes to `preferences.rs` and comes back in `language` (`native::send_language`), even if it couldn't be stored: it counts until Conduit ends. "Check for updates" is Rust's (`updates.rs`), and `update-checked` always answers its attempt. Starting with the system is Rust's (`desktop/system.rs`), and it's only read when the settings open: `autostart` always sends the state read after the change, which on Windows may not be the one asked for, without an error. Its entry has only `--autostart`, which starts it without showing the window.
 - Updates: `updates.rs` decides and holds the state; `updater/` finds, downloads, verifies and installs; `native/update.rs` only draws the `update` it's sent. What `updates.rs` needs from outside is the `System` trait, so the tests and the fixtures run the same logic without an installer. Its `App` gets the main thread, the window, the preferences, the approvals and the restart from `native::app::App`.
   - It's adapted from tauri-plugin-updater 2.14.1 (`updater/LICENSE_MIT`), only for what Conduit publishes: the `.app` in a `.app.tar.gz` and the NSIS installer. It takes the endpoint, the key and the version from `app.json` and `Cargo.toml`, built in: there's no flag or variable to change them.

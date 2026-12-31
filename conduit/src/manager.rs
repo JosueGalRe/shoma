@@ -14,6 +14,7 @@ use crate::{
     approvals::{self, Approvals},
     crypto::CryptoError,
     host::Host,
+    i18n::{format, text},
     lcu::{
         http::LcuHttpClient,
         lockfile::{self, LockfileEvent, LockfileInfo},
@@ -662,9 +663,14 @@ impl ConnectionManager {
         } = &*self.inner;
 
         let notify = || {
+            let language = host.language();
             host.notify(
-                "Sho'ma - Device Connection",
-                &format!("Device '{device}' ({browser}) wants to connect."),
+                &text(language, "notify-request-title"),
+                &format(
+                    language,
+                    "notify-request",
+                    &[("device", device), ("browser", browser)],
+                ),
             );
         };
 
@@ -884,9 +890,10 @@ fn default_loom_web_url() -> String {
 }
 
 fn show_connected_notification(host: &dyn Host) {
+    let language = host.language();
     host.notify(
-        "Sho'ma Conduit",
-        "Connected to League. Click here for instructions on how to control your League client from your phone.",
+        &text(language, "app-name"),
+        &text(language, "notify-connected"),
     );
 }
 

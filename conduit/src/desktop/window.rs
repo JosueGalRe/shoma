@@ -16,6 +16,7 @@ use tao::{
 
 use super::Desktop;
 use crate::native::{app, WINDOW_SIZE};
+use crate::{host::Host, i18n::text};
 
 pub struct Window {
     window: tao::window::Window,
@@ -26,7 +27,7 @@ impl Window {
     /// Hidden and still empty
     pub fn new<T>(target: &EventLoopWindowTarget<T>, app: Desktop) -> Result<Self, OsError> {
         let builder = WindowBuilder::new()
-            .with_title("Sho'ma Conduit")
+            .with_title(text(app.language(), "app-name"))
             .with_inner_size(WINDOW_SIZE)
             .with_resizable(false)
             .with_maximizable(false)

@@ -161,7 +161,7 @@ pub const QUESTION: Frame = Frame {
 pub fn panel(
     frame: impl Fn() -> Frame + Copy + 'static,
     icon: impl IntoElement,
-    heading: impl Fn() -> &'static str + 'static,
+    heading: impl Fn() -> String + 'static,
 ) -> View {
     let x = move |from: f32| move || px(frame().x + from);
     let y = move |from: f32| move || px(frame().y + from);

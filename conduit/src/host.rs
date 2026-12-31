@@ -2,12 +2,18 @@
 
 use serde_json::Value;
 
+use crate::i18n::Language;
+
 pub type Result = std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
 /// Called from any thread. What one thread sends arrives in its order.
 pub trait Host: Send + Sync + 'static {
     /// Tells everyone who listens in the app
     fn emit(&self, event: &str, payload: Value) -> Result;
+    /// The language the view last reported, for system notifications.
+    fn language(&self) -> Language {
+        Language::En
+    }
     /// Shows a notification of the system
     fn notify(&self, title: &str, body: &str);
     /// A device is about to ask for approval, before its notification, which could otherwise come between the window

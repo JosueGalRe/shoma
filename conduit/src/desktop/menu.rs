@@ -3,31 +3,38 @@
 
 use nsh_platform_macos::{
     objc2::{runtime::Sel, sel, MainThreadMarker},
-    objc2_app_kit::NSApplication,
+    objc2_app_kit::{NSApplication, NSRunningApplication},
 };
 use tray_icon::menu::{
-    accelerator::Accelerator, AboutMetadata, Menu, MenuItem, MenuItemKind,
+    accelerator::Accelerator, AboutMetadata, IsMenuItem, Menu, MenuItem, MenuItemKind,
     PredefinedMenuItem as Item, Result, Submenu,
 };
 
 use super::{version, CLOSE, MINIMIZE, NAME};
-use crate::tray::Language;
+use crate::i18n::{format, Language};
+
+#[derive(Default)]
+struct Titles(Vec<(MenuItemKind, &'static str)>);
+
+impl Titles {
+    fn add<T: IsMenuItem>(&mut self, id: &'static str, item: T) -> T {
+        self.0.push((item.kind(), id));
+        item
+    }
+}
 
 /// Its items only work while it's kept
 pub struct MenuBar {
-    _menu: Menu,
-    /// With their titles in English
-    items: Vec<(MenuItemKind, String)>,
+    menu: Menu,
+    titles: Titles,
+    name: String,
 }
 
 impl MenuBar {
     /// Only the titles change
     pub fn speak(&self, language: Language) {
-        for (item, english) in &self.items {
-            let title = match language {
-                Language::En => english.clone(),
-                Language::Es => spanish(&english.replace('&', "")),
-            };
+        for (item, id) in &self.titles.0 {
+            let title = title(language, id, &self.name);
             match item {
                 MenuItemKind::MenuItem(item) => item.set_text(title),
                 MenuItemKind::Submenu(item) => item.set_text(title),
@@ -38,58 +45,8 @@ impl MenuBar {
     }
 }
 
-/// As macOS's own apps say it
-fn spanish(english: &str) -> String {
-    let title = match english {
-        "Services" => "Servicios",
-        "Hide Others" => "Ocultar otros",
-        "File" => "Archivo",
-        "Close Window" => "Cerrar ventana",
-        "Edit" => "Edición",
-        "Undo" => "Deshacer",
-        "Redo" => "Rehacer",
-        "Cut" => "Cortar",
-        "Copy" => "Copiar",
-        "Paste" => "Pegar",
-        "Select All" => "Seleccionar todo",
-        "View" => "Visualización",
-        "Toggle Full Screen" => "Pantalla completa",
-        "Window" => "Ventana",
-        "Minimize" => "Minimizar",
-        "Help" => "Ayuda",
-        _ => {
-            for (verb, spanish) in [
-                ("About ", "Acerca de "),
-                ("Hide ", "Ocultar "),
-                ("Quit ", "Salir de "),
-            ] {
-                if let Some(name) = english.strip_prefix(verb) {
-                    return format!("{spanish}{name}");
-                }
-            }
-            // The app's name, and "Zoom"
-            english
-        }
-    };
-
-    title.into()
-}
-
-fn titles(items: Vec<MenuItemKind>, found: &mut Vec<(MenuItemKind, String)>) {
-    for item in items {
-        let title = match &item {
-            MenuItemKind::MenuItem(item) => item.text(),
-            MenuItemKind::Submenu(menu) => {
-                titles(menu.items(), found);
-                menu.text()
-            }
-            MenuItemKind::Predefined(item) => item.text(),
-            MenuItemKind::Check(_) | MenuItemKind::Icon(_) => continue,
-        };
-        if !title.is_empty() {
-            found.push((item, title));
-        }
-    }
+fn title(language: Language, id: &str, name: &str) -> String {
+    format(language, id, &[("name", name)])
 }
 
 /// Puts it in the app, which must exist
@@ -99,68 +56,80 @@ pub fn install() -> Result<MenuBar> {
         version: Some(version()),
         ..AboutMetadata::default()
     };
-    // `&` marks a mnemonic, which only an item outside a menu still shows
-    let title = |item: Item| item.text().replace('&', "");
+    let mut titles = Titles::default();
     // A shortcut belongs to one of the two
-    let close = |shortcut: Option<Accelerator>| {
-        MenuItem::with_id(CLOSE, title(Item::close_window(None)), true, shortcut)
-    };
+    let close = |shortcut: Option<Accelerator>| MenuItem::with_id(CLOSE, "", true, shortcut);
     let command_w = "CmdOrCtrl+W".parse().ok();
     let command_m = "CmdOrCtrl+M".parse().ok();
-    let minimize = MenuItem::with_id(MINIMIZE, title(Item::minimize(None)), true, command_m);
-
-    let window = Submenu::with_items(
-        "Window",
+    let app = Submenu::with_items(
+        NAME,
         true,
         &[
-            &minimize,
-            &Item::maximize(None),
+            &titles.add("menu-about", Item::about(None, Some(about))),
             &Item::separator(),
-            &close(None),
+            &titles.add("menu-services", Item::services(None)),
+            &Item::separator(),
+            &titles.add("menu-hide", Item::hide(None)),
+            &titles.add("menu-hide-others", Item::hide_others(None)),
+            &Item::separator(),
+            &titles.add("menu-quit", Item::quit(None)),
         ],
     )?;
-    let help = Submenu::new("Help", true);
+    let file = Submenu::with_items("", true, &[&titles.add("menu-close", close(command_w))])?;
+    let edit = Submenu::with_items(
+        "",
+        true,
+        &[
+            &titles.add("menu-undo", Item::undo(None)),
+            &titles.add("menu-redo", Item::redo(None)),
+            &Item::separator(),
+            &titles.add("menu-cut", Item::cut(None)),
+            &titles.add("menu-copy", Item::copy(None)),
+            &titles.add("menu-paste", Item::paste(None)),
+            &titles.add("menu-select-all", Item::select_all(None)),
+        ],
+    )?;
+    let view = Submenu::with_items(
+        "",
+        true,
+        &[&titles.add("menu-fullscreen", Item::fullscreen(None))],
+    )?;
+    let window = Submenu::with_items(
+        "",
+        true,
+        &[
+            &titles.add(
+                "menu-minimize",
+                MenuItem::with_id(MINIMIZE, "", true, command_m),
+            ),
+            &titles.add("menu-zoom", Item::maximize(None)),
+            &Item::separator(),
+            &titles.add("menu-close", close(None)),
+        ],
+    )?;
+    let window = titles.add("menu-window", window);
+    let help = titles.add("menu-help", Submenu::new("", true));
     let menu = Menu::with_items(&[
-        &Submenu::with_items(
-            NAME,
-            true,
-            &[
-                &Item::about(None, Some(about)),
-                &Item::separator(),
-                &Item::services(None),
-                &Item::separator(),
-                &Item::hide(None),
-                &Item::hide_others(None),
-                &Item::separator(),
-                &Item::quit(None),
-            ],
-        )?,
-        &Submenu::with_items("File", true, &[&close(command_w)])?,
-        &Submenu::with_items(
-            "Edit",
-            true,
-            &[
-                &Item::undo(None),
-                &Item::redo(None),
-                &Item::separator(),
-                &Item::cut(None),
-                &Item::copy(None),
-                &Item::paste(None),
-                &Item::select_all(None),
-            ],
-        )?,
-        &Submenu::with_items("View", true, &[&Item::fullscreen(None)])?,
+        &app,
+        &titles.add("menu-file", file),
+        &titles.add("menu-edit", edit),
+        &titles.add("menu-view", view),
         &window,
         &help,
     ])?;
-    menu.init_for_nsapp();
+    // Match the name macOS uses for About, Hide and Quit. `&` marks a menu mnemonic.
+    let name = NSRunningApplication::currentApplication()
+        .localizedName()
+        .map(|name| name.to_string().trim().replace('&', "&&"))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| NAME.into());
+    let bar = MenuBar { menu, titles, name };
+    bar.speak(Language::En);
+    bar.menu.init_for_nsapp();
     window.set_as_windows_menu_for_nsapp();
     help.set_as_help_menu_for_nsapp();
 
-    let mut items = Vec::new();
-    titles(menu.items(), &mut items);
-
-    Ok(MenuBar { _menu: menu, items })
+    Ok(bar)
 }
 
 /// Closes AppKit's own windows, such as the About panel, as before
@@ -188,16 +157,21 @@ mod tests {
 
     #[test]
     fn its_titles_in_spanish_keep_the_apps_name() {
-        for (english, title) in [
-            ("About Shoma Conduit", "Acerca de Shoma Conduit"),
-            ("Hide Shoma Conduit", "Ocultar Shoma Conduit"),
-            ("Hide Others", "Ocultar otros"),
-            ("Quit Shoma Conduit", "Salir de Shoma Conduit"),
-            ("Close Window", "Cerrar ventana"),
-            ("Minimize", "Minimizar"),
-            (NAME, NAME),
+        for (id, english, spanish) in [
+            (
+                "menu-about",
+                "About Shoma Conduit",
+                "Acerca de Shoma Conduit",
+            ),
+            ("menu-hide", "Hide Shoma Conduit", "Ocultar Shoma Conduit"),
+            ("menu-hide-others", "Hide Others", "Ocultar otros"),
+            ("menu-quit", "Quit Shoma Conduit", "Salir de Shoma Conduit"),
+            ("menu-close", "Close Window", "Cerrar ventana"),
+            ("menu-minimize", "Minimize", "Minimizar"),
+            ("menu-zoom", "Zoom", "Zoom"),
         ] {
-            assert_eq!(spanish(english), title);
+            assert_eq!(title(Language::En, id, NAME), english);
+            assert_eq!(title(Language::Es, id, NAME), spanish);
         }
     }
 }

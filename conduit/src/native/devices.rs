@@ -75,7 +75,12 @@ impl Tags {
         let looks: Vec<_> = list.iter().map(looks).collect();
         for (at, device) in list.iter().enumerate() {
             let shared = looks.iter().enumerate().any(|(other, others)| {
-                other != at && others.iter().zip(&looks[at]).any(|(a, b)| a == b)
+                other != at
+                    && others
+                        .iter()
+                        .flatten()
+                        .zip(looks[at].iter().flatten())
+                        .any(|(a, b)| a == b)
             });
             if shared && !self.given.contains_key(&device.identity) {
                 self.last += 1;
@@ -92,8 +97,8 @@ impl Tags {
 }
 
 /// What is sure to be seen of a device, in a row and in the question, in each language
-fn looks(device: &DeviceEntry) -> [String; 4] {
-    let [en, es] = [Language::En, Language::Es].map(|language| {
+fn looks(device: &DeviceEntry) -> [[String; 2]; Language::ALL.len()] {
+    Language::ALL.map(|language| {
         [
             surely_seen(&row_name(language, device), ROW_NAME),
             surely_seen(
@@ -101,10 +106,7 @@ fn looks(device: &DeviceEntry) -> [String; 4] {
                 QUESTION_NAME / QUESTION_TYPE,
             ),
         ]
-    });
-    let ([en_row, en_question], [es_row, es_question]) = (en, es);
-
-    [en_row, en_question, es_row, es_question]
+    })
 }
 
 /// The start of `line` that fits in `width`, whatever its letters and with room for the "…" of a line that is cut
@@ -377,11 +379,11 @@ fn content(devices: Devices, armed: Signal<bool>, language: Memo<Language>) -> i
         )
 }
 
-fn headline(label: impl Fn() -> &'static str + 'static) -> impl IntoElement {
+fn headline(label: impl Fn() -> String + 'static) -> impl IntoElement {
     centered(304.0, 234.0, (480.0, 28.0))
         .accessibility_live_region(|| LiveRegion::Polite)
         .child(
-            design_text(move || label().to_string())
+            design_text(label)
                 .font_family(PLAYFAIR)
                 .text_size(px(20.0))
                 .letter_spacing(px(1.2))
@@ -418,7 +420,7 @@ fn rows(devices: Devices, armed: Signal<bool>, language: Memo<Language>) -> impl
                 .h(px(24.0))
                 .justify_center()
                 .child(
-                    design_text(move || language.get().devices_note().to_string())
+                    design_text(move || language.get().devices_note())
                         .font_family(PLAYFAIR)
                         .text_size(px(16.0))
                         .letter_spacing(px(0.96))
@@ -494,13 +496,7 @@ fn row(
             tertiary_button(
                 116.0,
                 move || language.get().revoke(),
-                move || {
-                    let (verb, name) = (language.get().revoke(), name());
-                    tag.with(|tag| match tag {
-                        Some(tag) => format!("{verb} {name} · {tag}"),
-                        None => format!("{verb} {name}"),
-                    })
-                },
+                move || tag.with(|tag| language.get().revoke_device(&name(), tag.as_deref())),
                 move || {
                     if armed.get_untracked() {
                         devices.ask(device.with_untracked(|device| device.identity.clone()));
@@ -551,7 +547,7 @@ pub fn question(
 
             // First, where a name that is cut leaves it
             match devices.tag(device) {
-                Some(tag) => format!("{tag} · {name}"),
+                Some(tag) => language.get().revoke_subject(&name, &tag),
                 None => name,
             }
         })

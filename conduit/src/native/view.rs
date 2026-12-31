@@ -325,7 +325,7 @@ fn header(settings: Settings, language: Memo<Language>) -> impl IntoElement {
                 .justify_center()
                 .pointer_events(PointerEvents::None)
                 .child(
-                    design_text("Sho’ma")
+                    design_text(move || language.get().brand())
                         .role(AccessibilityRole::Header)
                         .font_family(MARCELLUS)
                         .text_size(px(34.0))
@@ -546,7 +546,7 @@ fn health_color(health: Health, off: u32) -> u32 {
 
 fn status(
     left: f32,
-    label: impl Fn() -> &'static str + 'static,
+    label: impl Fn() -> String + 'static,
     color: impl Fn() -> u32 + Copy + 'static,
 ) -> impl IntoElement {
     view()
@@ -576,7 +576,7 @@ fn status(
                 ),
         )
         .child(
-            design_text(move || label().to_string())
+            design_text(label)
                 .accessibility_live_region(|| LiveRegion::Polite)
                 .font_family(PLAYFAIR)
                 .font_weight(FontWeight::MEDIUM)

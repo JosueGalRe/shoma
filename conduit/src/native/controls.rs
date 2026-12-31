@@ -55,7 +55,7 @@ pub fn button<M>(
 
 /// Secondary Large: "• LABEL •"
 pub fn secondary_button<M>(
-    label: impl Fn() -> &'static str + Copy + 'static,
+    label: impl Fn() -> String + Copy + 'static,
     on_press: impl IntoListener<PressEvent, M>,
 ) -> View {
     large(
@@ -66,7 +66,7 @@ pub fn secondary_button<M>(
 
 /// Primary Large
 pub fn primary_button(
-    label: impl Fn() -> &'static str + Copy + 'static,
+    label: impl Fn() -> String + Copy + 'static,
     on_press: impl Fn() + 'static,
 ) -> View {
     large(button(move || SharedString::from(label()), on_press), label)
@@ -86,7 +86,7 @@ pub fn primary_button(
         }])
 }
 
-fn large(button: View, label: impl Fn() -> &'static str + Copy + 'static) -> View {
+fn large(button: View, label: impl Fn() -> String + Copy + 'static) -> View {
     button
         .w(px(211.0))
         .h(px(48.0))
@@ -108,7 +108,7 @@ fn large(button: View, label: impl Fn() -> &'static str + Copy + 'static) -> Vie
 /// Tertiary Large, `width` wide. `name` tells it from others that say the same.
 pub fn tertiary_button<M>(
     width: f32,
-    label: impl Fn() -> &'static str + 'static,
+    label: impl Fn() -> String + 'static,
     name: impl Fn() -> String + 'static,
     on_press: impl IntoListener<PressEvent, M>,
 ) -> View {
@@ -126,7 +126,7 @@ pub fn tertiary_button<M>(
 
 pub fn icon_button(
     icon: &'static str,
-    label: impl Fn() -> &'static str + 'static,
+    label: impl Fn() -> String + 'static,
     on_press: impl Fn() + 'static,
 ) -> View {
     pressable(move || SharedString::from(label()), on_press)
@@ -137,14 +137,14 @@ pub fn icon_button(
 /// A link whose text is `size` high
 pub fn link<M>(
     size: f32,
-    label: impl Fn() -> &'static str + Copy + 'static,
+    label: impl Fn() -> String + Copy + 'static,
     on_press: impl IntoListener<PressEvent, M>,
 ) -> View {
     pressable(move || SharedString::from(label()), on_press)
         .px(px(6.0))
         .h(px(32.0))
         .child(
-            design_text(move || label().to_string())
+            design_text(label)
                 .font_family(PLAYFAIR)
                 .text_size(px(size))
                 .letter_spacing(px(size * 0.06))

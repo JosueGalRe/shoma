@@ -132,6 +132,8 @@ pub struct Desktop(Arc<Inner>);
 #[derive(Default)]
 struct Queue {
     left: VecDeque<Main>,
+    /// The most recent `Speaks`, also used by notifications off the main thread.
+    language: Option<Language>,
     /// Something in it ends the app, so the window won't be shown any more
     ends: bool,
     /// Nobody takes from it
@@ -251,6 +253,9 @@ impl Desktop {
                 return false;
             }
             queue.ends |= matches!(main, Main::Quit | Main::Relaunch);
+            if let Main::Speaks(language) = main {
+                queue.language = Some(language);
+            }
             queue.left.push_back(main);
         }
         self.wake();
@@ -466,6 +471,12 @@ impl App for Desktop {
 }
 
 impl Host for Desktop {
+    fn language(&self) -> Language {
+        self.queue()
+            .language
+            .unwrap_or_else(crate::tray::detect_language)
+    }
+
     fn emit(&self, event: &str, payload: Value) -> host::Result {
         native::emitted(self, event, &payload);
         self.post(Main::Heard(event.into(), payload));
@@ -635,7 +646,7 @@ impl Running {
         );
         let _ = app.0.manager.set(manager.clone());
         native::setup(app, &start.loom_web_url, &version())?;
-        self.tray = Some(Tray::new()?);
+        self.tray = Some(Tray::new(app.language())?);
 
         app.hear_menus();
         let asks = app.clone();
@@ -695,6 +706,20 @@ impl Running {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn notifications_follow_the_language_the_window_reports() {
+        let (app, _screen) = testing::app(
+            &tokio::runtime::Handle::current(),
+            HostChannel::new(),
+            PreferencesFile::new(None),
+        );
+        for (tag, language) in [("ES_sv", Language::Es), ("fr-FR", Language::En)] {
+            native::speaks(&app, &Value::from(tag));
+            assert_eq!(app.language(), language);
+            assert!(matches!(app.next(), Some(Main::Speaks(sent)) if sent == language));
+        }
+    }
 
     #[test]
     fn its_names_are_the_apps() {

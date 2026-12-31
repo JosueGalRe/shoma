@@ -34,7 +34,6 @@ const SELECT: Frame = Frame {
 };
 /// From the panel's left margin to what is at its right
 const COLUMN: f32 = 230.0;
-const LANGUAGES: [Language; 2] = [Language::Es, Language::En];
 pub const VERSION_CHARS: usize = 14;
 const FADE: Duration = Duration::from_millis(150);
 
@@ -259,9 +258,9 @@ fn line(y: f32, height: f32) -> View {
         .justify_center()
 }
 
-fn row_label(y: f32, size: f32, label: impl Fn() -> &'static str + 'static) -> impl IntoElement {
+fn row_label(y: f32, size: f32, label: impl Fn() -> String + 'static) -> impl IntoElement {
     line(y, 28.0).child(
-        design_text(move || label().to_string())
+        design_text(label)
             .font_family(PLAYFAIR)
             .text_size(px(size))
             .letter_spacing(px(size * 0.06))
@@ -306,7 +305,7 @@ fn autostart(settings: Settings, language: Memo<Language>) -> [AnyElement; 3] {
             } else {
                 return None;
             };
-            Some((text.into(), art::DANGER))
+            Some((text, art::DANGER))
         })
         .into_element(),
         button(
@@ -367,7 +366,7 @@ fn updates(settings: Settings, armed: Signal<bool>, language: Memo<Language>) ->
             .items_center()
             .gap(px(8.0))
             .child(
-                design_text(move || format!("Conduit {}", settings.version.get()))
+                design_text(move || language.get().settings_version(&settings.version.get()))
                     .font_family(PLAYFAIR)
                     .text_size(px(16.0))
                     .letter_spacing(px(0.96))
@@ -378,7 +377,7 @@ fn updates(settings: Settings, armed: Signal<bool>, language: Memo<Language>) ->
             .child(
                 link(
                     16.0,
-                    || "GitHub",
+                    move || language.get().project_link(),
                     move |press: &PressEvent| {
                         if is_for_this(press) {
                             drop(open_url(PROJECT));
@@ -392,22 +391,17 @@ fn updates(settings: Settings, armed: Signal<bool>, language: Memo<Language>) ->
             let language = language.get();
             settings.check.with(|check| match check {
                 Check::Idle | Check::Running(_) => None,
-                Check::UpToDate => Some((language.up_to_date().into(), art::MUTED)),
+                Check::UpToDate => Some((language.up_to_date(), art::MUTED)),
                 Check::Available(version) => Some((language.update_available(version), art::MINT)),
-                Check::Failed => Some((language.update_failed().into(), art::DANGER)),
+                Check::Failed => Some((language.update_failed(), art::DANGER)),
             })
         })
         .into_element(),
-        tertiary_button(
-            252.0,
-            check,
-            move || check().to_string(),
-            move |press: &PressEvent| {
-                if is_for_this(press) {
-                    settings.check_update();
-                }
-            },
-        )
+        tertiary_button(252.0, check, check, move |press: &PressEvent| {
+            if is_for_this(press) {
+                settings.check_update();
+            }
+        })
         .accessibility_state(move || AccessibilityState {
             busy: settings.is_checking(),
             ..AccessibilityState::default()
@@ -506,10 +500,10 @@ fn select(settings: Settings, language: Memo<Language>) -> (impl IntoElement, im
 
 fn options(settings: Settings, list: ElementRef, language: Memo<Language>) -> impl IntoElement {
     let selecting = settings.selecting;
-    let options = LANGUAGES.map(|option| (option, element_ref()));
+    let options = Language::ALL.map(|option| (option, element_ref()));
     let focus = move |at: usize| options[at].1.focus();
     let chosen = move || {
-        LANGUAGES
+        Language::ALL
             .iter()
             .position(|option| *option == language.get_untracked())
             .unwrap_or_default()
@@ -531,7 +525,7 @@ fn options(settings: Settings, list: ElementRef, language: Memo<Language>) -> im
     });
     effect(move || {
         if selecting.get() {
-            let last = LANGUAGES.len() - 1;
+            let last = Language::ALL.len() - 1;
             bind("up", move || {
                 focused.update(|at| *at = at.saturating_sub(1))
             });
@@ -619,7 +613,7 @@ fn options(settings: Settings, list: ElementRef, language: Memo<Language>) -> im
         )
 }
 
-fn option_text(label: impl Fn() -> &'static str + 'static) -> impl IntoElement {
+fn option_text(label: impl Fn() -> String + 'static) -> impl IntoElement {
     view()
         .absolute()
         .left(px(16.0))
@@ -627,7 +621,7 @@ fn option_text(label: impl Fn() -> &'static str + 'static) -> impl IntoElement {
         .h(px(SELECT.h))
         .justify_center()
         .child(
-            design_text(move || label().to_string())
+            design_text(label)
                 .font_family(MARCELLUS)
                 .text_size(px(16.0))
                 .letter_spacing(px(1.28))

@@ -1878,6 +1878,7 @@ describe('the headless tests of `native`', () => {
         desktop: ['one'],
         fixtures: ['one'],
         lib: [
+          'i18n::tests::one',
           ...modules,
           'updates::tests::the_accepted_one_downloads_installs_and_restarts_once',
           ...(isMacos

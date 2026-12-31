@@ -1,6 +1,7 @@
 pub mod approvals;
 pub mod crypto;
 pub mod host;
+mod i18n;
 pub mod installation;
 pub mod lcu;
 pub mod live_client;
@@ -12,7 +13,6 @@ pub mod protocol;
 mod registration;
 pub mod rift;
 
-#[cfg(native_window)]
 pub mod tray;
 
 #[cfg(native_window)]

@@ -169,10 +169,6 @@ fn stage(update: Signal<Option<Status>>) -> Option<Stage> {
     update.with(|status| status.as_ref().map(|status| status.stage))
 }
 
-fn name(version: &str) -> String {
-    format!("Sho’ma Conduit {}", plain(version, VERSION_CHARS))
-}
-
 /// What a stage has under the heading, new for each `key`
 fn layer(key: String) -> View {
     fading_in(view())
@@ -198,10 +194,12 @@ fn offer(release: Release, installed: Signal<String>, language: Memo<Language>) 
         (None, Some(_)) => (143.0, 169.0, 202.0, 227.0),
         (None, None) => (158.0, 0.0, 202.0, 226.0),
     };
-    let label = name(&version);
+    let label = plain(&version, VERSION_CHARS);
 
     layer(format!("offer {version}"))
-        .child(subject(title, move || label.clone()))
+        .child(subject(title, move || {
+            language.get().update_version(&label)
+        }))
         .children(date.map(|date| {
             centered(304.0, day, (454.0, 20.0)).child(
                 design_text(move || language.get().released(date))
@@ -319,7 +317,7 @@ fn runs(line: &str) -> Vec<(String, bool)> {
 }
 
 fn failure(release: Release, update: Signal<Option<Status>>, language: Memo<Language>) -> View {
-    let label = name(&release.version);
+    let label = plain(&release.version, VERSION_CHARS);
     // Kept while the dialog fades
     let failure = signal(None);
     effect(move || {
@@ -330,7 +328,9 @@ fn failure(release: Release, update: Signal<Option<Status>>, language: Memo<Lang
     let details = move || language.get().update_failure(failure.get());
 
     layer("failed".into())
-        .child(subject(158.0, move || label.clone()))
+        .child(subject(158.0, move || {
+            language.get().update_version(&label)
+        }))
         .child(
             view()
                 .absolute()
@@ -352,7 +352,7 @@ fn failure(release: Release, update: Signal<Option<Status>>, language: Memo<Lang
 fn answers(
     version: String,
     bottom: f32,
-    accept: fn(Language) -> &'static str,
+    accept: fn(Language) -> String,
     language: Memo<Language>,
 ) -> [AnyElement; 3] {
     let armed = armed();
@@ -386,7 +386,15 @@ fn progress(update: Signal<Option<Status>>, language: Memo<Language>) -> View {
         _ => None,
     });
     let known = computed(move || percent.with(Option::is_some));
-    let label = move || update.with(|status| status.as_ref().map(|s| name(&s.release.version)));
+    let label = move || {
+        update.with(|status| {
+            status.as_ref().map(|s| {
+                language
+                    .get()
+                    .update_version(&plain(&s.release.version, VERSION_CHARS))
+            })
+        })
+    };
     let line = || {
         view()
             .absolute()

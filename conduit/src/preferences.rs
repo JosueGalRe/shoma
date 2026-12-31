@@ -13,9 +13,8 @@ use std::{
 
 use serde_json::{json, Map, Value};
 
-use crate::persistence::replace_file;
+use crate::{i18n::Language, persistence::replace_file};
 
-const LANGUAGES: [&str; 2] = ["en", "es"];
 const CHOSEN_AT: &str = "chosenAt";
 /// From here on it isn't one Conduit wrote
 const MAX_AT: u64 = 1 << 53;
@@ -50,7 +49,7 @@ impl Preference {
 
     fn accepts(self, value: &str) -> bool {
         match self {
-            Self::Language => LANGUAGES.contains(&value),
+            Self::Language => Language::ALL.iter().any(|language| language.tag() == value),
             Self::DismissedVersion => {
                 value.starts_with(|first: char| first.is_ascii_digit())
                     && value
@@ -460,7 +459,7 @@ mod tests {
         let file = dir.start();
         for round in 0..30 {
             let version = format!("0.3.{round}");
-            let language = LANGUAGES[round % 2];
+            let language = Language::ALL[round % Language::ALL.len()].tag();
             std::thread::scope(|scope| {
                 scope.spawn(|| file.choose(Preference::Language, language).unwrap());
                 scope.spawn(|| file.choose(Preference::DismissedVersion, &version).unwrap());

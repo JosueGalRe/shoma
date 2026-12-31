@@ -3,19 +3,16 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+pub use crate::i18n::Language;
+use crate::i18n::{format, text};
+
 const CODE_CHANGED: &str = "access-code-changed";
 const CONNECTION_CHANGED: &str = "connection-state-changed";
 
 #[derive(Default)]
-pub(crate) struct TrayState {
+pub struct TrayState {
     code: Option<String>,
     connection_state: Option<ConduitStatePayload>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Language {
-    En,
-    Es,
 }
 
 #[derive(Deserialize)]
@@ -33,39 +30,18 @@ struct ConduitStatePayload {
     relay: String,
 }
 
+#[cfg(native_window)]
 pub(crate) fn detect_language() -> Language {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .filter_map(|key| std::env::var(key).ok())
-        .map(|value| value.to_lowercase())
         .find(|value| !value.is_empty())
-        .map(|value| {
-            if value.starts_with("es") {
-                Language::Es
-            } else {
-                Language::En
-            }
-        })
+        .map(|value| Language::from_tag(value.split('.').next().unwrap_or_default()))
         .unwrap_or(Language::En)
 }
 
-pub(crate) fn t(language: Language, key: &str) -> &'static str {
-    match (language, key) {
-        (Language::Es, "app.name") => "Sho'ma Conduit",
-        (Language::Es, "status.connected") => "Conectado",
-        (Language::Es, "status.waiting") => "Esperando",
-        (Language::Es, "tray.show") => "Mostrar Sho'ma Conduit",
-        (Language::Es, "tray.quit") => "Salir",
-        (_, "app.name") => "Sho'ma Conduit",
-        (_, "status.connected") => "Connected",
-        (_, "status.waiting") => "Waiting",
-        (_, "tray.show") => "Show Sho'ma Conduit",
-        (_, "tray.quit") => "Quit",
-        _ => "",
-    }
-}
-
 impl TrayState {
+    #[cfg(native_window)]
     pub(crate) fn new() -> Self {
         Self {
             code: crate::persistence::get_hub_code().unwrap_or(None),
@@ -74,7 +50,7 @@ impl TrayState {
     }
 
     /// Takes what an event of the connection says; `false` if it's nothing the tray shows
-    pub(crate) fn hear(&mut self, event: &str, payload: Value) -> bool {
+    pub fn hear(&mut self, event: &str, payload: Value) -> bool {
         match event {
             CODE_CHANGED => serde_json::from_value::<AccessCodeChangedPayload>(payload)
                 .map(|payload| self.code = payload.code)
@@ -87,25 +63,15 @@ impl TrayState {
     }
 }
 
-pub(crate) fn tooltip_for_state(state: &TrayState, language: Language) -> String {
+pub fn tooltip_for_state(state: &TrayState, language: Language) -> String {
     match (&state.connection_state, &state.code) {
         (Some(connection_state), Some(code)) if connection_state.relay == "connected" => {
-            format!(
-                "{} - {}: {code}",
-                t(language, "app.name"),
-                t(language, "status.connected")
-            )
+            format(language, "tray-tooltip-code", &[("code", code)])
         }
         // With a phone's session open, approved or not
-        (Some(connection_state), _) if connection_state.relay == "paired" => format!(
-            "{} - {}",
-            t(language, "app.name"),
-            t(language, "status.connected")
-        ),
-        _ => format!(
-            "{} - {}",
-            t(language, "app.name"),
-            t(language, "status.waiting")
-        ),
+        (Some(connection_state), _) if connection_state.relay == "paired" => {
+            text(language, "tray-tooltip-connected")
+        }
+        _ => text(language, "tray-tooltip-waiting"),
     }
 }

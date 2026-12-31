@@ -1,0 +1,157 @@
+//! Fluent messages shared by the window, tray, notifications and menu bar.
+
+use std::sync::LazyLock;
+
+use fluent_bundle::{concurrent::FluentBundle, FluentArgs, FluentResource};
+use unic_langid::LanguageIdentifier;
+
+type Bundle = FluentBundle<FluentResource>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Language {
+    En,
+    Es,
+}
+
+impl Language {
+    /// In the order shown in Settings.
+    pub const ALL: [Self; 2] = [Self::Es, Self::En];
+
+    pub fn from_tag(tag: &str) -> Self {
+        let primary = tag.split(['-', '_']).next().unwrap_or_default();
+        Self::ALL
+            .into_iter()
+            .find(|language| primary.eq_ignore_ascii_case(language.tag()))
+            .unwrap_or(Self::En)
+    }
+
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Es => "es",
+        }
+    }
+
+    fn source(self) -> &'static str {
+        match self {
+            Self::En => include_str!("../locales/en/main.ftl"),
+            Self::Es => include_str!("../locales/es/main.ftl"),
+        }
+    }
+
+    fn bundle(self) -> &'static Bundle {
+        static EN: LazyLock<Bundle> = LazyLock::new(|| Language::En.load());
+        static ES: LazyLock<Bundle> = LazyLock::new(|| Language::Es.load());
+        match self {
+            Self::En => &EN,
+            Self::Es => &ES,
+        }
+    }
+
+    fn load(self) -> Bundle {
+        let locale: LanguageIdentifier = self.tag().parse().expect("valid language tag");
+        let mut bundle = Bundle::new_concurrent(vec![locale]);
+        bundle.set_use_isolating(false);
+        let resource = FluentResource::try_new(self.source().into()).expect("valid Fluent catalog");
+        bundle.add_resource(resource).expect("unique Fluent IDs");
+        bundle
+    }
+}
+
+pub(crate) fn text(language: Language, id: &str) -> String {
+    format(language, id, &[])
+}
+
+pub(crate) fn format(language: Language, id: &str, args: &[(&str, &str)]) -> String {
+    with_fallback(language.bundle(), id, &args.iter().copied().collect())
+}
+
+fn with_fallback(bundle: &Bundle, id: &str, args: &FluentArgs) -> String {
+    render(bundle, id, args)
+        .or_else(|| render(Language::En.bundle(), id, args))
+        .unwrap_or_else(|| id.to_owned())
+}
+
+fn render(bundle: &Bundle, id: &str, args: &FluentArgs) -> Option<String> {
+    let pattern = bundle.get_message(id)?.value()?;
+    let mut errors = Vec::new();
+    let value = bundle.format_pattern(pattern, Some(args), &mut errors);
+    errors.is_empty().then(|| value.into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use fluent_syntax::ast::{Entry, Expression, InlineExpression, PatternElement};
+
+    use super::*;
+
+    fn messages(language: Language) -> BTreeMap<&'static str, BTreeSet<&'static str>> {
+        let resource = fluent_syntax::parser::parse(language.source()).unwrap();
+        let mut messages = BTreeMap::new();
+        for entry in resource.body {
+            let message = match entry {
+                Entry::Message(message) => message,
+                Entry::Comment(_) | Entry::GroupComment(_) | Entry::ResourceComment(_) => continue,
+                Entry::Term(_) | Entry::Junk { .. } => panic!("unexpected entry: {entry:?}"),
+            };
+            let id = message.id.name;
+            assert!(message.attributes.is_empty(), "{id}: expected a value only");
+            let mut variables = BTreeSet::new();
+            for element in message.value.expect(id).elements {
+                let PatternElement::Placeable { expression } = element else {
+                    continue;
+                };
+                match expression {
+                    Expression::Inline(InlineExpression::VariableReference { id }) => {
+                        variables.insert(id.name);
+                    }
+                    Expression::Inline(InlineExpression::MessageReference { .. }) => {}
+                    // Never silently overlook variables in a new kind of expression.
+                    other => panic!("{id}: extend variable checks for {other:?}"),
+                }
+            }
+            assert!(messages.insert(id, variables).is_none(), "duplicate {id}");
+        }
+        assert!(!messages.is_empty());
+        messages
+    }
+
+    #[test]
+    fn missing_or_broken_translations_use_english_with_the_same_arguments() {
+        let mut bundle = Bundle::new_concurrent(vec!["es".parse().unwrap()]);
+        let args = [("version", "1.2.3")].into_iter().collect();
+        let english = "Version 1.2.3 available.";
+        assert_eq!(with_fallback(&bundle, "update-available", &args), english);
+        let broken = FluentResource::try_new("update-available = { $other }".into()).unwrap();
+        bundle.add_resource(broken).unwrap();
+        assert_eq!(with_fallback(&bundle, "update-available", &args), english);
+        assert_eq!(with_fallback(&bundle, "missing", &args), "missing");
+    }
+
+    #[test]
+    fn catalogs_parse_with_identical_ids_and_variables() {
+        let english = messages(Language::En);
+        for language in Language::ALL {
+            assert_eq!(messages(language), english, "{language:?}");
+        }
+    }
+
+    #[test]
+    fn every_message_formats_without_errors_or_isolation_marks() {
+        for language in Language::ALL {
+            let bundle = language.bundle();
+            for (id, variables) in messages(language) {
+                let args = variables.into_iter().map(|name| (name, "42")).collect();
+                let value = render(bundle, id, &args)
+                    .unwrap_or_else(|| panic!("{language:?}: failed to format {id}"));
+                assert!(!value.trim().is_empty(), "{language:?}: {id}");
+                assert!(
+                    !value.contains(['\u{2068}', '\u{2069}']),
+                    "{language:?}: {id}"
+                );
+            }
+        }
+    }
+}

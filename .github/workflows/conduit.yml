@@ -136,7 +136,7 @@ jobs:
           profile="$(mktemp -d "$RUNNER_TEMP/profile.XXXXXX")"
           export CARGO_HOME="${CARGO_HOME:?}" RUSTUP_HOME HOME="$profile" USERPROFILE="$profile"
 
-          modules=(desktop::{fixture,tests,tray,window} native::{copy,devices,dialog,presence,qr,state,update} updates)
+          modules=(i18n desktop::{fixture,tests,tray,window} native::{copy,devices,dialog,presence,qr,state,update} updates)
           expected=(
             tests::it_starts_with_its_window_unless_the_system_starts_it
             updates::tests::the_accepted_one_downloads_installs_and_restarts_once updater::tests updater::windows

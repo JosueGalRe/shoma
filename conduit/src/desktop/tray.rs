@@ -9,7 +9,8 @@ use tray_icon::{
 };
 
 use super::{QUIT, SHOW};
-use crate::tray::{detect_language, t, tooltip_for_state, Language, TrayState};
+use crate::i18n::text;
+use crate::tray::{tooltip_for_state, Language, TrayState};
 
 pub struct Tray {
     icon: TrayIcon,
@@ -20,11 +21,10 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// On the main thread, once the event loop runs. In the environment's language until the window says its own.
-    pub fn new() -> Result<Self, Box<dyn Error>> {
-        let language = detect_language();
-        let show = MenuItem::with_id(SHOW, t(language, "tray.show"), true, None);
-        let quit = MenuItem::with_id(QUIT, t(language, "tray.quit"), true, None);
+    /// On the main thread, once the event loop runs.
+    pub fn new(language: Language) -> Result<Self, Box<dyn Error>> {
+        let show = MenuItem::with_id(SHOW, text(language, "tray-show"), true, None);
+        let quit = MenuItem::with_id(QUIT, text(language, "tray-quit"), true, None);
         let menu = Menu::with_items(&[&show, &PredefinedMenuItem::separator(), &quit])?;
         let state = TrayState::new();
         let builder = TrayIconBuilder::new()
@@ -62,8 +62,8 @@ impl Tray {
     /// What it knows of the connection stays
     pub fn speak(&mut self, language: Language) {
         self.language = language;
-        self.show.set_text(t(language, "tray.show"));
-        self.quit.set_text(t(language, "tray.quit"));
+        self.show.set_text(text(language, "tray-show"));
+        self.quit.set_text(text(language, "tray-quit"));
         self.show_state();
     }
 
@@ -208,8 +208,8 @@ mod tests {
             (Language::En, "Show Sho'ma Conduit", "Quit"),
             (Language::Es, "Mostrar Sho'ma Conduit", "Salir"),
         ] {
-            assert_eq!(t(language, "tray.show"), show);
-            assert_eq!(t(language, "tray.quit"), quit);
+            assert_eq!(text(language, "tray-show"), show);
+            assert_eq!(text(language, "tray-quit"), quit);
         }
     }
 
