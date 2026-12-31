@@ -8,6 +8,7 @@ import { font } from '@shoma/ui/tokens/font.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
 import { LINKS } from '../landing-data'
+import { viewTransition } from '../view-transition'
 
 import { ConduitConnectionCode } from './conduit-connection-code'
 import { GoldOrnament } from './gold-ornament'
@@ -29,14 +30,19 @@ export function ConduitWindowPreview(props: ConduitWindowPreviewProps) {
     return (event: MouseEvent & { currentTarget: HTMLElement }) => {
       opener = event.currentTarget
 
-      setPanel((current) => {
-        return current === next ? null : next
+      viewTransition('conduit', () => {
+        setPanel((current) => {
+          return current === next ? null : next
+        })
       })
     }
   }
 
   function dismiss() {
-    setPanel(null)
+    viewTransition('conduit', () => {
+      setPanel(null)
+    })
+
     opener?.focus({ preventScroll: true })
   }
 
@@ -106,13 +112,19 @@ export function ConduitWindowPreview(props: ConduitWindowPreviewProps) {
 
         <div
           aria-hidden={panel() === 'settings' ? 'false' : 'true'}
+          data-conduit-panel="settings"
           role="status"
           {...attrs(styles.panel, styles.settingsPanel)}
         >
           Language · English
         </div>
 
-        <div aria-hidden={panel() === 'devices' ? 'false' : 'true'} role="status" {...attrs(styles.panel, styles.devicesPanel)}>
+        <div
+          aria-hidden={panel() === 'devices' ? 'false' : 'true'}
+          data-conduit-panel="devices"
+          role="status"
+          {...attrs(styles.panel, styles.devicesPanel)}
+        >
           Linked devices · No authorized devices.
         </div>
       </div>

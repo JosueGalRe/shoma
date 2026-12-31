@@ -21,7 +21,7 @@ export interface LoomPhonePreviewProps {
 export function LoomPhonePreview(props: LoomPhonePreviewProps) {
   return (
     <div aria-label="Loom phone preview" role="group" {...attrs(styles.device, props.style)}>
-      <div {...attrs(styles.viewport)}>
+      <div data-phone-viewport {...attrs(styles.viewport)}>
         <div {...attrs(styles.screen)}>
           <Show
             when={props.scene === 'champ-select'}

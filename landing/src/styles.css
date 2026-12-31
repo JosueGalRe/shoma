@@ -63,11 +63,112 @@
   }
 }
 
+html[data-vt] {
+  view-transition-name: none;
+}
+
+html[data-vt='hero'] #top [data-phone-viewport] {
+  view-transition-name: hero-phone;
+}
+
+html[data-vt='hero'] [data-hero-hint] {
+  view-transition-name: hero-hint;
+}
+
+html[data-vt='walkthrough'] #loom-stage [data-phone-viewport] {
+  view-transition-name: walkthrough-phone;
+}
+
+html[data-vt='walkthrough'] [data-chapter-indicator] {
+  view-transition-name: chapter-indicator;
+}
+
+html[data-vt='conduit'] [data-conduit-panel] {
+  transition: none;
+}
+
+html[data-vt='conduit'] [data-conduit-panel='settings'] {
+  view-transition-name: conduit-settings;
+}
+
+html[data-vt='conduit'] [data-conduit-panel='devices'] {
+  view-transition-name: conduit-devices;
+}
+
+html[data-vt='section-crossfade'] {
+  view-transition-name: root;
+}
+
+html[data-vt='section-crossfade'] [data-site-header] {
+  view-transition-name: site-header;
+}
+
+html[data-vt='section-crossfade'] [data-nav-indicator] {
+  view-transition-name: nav-indicator;
+}
+
+html[data-vt]::view-transition {
+  pointer-events: none;
+}
+
+html[data-vt]::view-transition-group(*) {
+  animation-duration: 200ms;
+  animation-timing-function: ease-out;
+}
+
+html[data-vt]::view-transition-group(nav-indicator),
+html[data-vt]::view-transition-group(chapter-indicator) {
+  animation-duration: 240ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 2;
+}
+
+html[data-vt]::view-transition-group(site-header),
+html[data-vt]::view-transition-new(site-header) {
+  z-index: 1;
+  animation: none;
+}
+
+html[data-vt]::view-transition-old(site-header) {
+  display: none;
+  animation: none;
+}
+
+@keyframes crossfade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+html[data-vt='section-crossfade']::view-transition-group(root) {
+  animation-name: none;
+}
+
+html[data-vt='section-crossfade']::view-transition-old(root),
+html[data-vt='section-crossfade']::view-transition-new(root) {
+  mix-blend-mode: plus-lighter;
+  animation: crossfade 200ms ease-out both;
+}
+
+html[data-vt='section-crossfade']::view-transition-old(root) {
+  animation-direction: reverse;
+  animation-timing-function: ease-in;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
   ::after {
     transition-duration: 0s;
     animation-duration: 0s;
+  }
+
+  html[data-vt]::view-transition-group(*),
+  html[data-vt]::view-transition-old(*),
+  html[data-vt]::view-transition-new(*) {
+    animation: none !important;
   }
 }

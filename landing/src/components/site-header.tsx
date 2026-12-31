@@ -1,9 +1,12 @@
+import { For, Show } from '@solidjs/web'
+
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { font } from '@shoma/ui/tokens/font.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
 import { LINKS } from '../landing-data'
 import { landingActions, landingLayout } from '../landing-styles'
+import { useSectionNavigation } from '../section-navigation'
 
 import { BrandIcon } from './brand-icon'
 
@@ -13,9 +16,17 @@ export interface SiteHeaderProps {
   readonly style?: StyleXStyles
 }
 
+const links = [
+  { id: 'how-it-works', label: 'How it works' },
+  { id: 'security', label: 'Security' },
+  { id: 'faq', label: 'FAQ' },
+] as const
+
 export function SiteHeader(props: SiteHeaderProps) {
+  const activeSection = useSectionNavigation()
+
   return (
-    <header {...attrs(styles.header, props.style)}>
+    <header data-site-header {...attrs(styles.header, props.style)}>
       <div {...attrs(landingLayout.container, styles.inner)}>
         <a href="#top" {...attrs(landingLayout.brandLink)}>
           <BrandIcon name="shoma" size={28} />
@@ -23,17 +34,27 @@ export function SiteHeader(props: SiteHeaderProps) {
         </a>
 
         <nav aria-label="Primary" {...attrs(styles.links)}>
-          <a href="#how-it-works" {...attrs(landingActions.navLink)}>
-            How it works
-          </a>
+          <For each={links}>
+            {(link) => {
+              const active = () => {
+                return activeSection() === link.id
+              }
 
-          <a href="#security" {...attrs(landingActions.navLink)}>
-            Security
-          </a>
+              return (
+                <a
+                  aria-current={active() ? 'location' : undefined}
+                  href={`#${link.id}`}
+                  {...attrs(landingActions.navLink, styles.link, active() && styles.active)}
+                >
+                  {link.label}
 
-          <a href="#faq" {...attrs(landingActions.navLink)}>
-            FAQ
-          </a>
+                  <Show when={active()}>
+                    <span aria-hidden="true" data-nav-indicator {...attrs(styles.diamond)} />
+                  </Show>
+                </a>
+              )
+            }}
+          </For>
         </nav>
 
         <div {...attrs(styles.actions)}>
@@ -41,7 +62,11 @@ export function SiteHeader(props: SiteHeaderProps) {
             Open Loom
           </a>
 
-          <a href="#download" {...attrs(styles.cta)}>
+          <a
+            aria-current={activeSection() === 'download' ? 'location' : undefined}
+            href="#download"
+            {...attrs(styles.cta, activeSection() === 'download' && styles.activeCta)}
+          >
             Download
           </a>
         </div>
@@ -52,6 +77,12 @@ export function SiteHeader(props: SiteHeaderProps) {
 
 const styles = create({
   actions: { alignItems: 'center', display: 'flex', gap: 20 },
+  active: { color: { ':hover': '#dcc99a', default: '#dcc99a' } },
+  activeCta: {
+    backgroundColor: { ':hover': 'rgb(220 201 154 / 18%)', default: 'rgb(220 201 154 / 10%)' },
+    borderColor: '#dcc99a',
+    color: '#dcc99a',
+  },
   app: { display: { '@media (max-width: 680px)': 'none', default: 'inline-flex' } },
   cta: {
     alignItems: 'center',
@@ -67,7 +98,18 @@ const styles = create({
     paddingInline: 14,
     textTransform: 'uppercase',
     transitionDuration: '150ms',
-    transitionProperty: 'background-color',
+    transitionProperty: 'background-color, border-color, color',
+  },
+  diamond: {
+    backgroundColor: '#dcc99a',
+    boxShadow: '0 0 8px rgb(220 201 154 / 55%)',
+    height: 6,
+    left: '50%',
+    pointerEvents: 'none',
+    position: 'absolute',
+    top: 'calc(100% + 6px)',
+    transform: 'translateX(-50%) rotate(45deg)',
+    width: 6,
   },
   header: {
     backdropFilter: 'blur(12px)',
@@ -81,5 +123,6 @@ const styles = create({
     zIndex: 30,
   },
   inner: { alignItems: 'center', display: 'flex', height: 70, justifyContent: 'space-between' },
+  link: { position: 'relative' },
   links: { display: { '@media (max-width: 780px)': 'none', default: 'flex' }, gap: 32 },
 })

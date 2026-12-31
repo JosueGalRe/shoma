@@ -6,6 +6,7 @@ import { attrs, create } from '@stylexjs/stylex'
 
 import { CONDUIT_VERSION, LINKS } from '../landing-data'
 import { landingActions, landingLayout, landingType } from '../landing-styles'
+import { viewTransition } from '../view-transition'
 
 import { BrandIcon } from './brand-icon'
 import { ConduitWindowPreview } from './conduit-window-preview'
@@ -86,12 +87,16 @@ export function HeroSection(props: HeroSectionProps) {
             scene={scene()}
             style={styles.phone}
             onSceneChange={(next) => {
-              setScene(next === 'queue' ? 'match-found' : next)
+              viewTransition('hero', () => {
+                setScene(next === 'queue' ? 'match-found' : next)
+              })
             }}
           />
         </div>
 
-        <p {...attrs(landingType.bodyCompact, styles.caption)}>Interactive preview · {hints[scene()]}</p>
+        <p data-hero-hint {...attrs(landingType.bodyCompact, styles.caption)}>
+          Interactive preview · {hints[scene()]}
+        </p>
       </div>
     </section>
   )

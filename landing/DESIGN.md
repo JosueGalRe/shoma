@@ -28,6 +28,8 @@ Keep controls stationary through hover, focus and press. Use 150–200ms feedbac
 
 Vertical chapter tabs share one phone panel. Move the gold diamond and mana wash with the selection, including when the phone changes scenes. FAQ rows disclose one answer at a time with a rotating chevron. Disable transitions for reduced motion.
 
+Crossfade section jumps over 200ms ease-out with the header fixed. Keep manual scrolling native. Mark the current link with `aria-current="location"`, gold text and a centered 6px gold square rotated 45° with a soft glow. Download uses gold text, rim and tint instead. Glide the navigation and chapter diamonds over 240ms with `cubic-bezier(0.22, 1, 0.36, 1)`. Scope preview fades to the changing phone viewport, hero hint or Conduit panels. Skip View Transitions for reduced motion.
+
 ## 7. Depth and surface
 
 Layer navy scrims over map art. Reproduce Conduit’s three radial lights, 16px corners, 1px translucent rim and shadowed 160px QR card. The phone has a 28px dark bezel and 20px screen corners.

@@ -4,6 +4,7 @@ import { createSignal } from 'solid-js'
 import { attrs, create } from '@stylexjs/stylex'
 
 import { landingLayout, landingType } from '../landing-styles'
+import { viewTransition } from '../view-transition'
 
 import { LoomPhonePreview } from './loom-phone-preview'
 
@@ -44,6 +45,12 @@ const chapters = [
 export function WalkthroughSection(props: WalkthroughSectionProps) {
   const [scene, setScene] = createSignal<PhoneScene>('lobby')
 
+  function select(next: PhoneScene) {
+    viewTransition('walkthrough', () => {
+      setScene(next)
+    })
+  }
+
   return (
     <section
       aria-labelledby="walkthrough-title"
@@ -74,7 +81,7 @@ export function WalkthroughSection(props: WalkthroughSectionProps) {
                   type="button"
                   {...attrs(styles.tab, selected() && styles.active)}
                   onClick={() => {
-                    setScene(chapter.id)
+                    select(chapter.id)
                   }}
                   onKeyDown={(event) => {
                     const last = chapters.length - 1
@@ -90,7 +97,7 @@ export function WalkthroughSection(props: WalkthroughSectionProps) {
 
                       const next = chapters[destinations[event.key]]
 
-                      setScene(next.id)
+                      select(next.id)
                       document.getElementById(`chapter-${next.id}`)?.focus()
                     }
                   }}
@@ -99,7 +106,7 @@ export function WalkthroughSection(props: WalkthroughSectionProps) {
                     {chapter.kicker}
 
                     <Show when={selected()}>
-                      <span aria-hidden="true" {...attrs(styles.diamond)} />
+                      <span aria-hidden="true" data-chapter-indicator {...attrs(styles.diamond)} />
                     </Show>
                   </span>
 
@@ -113,7 +120,7 @@ export function WalkthroughSection(props: WalkthroughSectionProps) {
         </div>
 
         <div aria-labelledby={`chapter-${scene()}`} id="loom-stage" role="tabpanel" {...attrs(styles.preview)}>
-          <LoomPhonePreview initialChampion="Jinx" scene={scene()} onSceneChange={setScene} />
+          <LoomPhonePreview initialChampion="Jinx" scene={scene()} onSceneChange={select} />
         </div>
       </div>
     </section>
