@@ -1,6 +1,7 @@
 import { LcuPaths, LiveClientPaths } from '@shoma/protocol-contract'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { parseHonorBallot } from '@/core/lcu/parsers/honor'
 import { READY_CHECK_SECONDS } from '@/features/ready-check/ready-check-utils'
 
 import { CLASH_CONVERSATION_ID, CLASH_ROSTER } from './sim-social'
@@ -593,5 +594,43 @@ describe('SimWorld', () => {
     expect(readBots()).toEqual([['a', 'b'], ['c']])
     expect(world.request('DELETE', `${LcuPaths.lobby.customBots}/Bot_1/b/100`).status).toBe(204)
     expect(readBots()).toEqual([['a'], ['c']])
+  })
+
+  it('populates a multi-honor ballot in PreEndOfGame, accepts ally and opponent votes, and submits to EndOfGame', () => {
+    world.jumpToHonor(2)
+
+    expect(world.phase).toBe('PreEndOfGame')
+
+    const ballot = parseHonorBallot(readContent(world, LcuPaths.honor.ballot))
+
+    expect(ballot).not.toBeNull()
+    expect(ballot?.eligibleAllies).toHaveLength(4)
+    expect(ballot?.eligibleOpponents).toHaveLength(5)
+    expect(ballot?.totalVotes).toBe(2)
+
+    const allyPuuid = ballot?.eligibleAllies[0]?.puuid ?? ''
+    const secondAllyPuuid = ballot?.eligibleAllies[1]?.puuid ?? ''
+    const opponentPuuid = ballot?.eligibleOpponents[0]?.puuid ?? ''
+
+    expect(world.request('POST', LcuPaths.honor.honorPlayer, { honorType: 'HEART', recipientPuuid: allyPuuid }).status).toBe(
+      204,
+    )
+
+    expect(world.request('POST', LcuPaths.honor.honorPlayer, { honorType: 'HEART', recipientPuuid: allyPuuid }).status).toBe(
+      500,
+    )
+
+    expect(
+      world.request('POST', LcuPaths.honor.honorPlayer, { honorType: 'HEART', recipientPuuid: opponentPuuid }).status,
+    ).toBe(204)
+
+    expect(
+      world.request('POST', LcuPaths.honor.honorPlayer, { honorType: 'HEART', recipientPuuid: secondAllyPuuid }).status,
+    ).toBe(500)
+
+    expect(parseHonorBallot(readContent(world, LcuPaths.honor.ballot))?.honoredPlayers).toHaveLength(2)
+    expect(world.request('POST', LcuPaths.honor.submitBallot).status).toBe(204)
+    expect(world.phase).toBe('EndOfGame')
+    expect(world.request('GET', LcuPaths.honor.ballot).status).toBe(404)
   })
 })

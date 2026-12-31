@@ -1,6 +1,7 @@
 import type { TranslationKey } from '@/i18n'
 
 export type NotificationEvent =
+  | 'honor-ready'
   | 'invite-received'
   | 'match-found'
   | 'ready-check'

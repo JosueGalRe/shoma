@@ -197,6 +197,26 @@ export interface SimGame {
   startedAt: number
 }
 
+export interface SimHonorCandidate {
+  botPlayer: boolean
+  championId: number
+  championName: string
+  gameName: string
+  puuid: string
+  role: 'BOTTOM' | 'JUNGLE' | 'MIDDLE' | 'TOP' | 'UTILITY'
+  skinSplashPath: string
+  summonerId: number
+  summonerName: string
+}
+
+export interface SimHonorBallot {
+  eligibleAllies: SimHonorCandidate[]
+  eligibleOpponents: SimHonorCandidate[]
+  gameId: number
+  honoredPlayers: { honorType: string; recipientPuuid: string }[]
+  votePool: { votes: number }
+}
+
 // One of /lol-lobby/v2/notifications, shaped as the generated schema: no recording has one
 export interface SimLobbyNotification {
   notificationId: string
@@ -212,6 +232,7 @@ export interface SimState {
   champSelect: SimChampSelect | null
   // From the game's start until play again; the lobby stays hidden meanwhile
   game: SimGame | null
+  honorBallot: SimHonorBallot | null
   joinCodes: Record<string, unknown>
   lobby: SimLobby | null
   lobbyNotifications: SimLobbyNotification[]

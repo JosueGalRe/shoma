@@ -1,4 +1,5 @@
 import {
+  type LcuHonorPlayerBody,
   LcuHttpMethod,
   type LcuHttpMethodValue,
   type LcuLobbyCustomBody,
@@ -15,6 +16,7 @@ import { useMutation } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import { champSelectSettingsDescriptor, perksCurrentPageDescriptor, perksPagesDescriptor } from './queries/game-data'
+import { honorBallotDescriptor } from './queries/honor'
 import {
   gameflowPhaseDescriptor,
   invitesDescriptor,
@@ -186,6 +188,45 @@ export function useDismissEndOfGameStats() {
     kind: 'static-body',
     method: LcuHttpMethod.POST,
     path: LcuPaths.endOfGame.dismissStats,
+  })
+}
+
+export function useHonorPlayer() {
+  return useLcuMutation<string>({
+    bodyFactory: (recipientPuuid): LcuHonorPlayerBody => {
+      return { honorType: 'HEART', recipientPuuid }
+    },
+    invalidateKeys: [honorBallotDescriptor.queryKey],
+    kind: 'variables-to-body',
+    method: LcuHttpMethod.POST,
+    path: LcuPaths.honor.honorPlayer,
+  })
+}
+
+export function useSubmitHonorBallot() {
+  return useLcuMutation({
+    invalidateKeys: [honorBallotDescriptor.queryKey, gameflowPhaseDescriptor.queryKey],
+    kind: 'static-body',
+    method: LcuHttpMethod.POST,
+    path: LcuPaths.honor.submitBallot,
+  })
+}
+
+export function useRefreshHonorBallot() {
+  return useLcuMutation({
+    invalidateKeys: [honorBallotDescriptor.queryKey],
+    kind: 'static-body',
+    method: LcuHttpMethod.POST,
+    path: LcuPaths.honor.ballotRefresh,
+  })
+}
+
+export function useSkipPreEndOfGame() {
+  return useLcuMutation({
+    invalidateKeys: [honorBallotDescriptor.queryKey, gameflowPhaseDescriptor.queryKey],
+    kind: 'static-body',
+    method: LcuHttpMethod.POST,
+    path: LcuPaths.preEndOfGame.skip,
   })
 }
 

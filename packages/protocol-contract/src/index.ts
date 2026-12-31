@@ -119,6 +119,7 @@ export { LcuHttpMethod } from './lcu/lcu-types'
 export type {
   LcuChampSelectActionPatchBody,
   LcuChampSelectMySelectionPatchBody,
+  LcuHonorPlayerBody,
   LcuHttpMethodValue,
   LcuLobbyCustomBody,
   LcuLobbyInvitationBody,

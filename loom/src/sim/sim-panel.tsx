@@ -410,6 +410,16 @@ export function SimPanel(props: SimPanelProps) {
           <button
             type="button"
             onClick={() => {
+              props.relay.world.jumpToHonor()
+            }}
+            {...attrs(styles.button)}
+          >
+            Honrar jugadores
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               props.relay.world.playAgain()
             }}
             {...attrs(styles.button)}

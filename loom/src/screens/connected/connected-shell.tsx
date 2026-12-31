@@ -13,6 +13,7 @@ import { ConnectionLostModal } from '@/features/connect/components/connection-lo
 import { useQueuePopFeedback } from '@/features/feedback/queue-pop-feedback'
 import { GameflowTransitionOverlay } from '@/features/gameflow/components/gameflow-transition-overlay'
 import { useGameflowNavigation } from '@/features/gameflow/hooks/use-gameflow-navigation'
+import { HonorNotifications } from '@/features/honor/components/honor-notifications'
 import { ReceivedInvites } from '@/features/invites/components/received-invites'
 import { KickedModal } from '@/features/lobby/components/kicked-modal'
 import { ReadyCheckOverlay } from '@/features/ready-check/components/ready-check-overlay'
@@ -92,6 +93,8 @@ export function ConnectedShell(props: ConnectedShellProps) {
         <ReadyCheckOverlay />
 
         <TurnNotifications />
+
+        <HonorNotifications />
 
         <ConnectionLostModal />
       </ToastProvider>

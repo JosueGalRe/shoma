@@ -5,6 +5,11 @@ import type { NotificationEvent, NotificationTemplate, SystemNotificationOptions
 import type { TranslationKey } from '@/i18n'
 
 export const notificationTemplates: Record<NotificationEvent, NotificationTemplate> = {
+  'honor-ready': {
+    bodyKey: 'notifications.honorReady.body',
+    titleKey: 'notifications.honorReady.title',
+    vibrate: [120, 60, 120],
+  },
   'invite-received': {
     bodyKey: 'notifications.inviteReceived.body',
     titleKey: 'notifications.inviteReceived.title',

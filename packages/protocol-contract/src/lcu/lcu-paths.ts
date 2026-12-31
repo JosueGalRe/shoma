@@ -66,6 +66,13 @@ export const LcuPaths = {
     phase: '/lol-gameflow/v1/gameflow-phase',
     session: '/lol-gameflow/v1/session',
   },
+  honor: {
+    ballot: '/lol-honor-v2/v1/ballot',
+    ballotRefresh: '/lol-honor-v2/v1/ballot/refresh',
+    config: '/lol-honor-v2/v1/config',
+    honorPlayer: '/lol-honor/v1/honor',
+    submitBallot: '/lol-honor/v1/ballot',
+  },
   loadouts: {
     account: '/lol-loadouts/v4/loadouts/scope/account',
     loadout(id: string) {
@@ -155,6 +162,9 @@ export const LcuPaths = {
       return `/lol-platform-config/v1/namespaces/${encodeURIComponent(namespace)}/${encodeURIComponent(key)}`
     },
   },
+  preEndOfGame: {
+    skip: '/lol-pre-end-of-game/v1/skip-pre-end-of-game',
+  },
   settings: {
     // The client's champ select account settings: the last skin and spells per champion
     champSelect: '/lol-settings/v1/account/champ-select',
@@ -183,6 +193,9 @@ export const LcuPaths = {
     suggestedPlayers: '/lol-suggested-players/v1/suggested-players',
   },
   summoner: {
+    byPuuid(puuid: string) {
+      return `/lol-summoner/v2/summoners/puuid/${encodeURIComponent(puuid)}`
+    },
     currentSummoner: '/lol-summoner/v1/current-summoner',
     currentSummonerRerollPoints: '/lol-summoner/v1/current-summoner/rerollPoints',
     summoner(summonerId: number) {

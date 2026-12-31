@@ -47,6 +47,8 @@ import type {
   SimChampSelect,
   SimEvent,
   SimGame,
+  SimHonorBallot,
+  SimHonorCandidate,
   SimLobby,
   SimMember,
   SimPerson,
@@ -243,6 +245,7 @@ export function createInitialSimState(): SimState {
     champSelect: null,
     chat: EMPTY_SIM_CHAT,
     game: null,
+    honorBallot: null,
     joinCodes: {},
     lobby: null,
     lobbyNotifications: [],
@@ -251,6 +254,125 @@ export function createInitialSimState(): SimState {
     readyCheck: null,
     receivedInvitations: [],
     search: null,
+  }
+}
+
+const SIM_HONOR_ALLIES: SimHonorCandidate[] = [
+  {
+    botPlayer: false,
+    championId: 78,
+    championName: 'Poppy',
+    gameName: 'Tewtsmagewts',
+    puuid: '00000000-0000-4000-8000-00000000a001',
+    role: 'TOP',
+    skinSplashPath: '',
+    summonerId: 8_000_001,
+    summonerName: 'Tewtsmagewts',
+  },
+  {
+    botPlayer: false,
+    championId: 202,
+    championName: 'Jhin',
+    gameName: 'Riot Kuniso',
+    puuid: '00000000-0000-4000-8000-00000000a002',
+    role: 'MIDDLE',
+    skinSplashPath: '',
+    summonerId: 8_000_002,
+    summonerName: 'Riot Kuniso',
+  },
+  {
+    botPlayer: false,
+    championId: 81,
+    championName: 'Ezreal',
+    gameName: 'BarackProbama',
+    puuid: '00000000-0000-4000-8000-00000000a003',
+    role: 'BOTTOM',
+    skinSplashPath: '',
+    summonerId: 8_000_003,
+    summonerName: 'BarackProbama',
+  },
+  {
+    botPlayer: false,
+    championId: 53,
+    championName: 'Blitzcrank',
+    gameName: 'NerfScuttle',
+    puuid: '00000000-0000-4000-8000-00000000a004',
+    role: 'UTILITY',
+    skinSplashPath: '',
+    summonerId: 8_000_004,
+    summonerName: 'NerfScuttle',
+  },
+]
+
+const SIM_HONOR_OPPONENTS: SimHonorCandidate[] = [
+  {
+    botPlayer: false,
+    championId: 8,
+    championName: 'Vladimir',
+    gameName: 'ImmaSoloBaron',
+    puuid: '00000000-0000-4000-8000-00000000b001',
+    role: 'TOP',
+    skinSplashPath: '',
+    summonerId: 8_000_101,
+    summonerName: 'ImmaSoloBaron',
+  },
+  {
+    botPlayer: false,
+    championId: 35,
+    championName: 'Shaco',
+    gameName: 'JalapenoBidness',
+    puuid: '00000000-0000-4000-8000-00000000b002',
+    role: 'JUNGLE',
+    skinSplashPath: '',
+    summonerId: 8_000_102,
+    summonerName: 'JalapenoBidness',
+  },
+  {
+    botPlayer: false,
+    championId: 51,
+    championName: 'Caitlyn',
+    gameName: 'AllChatCombat',
+    puuid: '00000000-0000-4000-8000-00000000b003',
+    role: 'MIDDLE',
+    skinSplashPath: '',
+    summonerId: 8_000_103,
+    summonerName: 'AllChatCombat',
+  },
+  {
+    botPlayer: false,
+    championId: 21,
+    championName: 'Miss Fortune',
+    gameName: 'BigDipper',
+    puuid: '00000000-0000-4000-8000-00000000b004',
+    role: 'BOTTOM',
+    skinSplashPath: '',
+    summonerId: 8_000_104,
+    summonerName: 'BigDipper',
+  },
+  {
+    botPlayer: false,
+    championId: 57,
+    championName: 'Maokai',
+    gameName: 'AntonioBanDarius',
+    puuid: '00000000-0000-4000-8000-00000000b005',
+    role: 'UTILITY',
+    skinSplashPath: '',
+    summonerId: 8_000_105,
+    summonerName: 'AntonioBanDarius',
+  },
+]
+
+function createSimHonorBallot(gameId: number, votes = 3): SimHonorBallot {
+  return {
+    eligibleAllies: SIM_HONOR_ALLIES.map((candidate) => {
+      return { ...candidate }
+    }),
+    eligibleOpponents: SIM_HONOR_OPPONENTS.map((candidate) => {
+      return { ...candidate }
+    }),
+    gameId,
+    honoredPlayers: [],
+    votePool: { votes },
   }
 }
 
@@ -610,10 +732,25 @@ export class SimWorld {
     }
   }
 
+  // Jumps straight into PreEndOfGame with a multi-honor ballot (allies + opponents) so Honor can be tested anytime.
+  jumpToHonor(votes = 3): void {
+    const now = Date.now()
+    const lobby = this.#state.lobby ?? this.#createLobby(420, false)
+
+    this.#update({
+      champSelect: null,
+      game: { phase: 'PreEndOfGame', startedAt: now - 1_200_000 },
+      honorBallot: createSimHonorBallot(Math.floor(now / 1000), votes),
+      lobby,
+      readyCheck: null,
+      search: null,
+    })
+  }
+
   // The end-of-game screen's Play Again: the same party, nobody ready
   playAgain(): void {
     if (this.#state.game?.phase === 'EndOfGame') {
-      this.#update({ game: null })
+      this.#update({ game: null, honorBallot: null })
 
       this.#updateMembers((member) => {
         return { ...member, isReady: false }
@@ -656,10 +793,10 @@ export class SimWorld {
 
     this.#answerChats(now)
 
-    const { champSelect, game, lobby, readyCheck, search } = this.#state
+    const { champSelect, game, honorBallot, lobby, readyCheck, search } = this.#state
     const nextGamePhase = game ? NEXT_GAME_PHASE[game.phase] : undefined
 
-    if (game && nextGamePhase) {
+    if (game && nextGamePhase && !(game.phase === 'PreEndOfGame' && honorBallot !== null)) {
       this.#update({ game: { ...game, phase: nextGamePhase } })
 
       return
@@ -726,6 +863,8 @@ export class SimWorld {
       LcuPaths.champSelect.session,
       LcuPaths.gameflow.phase,
       LcuPaths.gameflow.session,
+      LcuPaths.honor.ballot,
+      LcuPaths.honor.config,
       LcuPaths.lobby.lobby,
       LcuPaths.lobby.localMemberPlayerSlots,
       LcuPaths.lobby.invitations,
@@ -1645,6 +1784,12 @@ export class SimWorld {
       route(GET, /^\/lol-lobby\/v2\/lobby$/, () => {
         return this.#lobbyDto()
       }),
+      route(GET, /^\/lol-honor-v2\/v1\/ballot$/, () => {
+        return this.#state.honorBallot ? ok(this.#state.honorBallot) : NOT_FOUND
+      }),
+      route(GET, /^\/lol-honor-v2\/v1\/config$/, () => {
+        return ok({ Enabled: true, SecondsToVote: 40 })
+      }),
       route(
         GET,
         /^\/lol-lobby\/v1\/lobby\/members\/localMember\/player-slots$/,
@@ -1905,8 +2050,63 @@ export class SimWorld {
         const { game } = this.#state
 
         if (game && game.phase !== 'GameStart' && game.phase !== 'InProgress') {
-          this.#update({ game: null, lobby: null })
+          this.#update({ game: null, honorBallot: null, lobby: null })
         }
+
+        return NO_CONTENT
+      }),
+      route(POST, /^\/lol-honor-v2\/v1\/ballot\/refresh$/, () => {
+        return NO_CONTENT
+      }),
+      route(POST, /^\/lol-honor\/v1\/honor$/, (_groups, body) => {
+        const { honorBallot } = this.#state
+        const { honorType, recipientPuuid } = readRecord(body)
+        const puuid = readString(recipientPuuid, '')
+
+        if (!honorBallot || !puuid) {
+          return INVALID_ACTION
+        }
+
+        const isCandidate = [...honorBallot.eligibleAllies, ...honorBallot.eligibleOpponents].some((candidate) => {
+          return candidate.puuid === puuid
+        })
+        const alreadyHonored = honorBallot.honoredPlayers.some((entry) => {
+          return entry.recipientPuuid === puuid
+        })
+
+        if (!isCandidate || alreadyHonored || honorBallot.honoredPlayers.length >= honorBallot.votePool.votes) {
+          return INVALID_ACTION
+        }
+
+        this.#update({
+          honorBallot: {
+            ...honorBallot,
+            honoredPlayers: [
+              ...honorBallot.honoredPlayers,
+              { honorType: readString(honorType, 'HEART'), recipientPuuid: puuid },
+            ],
+          },
+        })
+
+        return NO_CONTENT
+      }),
+      route(POST, /^\/lol-honor\/v1\/ballot$/, () => {
+        const { game } = this.#state
+
+        this.#update({
+          game: game ? { ...game, phase: 'EndOfGame' } : game,
+          honorBallot: null,
+        })
+
+        return NO_CONTENT
+      }),
+      route(POST, /^\/lol-pre-end-of-game\/v1\/skip-pre-end-of-game$/, () => {
+        const { game } = this.#state
+
+        this.#update({
+          game: game ? { ...game, phase: 'EndOfGame' } : game,
+          honorBallot: null,
+        })
 
         return NO_CONTENT
       }),

@@ -33,6 +33,10 @@ export function isMatchInProgress(phase: string | null): boolean {
   return phase === 'GameStart' || phase === 'InProgress' || phase === 'Reconnect'
 }
 
+export function isPostGamePhase(phase: string | null): boolean {
+  return phase === 'WaitingForStats' || phase === 'PreEndOfGame' || phase === 'EndOfGame'
+}
+
 export function resolveGameflowNavigation({
   connectedRoutes = ['/connected/lobby', '/connected/champ-select'],
   nextPhase,
@@ -40,8 +44,11 @@ export function resolveGameflowNavigation({
   previousPhase,
   skipsChampSelect = false,
 }: ResolveGameflowNavigationInput): GameflowNavigationResult {
-  // The client closes champ select at GameStart, before InProgress arrives.
-  if (isMatchInProgress(nextPhase) && (pathname === '/connected/champ-select' || LOBBY_SCREENS.has(pathname))) {
+  // The client closes champ select at GameStart, before InProgress arrives, and post-game screens live under /connected/lobby.
+  if (
+    (isMatchInProgress(nextPhase) || isPostGamePhase(nextPhase)) &&
+    (pathname === '/connected/champ-select' || LOBBY_SCREENS.has(pathname))
+  ) {
     return { shouldNavigate: true, targetRoute: GAMEFLOW_ROUTE_BY_PHASE.InProgress }
   }
 

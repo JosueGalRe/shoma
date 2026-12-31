@@ -35,6 +35,7 @@ import { useTranslation } from '@/i18n'
 
 import { CustomLobby } from './components/custom-lobby'
 import { DashboardScreen } from './components/dashboard-screen'
+import { HonorScreen } from './components/honor-screen'
 import { type LobbyFooterMessage, LobbyFooterMessages } from './components/lobby-footer-messages'
 import { LobbyInviteSheet } from './components/lobby-invite-sheet'
 import { LobbyKickModal } from './components/lobby-kick-modal'
@@ -556,13 +557,11 @@ export function LobbyScreen() {
         <MatchStatusScreen message={t('lobby.matchInProgress')} />
       </Match>
 
-      <Match
-        when={
-          queue.gameflowPhase === 'WaitingForStats' ||
-          queue.gameflowPhase === 'PreEndOfGame' ||
-          queue.gameflowPhase === 'EndOfGame'
-        }
-      >
+      <Match when={queue.gameflowPhase === 'PreEndOfGame'}>
+        <HonorScreen />
+      </Match>
+
+      <Match when={queue.gameflowPhase === 'WaitingForStats' || queue.gameflowPhase === 'EndOfGame'}>
         <MatchEndedScreen />
       </Match>
 

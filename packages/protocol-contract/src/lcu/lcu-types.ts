@@ -85,3 +85,8 @@ export interface LcuPerksPageCreateBody {
 }
 
 export type LcuPerksPageUpdateBody = Record<string, unknown>
+
+export interface LcuHonorPlayerBody {
+  honorType: 'HEART'
+  recipientPuuid: string
+}
