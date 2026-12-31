@@ -5,6 +5,9 @@ import { createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
 import { registerRoute } from 'workbox-routing'
 import { CacheFirst, NetworkFirst, StaleWhileRevalidate } from 'workbox-strategies'
 
+import { isReadyCheckAction, NOTIFICATION_ACTION } from './features/notifications/notification-actions'
+import { isRecord } from './lib/type-guards'
+
 interface PushPayload {
   body?: string
   icon?: string
@@ -127,8 +130,9 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     self.registration.showNotification(payload?.title ?? "Sho'ma", {
+      badge: '/badge-96.png',
       body: payload?.body ?? '',
-      icon: payload?.icon ?? '/icon-192.svg',
+      icon: payload?.icon ?? '/icon-192.png',
       tag: payload?.tag,
     }),
   )
@@ -137,10 +141,10 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
 
-  event.waitUntil(focusOrOpenWindow())
+  event.waitUntil(focusOrOpenWindow(event))
 })
 
-async function focusOrOpenWindow(): Promise<void> {
+async function focusOrOpenWindow({ action, notification }: NotificationEvent): Promise<void> {
   try {
     const windows = await self.clients.matchAll({ includeUncontrolled: true, type: 'window' })
     const target = windows.find(({ url }) => {
@@ -150,6 +154,15 @@ async function focusOrOpenWindow(): Promise<void> {
     })
 
     if (target) {
+      // Background timers may leave an expired match in the tray until the page wakes up.
+      const data: unknown = notification.data
+      const expired = isRecord(data) && typeof data.expiresAt === 'number' && data.expiresAt <= Date.now()
+
+      if (isReadyCheckAction(action) && !expired) {
+        // eslint-disable-next-line unicorn/require-post-message-target-origin -- WindowClient takes a transfer list, not an origin.
+        target.postMessage({ action, type: NOTIFICATION_ACTION })
+      }
+
       await target.focus()
 
       return

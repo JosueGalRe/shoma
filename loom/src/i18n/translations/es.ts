@@ -518,7 +518,7 @@ const es = {
       title: 'Tiempo bajo',
     },
     matchFound: {
-      body: 'Se encontró una partida. El ready check va a comenzar.',
+      body: 'El ready check está activo. Acepta o rechaza la partida.',
       title: 'Partida encontrada',
     },
     queueCancelled: {
@@ -526,15 +526,15 @@ const es = {
       title: 'Cola cancelada',
     },
     readyCheck: {
-      body: 'Hay un ready check esperando tu respuesta.',
+      body: 'Acepta o rechaza antes de que se acabe el tiempo.',
       title: 'Ready check',
     },
     yourTurnBan: {
-      body: 'Es tu turno para bloquear.',
+      body: 'Elige un campeón para bloquear y confirma.',
       title: 'Tu turno para bloquear',
     },
     yourTurnPick: {
-      body: 'Es tu turno para elegir.',
+      body: 'Elige a tu campeón y confirma la selección.',
       title: 'Tu turno para elegir',
     },
   },

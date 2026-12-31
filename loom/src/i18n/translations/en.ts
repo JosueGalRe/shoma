@@ -522,7 +522,7 @@ const en = {
       title: 'Low timer',
     },
     matchFound: {
-      body: 'A match was found. Ready check is about to start.',
+      body: 'Ready check is live. Accept or decline now.',
       title: 'Match found',
     },
     queueCancelled: {
@@ -530,15 +530,15 @@ const en = {
       title: 'Queue cancelled',
     },
     readyCheck: {
-      body: 'A ready check is waiting for your response.',
+      body: 'Accept or decline before time runs out.',
       title: 'Ready check',
     },
     yourTurnBan: {
-      body: 'It is your turn to ban.',
+      body: 'Choose a champion to ban and confirm.',
       title: 'Your turn to ban',
     },
     yourTurnPick: {
-      body: 'It is your turn to pick.',
+      body: 'Pick your champion and lock in.',
       title: 'Your turn to pick',
     },
   },

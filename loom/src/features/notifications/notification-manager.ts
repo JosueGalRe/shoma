@@ -4,8 +4,7 @@ import {
   notificationTemplates,
   playMatchFoundAudio,
   registerAudioUnlockListeners,
-  showNotification,
-  translateNotification,
+  showEventNotification,
   vibrate,
 } from './notification-utils'
 
@@ -33,11 +32,8 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
 }
 
 export function notify(event: NotificationEvent, data: Record<string, string> = {}, secondsLeft = 0): void {
-  const template = notificationTemplates[event]
-  const translated = translateNotification(event, data)
-
-  showNotification(translated.title, { body: translated.body, tag: event }, secondsLeft || undefined)
-  vibrate(template.vibrate)
+  showEventNotification(event, data, secondsLeft || undefined)
+  vibrate(notificationTemplates[event].vibrate)
 
   if (event === 'match-found') {
     playMatchFoundAudio()

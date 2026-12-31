@@ -1,34 +1,22 @@
 import {
   closeNotification,
+  notificationTemplates,
   playMatchFoundAudio,
-  showNotification,
-  translateNotification,
+  showEventNotification,
+  vibrate,
 } from '@/features/notifications/notification-utils'
 
 import type { QueuePopFeedbackTracker } from './queue-pop-feedback-types'
 
 // A little over the client's 12
 const READY_CHECK_SECONDS = 15
-const QUEUE_POP_VIBRATION_PATTERN: number[] = [500, 250, 500, 250, 500, 250, 500, 250]
 
 export function playQueuePopSound(): void {
   playMatchFoundAudio()
 }
 
 export function triggerQueuePopVibration(): void {
-  if (typeof navigator === 'undefined') {
-    return
-  }
-
-  if (typeof navigator.vibrate !== 'function') {
-    return
-  }
-
-  try {
-    navigator.vibrate(QUEUE_POP_VIBRATION_PATTERN)
-  } catch {
-    // Ignore unsupported or blocked vibration calls.
-  }
+  vibrate(notificationTemplates['match-found'].vibrate)
 }
 
 export function createQueuePopFeedbackTracker(): QueuePopFeedbackTracker {
@@ -39,9 +27,7 @@ export function createQueuePopFeedbackTracker(): QueuePopFeedbackTracker {
       // The one place a pop alerts, whatever screen is open: a second play() restarts the sound, and each system
       // Notification rings on its own on Android
       if (previousPhase === 'Matchmaking' && phase === 'ReadyCheck') {
-        const { body, title } = translateNotification('match-found')
-
-        showNotification(title, { body, tag: 'match-found' }, READY_CHECK_SECONDS)
+        showEventNotification('match-found', {}, READY_CHECK_SECONDS)
         playQueuePopSound()
         triggerQueuePopVibration()
       }

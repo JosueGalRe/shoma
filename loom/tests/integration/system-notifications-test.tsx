@@ -184,8 +184,12 @@ beforeEach(async () => {
   })
 
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(play)
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   Object.defineProperty(navigator, 'vibrate', { configurable: true, value: vibrate })
-  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration } })
+
+  const serviceWorker = Object.assign(new EventTarget(), { getRegistration })
+
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: serviceWorker })
   await i18n.changeLanguage('en')
   transport = createMockLcuTransport()
   transport.mockGameflowPhase('Lobby')
@@ -555,9 +559,77 @@ describe('match status and notifications', () => {
     expect(writes).toEqual([])
   })
 
-  test('ReadyCheck remains actionable while the first phase read is outstanding', async () => {
-    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  function sendMessage(data: unknown) {
+    navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data }))
+  }
 
+  async function openReadyCheck() {
+    const lobby = await openPendingLobby('Matchmaking')
+
+    await lobby.update(LcuPaths.matchmaking.readyCheck, { playerResponse: 'None', state: 'InProgress', timer: 1 })
+    await lobby.update(LcuPaths.gameflow.phase, 'ReadyCheck')
+    await lobby.release()
+
+    return lobby
+  }
+
+  test.each([
+    ['ready-check-accept', LcuPaths.matchmaking.readyCheckAccept],
+    ['ready-check-decline', LcuPaths.matchmaking.readyCheckDecline],
+  ])('a native %s answers the active Ready Check once', async (action, path) => {
+    const { writes } = await openReadyCheck()
+
+    sendMessage({ action, type: 'SHOMA_NOTIFICATION_ACTION' })
+    await settle()
+
+    expect(writes).toEqual([`${LcuHttpMethod.POST} ${path}`])
+  })
+
+  test('ignores malformed and unrelated messages even during a match', async () => {
+    const { writes } = await openReadyCheck()
+
+    sendMessage(null)
+    sendMessage({ action: 'ready-check-accept', type: 'UPDATE' })
+    sendMessage({ action: 'other', type: 'SHOMA_NOTIFICATION_ACTION' })
+    await settle()
+
+    expect(writes).toEqual([])
+  })
+
+  test('ignores a native response when the phase has moved on', async () => {
+    const { update, writes } = await openReadyCheck()
+
+    await update(LcuPaths.gameflow.phase, 'Matchmaking')
+    sendMessage({ action: 'ready-check-accept', type: 'SHOMA_NOTIFICATION_ACTION' })
+    await settle()
+
+    expect(writes).toEqual([])
+  })
+
+  test('ignores a native response while disconnected', async () => {
+    const { writes } = await openReadyCheck()
+
+    useRelayStore.getState().lose('pc')
+    sendMessage({ action: 'ready-check-decline', type: 'SHOMA_NOTIFICATION_ACTION' })
+    await settle()
+
+    expect(writes).toEqual([])
+  })
+
+  test('removes the worker listener on unmount', async () => {
+    const remove = vi.spyOn(navigator.serviceWorker, 'removeEventListener')
+    const { writes } = await openReadyCheck()
+
+    dispose?.()
+    dispose = null
+    sendMessage({ action: 'ready-check-accept', type: 'SHOMA_NOTIFICATION_ACTION' })
+    await settle()
+
+    expect(remove).toHaveBeenCalledWith('message', expect.any(Function))
+    expect(writes).toEqual([])
+  })
+
+  test('ReadyCheck remains actionable while the first phase read is outstanding', async () => {
     const { release, update, writes } = await openPendingLobby('Lobby')
 
     await update(LcuPaths.matchmaking.readyCheck, { playerResponse: 'None', state: 'InProgress', timer: 1 })
@@ -804,86 +876,5 @@ describe('system notifications on Chrome for Android', () => {
   test('a permission request that fails counts as denied', async () => {
     permission = 'default'
     await expect(requestNotificationPermission()).resolves.toBe('denied')
-  })
-})
-
-describe('tapping a notification', () => {
-  beforeEach(async () => {
-    await renderScreen(() => {
-      return <Screens />
-    })
-  })
-
-  const focus = vi.fn(async () => {})
-  const openWindow = vi.fn(async () => {})
-
-  async function tap(windows: { focus: () => Promise<void>; url: string }[]): Promise<void> {
-    const listeners = new Map<string, (event: Event) => void>()
-
-    vi.resetModules()
-
-    vi.doMock('workbox-precaching', () => {
-      return { createHandlerBoundToURL() {}, precacheAndRoute() {} }
-    })
-
-    vi.doMock('workbox-routing', () => {
-      return { registerRoute() {} }
-    })
-
-    vi.stubGlobal('self', {
-      addEventListener: (type: string, listener: (event: Event) => void) => {
-        listeners.set(type, listener)
-      },
-      clients: {
-        matchAll: async () => {
-          return windows
-        },
-        openWindow,
-      },
-      location: new URL('https://app.shoma.lol/pwa-sw.js'),
-    })
-
-    await import('@/pwa-sw')
-
-    let work: Promise<unknown> = Promise.resolve()
-    const event = Object.assign(new Event('notificationclick'), {
-      notification: { close: vi.fn() },
-      waitUntil: (promise: Promise<unknown>) => {
-        work = promise
-      },
-    })
-
-    listeners.get('notificationclick')?.(event)
-    await work
-    expect(event.notification.close).toHaveBeenCalledTimes(1)
-  }
-
-  test('goes to the open window instead of starting another session', async () => {
-    await tap([{ focus, url: 'https://app.shoma.lol/' }])
-
-    expect(focus).toHaveBeenCalledTimes(1)
-    expect(openWindow).not.toHaveBeenCalled()
-  })
-
-  test('prefers a root window with a pairing query and opens one when focus fails', async () => {
-    const other = vi.fn(async () => {})
-    const refuse = vi.fn(async () => {
-      throw new Error('InvalidAccessError')
-    })
-
-    await tap([
-      { focus: other, url: 'https://app.shoma.lol/connected/lobby' },
-      { focus: refuse, url: 'https://app.shoma.lol/?code=123456' },
-    ])
-
-    expect(other).not.toHaveBeenCalled()
-    expect(refuse).toHaveBeenCalledTimes(1)
-    expect(openWindow).toHaveBeenCalledWith('/')
-  })
-
-  test('opens one when there is none', async () => {
-    await tap([])
-
-    expect(openWindow).toHaveBeenCalledWith('/')
   })
 })

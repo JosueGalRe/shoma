@@ -30,11 +30,19 @@ vi.mock('workbox-routing', () => {
 
 const skipWaiting = vi.fn(async () => {})
 const showNotification = vi.fn(async () => {})
-const worker = Object.assign(new EventTarget(), { registration: { showNotification }, skipWaiting })
+const matchAll = vi.fn<() => Promise<ReturnType<typeof windowClient>[]>>()
+const openWindow = vi.fn(async () => {})
+const worker = Object.assign(new EventTarget(), {
+  clients: { matchAll, openWindow },
+  location,
+  registration: { showNotification },
+  skipWaiting,
+})
 
-async function dispatch(type: string, data?: unknown) {
+async function dispatch(type: string, data?: unknown, fields: object = {}) {
   const work: Promise<unknown>[] = []
   const event = Object.assign(new Event(type), {
+    ...fields,
     data,
     waitUntil(promise: Promise<unknown>) {
       work.push(promise)
@@ -46,6 +54,7 @@ async function dispatch(type: string, data?: unknown) {
 }
 
 beforeEach(async () => {
+  vi.clearAllMocks()
   vi.stubGlobal('self', worker)
   await import('@/pwa-sw')
 
@@ -109,16 +118,22 @@ test('shows plain text when a push is not JSON', async () => {
       return 'Match found'
     },
   })
-  expect(showNotification).toHaveBeenCalledWith("Sho'ma", expect.objectContaining({ body: 'Match found' }))
+  expect(showNotification).toHaveBeenCalledWith(
+    "Sho'ma",
+    expect.objectContaining({ badge: '/badge-96.png', body: 'Match found', icon: '/icon-192.png' }),
+  )
 })
 
 test('keeps valid push options and rejects malformed fields', async () => {
   await dispatch('push', {
     json() {
-      return { body: 'Your turn', tag: 'turn', title: 'Draft' }
+      return { body: 'Your turn', icon: '/turn.png', tag: 'turn', title: 'Draft' }
     },
   })
-  expect(showNotification).toHaveBeenLastCalledWith('Draft', expect.objectContaining({ body: 'Your turn', tag: 'turn' }))
+  expect(showNotification).toHaveBeenLastCalledWith(
+    'Draft',
+    expect.objectContaining({ body: 'Your turn', icon: '/turn.png', tag: 'turn' }),
+  )
 
   await dispatch('push', {
     json() {
@@ -126,4 +141,69 @@ test('keeps valid push options and rejects malformed fields', async () => {
     },
   })
   expect(showNotification).toHaveBeenLastCalledWith("Sho'ma", expect.objectContaining({ body: '' }))
+})
+
+function windowClient(path: string) {
+  return { focus: vi.fn(async () => {}), postMessage: vi.fn(), url: new URL(path, location.origin).href }
+}
+
+async function tap(action: string, expiresAt = Date.now() + 15_000) {
+  const close = vi.fn()
+
+  await dispatch('notificationclick', undefined, { action, notification: { close, data: { expiresAt } } })
+  expect(close).toHaveBeenCalledTimes(1)
+}
+
+test.each(['ready-check-accept', 'ready-check-decline'])('delivers %s to one matching Loom window before focus', async (action) => {
+  const other = windowClient('/connected/lobby')
+  const client = windowClient('/?code=123456')
+  const second = windowClient('/')
+
+  matchAll.mockResolvedValue([other, client, second])
+  await tap(action)
+
+  expect(other.postMessage).not.toHaveBeenCalled()
+  expect(second.postMessage).not.toHaveBeenCalled()
+  expect(client.postMessage).toHaveBeenCalledWith({ action, type: 'SHOMA_NOTIFICATION_ACTION' })
+  expect(client.postMessage).toHaveBeenCalledBefore(client.focus)
+  expect(openWindow).not.toHaveBeenCalled()
+})
+
+test.each(['', 'unknown'])('focuses the app without answering on a non-action click (%s)', async (action) => {
+  const client = windowClient('/')
+
+  matchAll.mockResolvedValue([client])
+  await tap(action)
+
+  expect(client.focus).toHaveBeenCalledTimes(1)
+  expect(client.postMessage).not.toHaveBeenCalled()
+  expect(openWindow).not.toHaveBeenCalled()
+})
+
+test('an expired alert cannot answer a later match', async () => {
+  const client = windowClient('/')
+
+  matchAll.mockResolvedValue([client])
+  await tap('ready-check-accept', Date.now() - 1)
+
+  expect(client.postMessage).not.toHaveBeenCalled()
+  expect(client.focus).toHaveBeenCalledTimes(1)
+})
+
+test('opens the app if the matching window cannot focus', async () => {
+  const client = windowClient('/?code=123456')
+
+  client.focus.mockRejectedValue(new DOMException('Window closed', 'InvalidAccessError'))
+  matchAll.mockResolvedValue([client])
+  await tap('')
+
+  expect(client.focus).toHaveBeenCalledTimes(1)
+  expect(openWindow).toHaveBeenCalledWith('/')
+})
+
+test('opens the app when no Loom window remains', async () => {
+  matchAll.mockResolvedValue([])
+  await tap('ready-check-decline')
+
+  expect(openWindow).toHaveBeenCalledWith('/')
 })

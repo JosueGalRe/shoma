@@ -1,7 +1,7 @@
 import { i18n } from '@/i18n'
 import { isRecord } from '@/lib/type-guards'
 
-import type { NotificationEvent, NotificationTemplate } from './notification-types'
+import type { NotificationEvent, NotificationTemplate, SystemNotificationOptions } from './notification-types'
 
 export const notificationTemplates: Record<NotificationEvent, NotificationTemplate> = {
   'invite-received': {
@@ -13,7 +13,7 @@ export const notificationTemplates: Record<NotificationEvent, NotificationTempla
   'match-found': {
     bodyKey: 'notifications.matchFound.body',
     titleKey: 'notifications.matchFound.title',
-    vibrate: [200, 100, 200],
+    vibrate: [500, 250, 500, 250, 500, 250, 500, 250],
   },
   'queue-cancelled': {
     bodyKey: 'notifications.queueCancelled.body',
@@ -138,7 +138,7 @@ async function closeWorkerNotifications(tag: string): Promise<void> {
 // Each has a tag of its own: with the same one, the browser would put a late one, or another tab's, in its place
 export function showNotification(
   title: string,
-  options: NotificationOptions = {},
+  options: SystemNotificationOptions = {},
   lifetimeSeconds = DEFAULT_LIFETIME_SECONDS,
 ): void {
   if (!hasNotificationApi()) {
@@ -149,10 +149,13 @@ export function showNotification(
     return
   }
 
+  // The page constructor rejects worker actions, even when falling back after a failed showNotification.
+  const { actions, renotify = true, vibrate: pattern, ...pageOptions } = options
   const kind = options.tag ?? title
-  const tag = `${kind}:${Date.now()}-${Math.random()}`
-  const expiresAt = Date.now() + lifetimeSeconds * 1000
-  const ownOptions = { ...options, data: { expiresAt }, tag }
+  const timestamp = Date.now()
+  const tag = `${kind}:${timestamp}-${Math.random()}`
+  const expiresAt = timestamp + lifetimeSeconds * 1000
+  const ownOptions = { badge: '/badge-96.png', icon: '/icon-192.png', timestamp, ...pageOptions, data: { expiresAt }, tag }
   let isClosed = false
   let pageNotification: Notification | undefined
 
@@ -173,7 +176,9 @@ export function showNotification(
 
     if (registration && !isOver()) {
       try {
-        await registration.showNotification(title, ownOptions)
+        const workerOptions = { ...ownOptions, actions, renotify, vibrate: pattern }
+
+        await registration.showNotification(title, workerOptions)
 
         if (isOver()) {
           close()
@@ -256,4 +261,27 @@ export function translateNotification(
     body: i18n.t(template.bodyKey, data),
     title: i18n.t(template.titleKey, data),
   }
+}
+
+export function showEventNotification(event: NotificationEvent, data: Record<string, string>, secondsLeft?: number): void {
+  const { body, title } = translateNotification(event, data)
+  const readyCheck = event === 'match-found' || event === 'ready-check'
+  const actions = readyCheck
+    ? [
+        { action: 'ready-check-accept', title: i18n.t('readyCheck.accept') },
+        { action: 'ready-check-decline', title: i18n.t('readyCheck.decline') },
+      ]
+    : undefined
+
+  showNotification(
+    title,
+    {
+      actions,
+      body,
+      requireInteraction: readyCheck || event === 'your-turn-ban' || event === 'your-turn-pick',
+      tag: event,
+      vibrate: notificationTemplates[event].vibrate,
+    },
+    secondsLeft,
+  )
 }

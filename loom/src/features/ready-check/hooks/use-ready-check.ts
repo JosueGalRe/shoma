@@ -9,6 +9,7 @@ import { useQuery } from '@/core/query'
 import { readQueryData } from '@/core/query-utils'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useRelayStore } from '@/core/state/relay-store'
+import { useNotificationActions } from '@/features/notifications/use-notification-actions'
 import { useCountdown } from '@/hooks/use-countdown'
 
 import { useReadyCheckStore } from '../ready-check-store'
@@ -136,6 +137,8 @@ export function useReadyCheck(): UseReadyCheckResult {
       isResponding = false
     }
   }
+
+  useNotificationActions({ accept, decline })
 
   return {
     accept,

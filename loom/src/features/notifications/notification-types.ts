@@ -12,3 +12,9 @@ export interface NotificationTemplate {
   titleKey: string
   vibrate?: number | number[]
 }
+
+export interface SystemNotificationOptions extends NotificationOptions {
+  readonly actions?: readonly { readonly action: string; readonly title: string }[]
+  readonly renotify?: boolean
+  readonly vibrate?: number | number[]
+}
