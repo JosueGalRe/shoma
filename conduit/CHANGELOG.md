@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-31
+
+- macOS 14 or later is required. If you use macOS 13 or earlier, stay on Conduit 0.3.0.
+
+### Added
+
+- feat(i18n): prepare extensible multi-locale infrastructure across landing, loom, and conduit (5342a0d)
+- feat(conduit): embed English and Spanish UI copy in Fluent catalogs (b498740)
+
+### Changed
+
+- refactor(conduit): move the Rust crate to the package root and trim obsolete packaging assets (23a61b8)
+
+### Maintenance
+
+- docs: refresh project setup and package guides (e5d7617)
+
 ## [0.4.0] — 2026-12-29
 
 - macOS 14 or later is required. If you use macOS 13 or earlier, stay on Conduit 0.3.0.
