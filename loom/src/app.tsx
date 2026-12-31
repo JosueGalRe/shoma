@@ -5,6 +5,7 @@ import { ScreenFallback } from '@/components/screen-fallback'
 import { UpdatePrompt } from '@/components/update-prompt'
 import { useLcuCacheClear } from '@/core/lcu/use-lcu-cache-clear'
 import { isConnectedScreen, useNavigationStore } from '@/core/navigation'
+import { PwaUpdateContext } from '@/core/pwa/pwa-update-context'
 import { usePwaUpdate } from '@/core/pwa/use-pwa-update'
 import { useUpdateSafety } from '@/core/pwa/use-update-safety'
 import { useRelayStore } from '@/core/state/relay-store'
@@ -93,55 +94,57 @@ export function App() {
   })
 
   return (
-    <AppShell wide={isConnected() && docked()}>
-      <Errored
-        fallback={(error, reset) => {
-          if (!pwa.isPreloadError(error())) {
-            throw error()
-          }
+    <PwaUpdateContext value={pwa}>
+      <AppShell wide={isConnected() && docked()}>
+        <Errored
+          fallback={(error, reset) => {
+            if (!pwa.isPreloadError(error())) {
+              throw error()
+            }
 
-          return <ScreenFallback retry={reset} />
-        }}
-      >
-        <Loading fallback={<ScreenFallback />} on={isConnected()}>
-          <Show fallback={<ConnectScreen />} when={isConnected()}>
-            <ConnectedShell>
-              <Loading fallback={<ScreenFallback />} on={navigation.screen.screen}>
-                <Switch fallback={<LobbyScreen />}>
-                  <Match when={navigation.screen.screen === 'lobby'}>
-                    <LobbyScreen />
-                  </Match>
+            return <ScreenFallback retry={reset} />
+          }}
+        >
+          <Loading fallback={<ScreenFallback />} on={isConnected()}>
+            <Show fallback={<ConnectScreen />} when={isConnected()}>
+              <ConnectedShell>
+                <Loading fallback={<ScreenFallback />} on={navigation.screen.screen}>
+                  <Switch fallback={<LobbyScreen />}>
+                    <Match when={navigation.screen.screen === 'lobby'}>
+                      <LobbyScreen />
+                    </Match>
 
-                  <Match when={navigation.screen.screen === 'create-lobby'}>
-                    <CreateLobbyScreen />
-                  </Match>
+                    <Match when={navigation.screen.screen === 'create-lobby'}>
+                      <CreateLobbyScreen />
+                    </Match>
 
-                  <Match when={navigation.screen.screen === 'select-position'}>
-                    <SelectPositionScreen />
-                  </Match>
+                    <Match when={navigation.screen.screen === 'select-position'}>
+                      <SelectPositionScreen />
+                    </Match>
 
-                  <Match when={navigation.screen.screen === 'quick-play'}>
-                    <QuickPlayScreen />
-                  </Match>
+                    <Match when={navigation.screen.screen === 'quick-play'}>
+                      <QuickPlayScreen />
+                    </Match>
 
-                  <Match when={navigation.screen.screen === 'champ-select'}>
-                    <ChampSelectScreen />
-                  </Match>
-                </Switch>
-              </Loading>
-            </ConnectedShell>
-          </Show>
-        </Loading>
-      </Errored>
+                    <Match when={navigation.screen.screen === 'champ-select'}>
+                      <ChampSelectScreen />
+                    </Match>
+                  </Switch>
+                </Loading>
+              </ConnectedShell>
+            </Show>
+          </Loading>
+        </Errored>
 
-      <UpdatePrompt
-        failed={pwa.failed()}
-        loadError={pwa.loadError()}
-        open={pwa.needsRefresh()}
-        updating={pwa.updating()}
-        onDismiss={pwa.dismiss}
-        onUpdate={pwa.update}
-      />
-    </AppShell>
+        <UpdatePrompt
+          failed={pwa.failed()}
+          loadError={pwa.loadError()}
+          open={pwa.needsRefresh()}
+          updating={pwa.updating()}
+          onDismiss={pwa.dismiss}
+          onUpdate={pwa.update}
+        />
+      </AppShell>
+    </PwaUpdateContext>
   )
 }

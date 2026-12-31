@@ -320,3 +320,61 @@ test('never reloads on a preload error while busy or without a persistent loop g
   dispatchEvent(new Event('vite:preloadError'))
   expect(tab.reload).not.toHaveBeenCalled()
 })
+
+test('manual checkForUpdates bypasses throttle, settles installing workers, and re-offers dismissed updates', async () => {
+  const tab = await mount()
+
+  expect(await tab.checkForUpdates()).toBe('up-to-date')
+  expect(registration.update).toHaveBeenCalledTimes(1)
+
+  // Immediate second manual check still forces registration.update() despite the 60s background throttle
+  const installing = new Worker()
+
+  installing.state = 'installing'
+
+  registration.update.mockImplementationOnce(async () => {
+    registration.installing = installing
+    registration.dispatchEvent(new Event('updatefound'))
+  })
+
+  const pendingCheck = tab.checkForUpdates()
+
+  await Promise.resolve()
+  expect(tab.checking()).toBe(true)
+
+  registration.installing = null
+  registration.waiting = installing
+  installing.change('installed')
+
+  expect(await pendingCheck).toBe('available')
+  expect(tab.checking()).toBe(false)
+  expect(tab.available()).toBe(true)
+
+  // Dismissing the banner still lets a manual check re-offer the waiting worker
+  tab.dismiss()
+  flush()
+  expect(tab.available()).toBe(false)
+  expect(await tab.checkForUpdates()).toBe('available')
+  expect(tab.available()).toBe(true)
+
+  // Forced update reloads even when automatic update safety is busy
+  tab.setSafe(false)
+  flush()
+  tab.update(true)
+  activate(installing)
+  expect(tab.reload).toHaveBeenCalledTimes(1)
+})
+
+test('manual checkForUpdates reports error on failed check and unavailable outside production', async () => {
+  const tab = await mount()
+
+  registration.update.mockRejectedValueOnce(new TypeError('offline'))
+  expect(await tab.checkForUpdates()).toBe('error')
+  expect(tab.checking()).toBe(false)
+
+  vi.stubEnv('PROD', false)
+
+  const devTab = await mount()
+
+  expect(await devTab.checkForUpdates()).toBe('unavailable')
+})

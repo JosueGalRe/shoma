@@ -624,6 +624,17 @@ const es = {
     },
     open: 'Abrir ajustes',
     title: 'Ajustes',
+    updates: {
+      available: 'Hay una nueva versión lista para instalar.',
+      build: 'Compilación {{commit}}',
+      check: 'Buscar actualizaciones',
+      checking: 'Comprobando…',
+      currentVersion: 'Versión actual',
+      error: 'No se pudo comprobar si hay actualizaciones.',
+      title: 'Versión de la app',
+      unavailable: 'Las actualizaciones están disponibles en la app instalada.',
+      upToDate: 'Ya tienes la última versión.',
+    },
   },
   social: {
     activity: {

@@ -627,6 +627,17 @@ const en = {
     },
     open: 'Open settings',
     title: 'Settings',
+    updates: {
+      available: 'A new version is ready to install.',
+      build: 'Build {{commit}}',
+      check: 'Check for updates',
+      checking: 'Checking…',
+      currentVersion: 'Current version',
+      error: 'Could not check for updates.',
+      title: 'App version',
+      unavailable: 'Update checks are available in the installed app.',
+      upToDate: "You're on the latest version.",
+    },
   },
   social: {
     activity: {

@@ -1,8 +1,9 @@
 import { For, Show } from '@solidjs/web'
-import { createMemo, createSignal } from 'solid-js'
+import { createEffect, createMemo, createSignal } from 'solid-js'
 
 import { Collapsible } from '@kobalte/core/collapsible'
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
+import { Button } from '@shoma/ui/button'
 import { Checkbox } from '@shoma/ui/checkbox'
 import { Icon } from '@shoma/ui/icon'
 import { Radio, RadioGroup } from '@shoma/ui/radio-group'
@@ -11,6 +12,8 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create, keyframes } from '@stylexjs/stylex'
 
 import { createLcuQueryOptions, regionLocaleDescriptor } from '@/core/lcu/queries'
+import { usePwaUpdateContext } from '@/core/pwa/pwa-update-context'
+import { type UpdateCheckOutcome } from '@/core/pwa/use-pwa-update'
 import { useQuery } from '@/core/query'
 import { readQueryData } from '@/core/query-utils'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
@@ -33,7 +36,9 @@ export function SettingsSheet(props: SettingsSheetProps) {
   const { i18n, t } = useTranslation()
   const settings = useSettingsStore()
   const transport = useSharedLCUTransport()
+  const pwa = usePwaUpdateContext()
   const [isLanguageOpen, setIsLanguageOpen] = createSignal(true)
+  const [checkOutcome, setCheckOutcome] = createSignal<UpdateCheckOutcome | null>(null)
 
   const regionLocaleQuery = useQuery(() => {
     return createLcuQueryOptions(regionLocaleDescriptor, transport())
@@ -49,6 +54,17 @@ export function SettingsSheet(props: SettingsSheetProps) {
     return matchSupportedLanguage(regionLocale.locale) ?? matchSupportedLanguage(regionLocale.webLanguage)
   })
 
+  createEffect(
+    () => {
+      return props.open
+    },
+    (open) => {
+      if (!open) {
+        setCheckOutcome(null)
+      }
+    },
+  )
+
   function applyAutomaticLanguage(priority: LanguagePriority): void {
     const effective = resolveEffectiveLanguage({
       clientLanguage: clientLanguage() ?? settings.lastClientLanguage,
@@ -57,6 +73,70 @@ export function SettingsSheet(props: SettingsSheetProps) {
     })
 
     void i18n.changeLanguage(effective)
+  }
+
+  async function handleCheckForUpdates(): Promise<void> {
+    if (!pwa) {
+      setCheckOutcome('unavailable')
+
+      return
+    }
+
+    setCheckOutcome(null)
+
+    const outcome = await pwa.checkForUpdates()
+
+    setCheckOutcome(outcome)
+  }
+
+  const hasPendingUpdate = () => {
+    return pwa?.available() === true
+  }
+
+  const isUpdateBusy = () => {
+    return pwa?.checking() === true || pwa?.updating() === true
+  }
+
+  const updateActionLabel = () => {
+    if (pwa?.updating()) {
+      return t('update.updating')
+    }
+
+    if (hasPendingUpdate()) {
+      return t('update.updateNow')
+    }
+
+    if (pwa?.checking()) {
+      return t('settings.updates.checking')
+    }
+
+    return t('settings.updates.check')
+  }
+
+  const updateStatusMessage = () => {
+    if (pwa?.failed()) {
+      return t('update.failed')
+    }
+
+    const outcome = checkOutcome()
+
+    if (outcome === 'available' || hasPendingUpdate()) {
+      return t('settings.updates.available')
+    }
+
+    if (outcome === 'up-to-date') {
+      return t('settings.updates.upToDate')
+    }
+
+    if (outcome === 'error') {
+      return t('settings.updates.error')
+    }
+
+    if (outcome === 'unavailable') {
+      return t('settings.updates.unavailable')
+    }
+
+    return null
   }
 
   return (
@@ -68,72 +148,132 @@ export function SettingsSheet(props: SettingsSheetProps) {
       title={t('settings.title')}
       onOpenChange={props.onOpenChange}
     >
-      <Collapsible open={isLanguageOpen()} onOpenChange={setIsLanguageOpen} {...attrs(styles.section)}>
-        <Collapsible.Trigger {...attrs(text.heading3Medium, styles.trigger)}>
-          {t('settings.language')}
+      <div {...attrs(styles.content)}>
+        <Collapsible open={isLanguageOpen()} onOpenChange={setIsLanguageOpen} {...attrs(styles.section)}>
+          <Collapsible.Trigger {...attrs(text.heading3Medium, styles.trigger)}>
+            {t('settings.language')}
 
-          <Icon name="arrow-down" size={20} style={[styles.chevron, !isLanguageOpen() && styles.chevronClosed]} />
-        </Collapsible.Trigger>
+            <Icon name="arrow-down" size={20} style={[styles.chevron, !isLanguageOpen() && styles.chevronClosed]} />
+          </Collapsible.Trigger>
 
-        <Collapsible.Content {...attrs(styles.panel)}>
-          <div {...attrs(styles.options)}>
-            <Checkbox
-              checked={settings.language === null}
-              label={t('settings.automaticLanguage', {
-                language: t(`settings.languages.${currentLanguage()}`),
-              })}
-              style={[text.heading3Medium, styles.option]}
-              onCheckedChange={(checked) => {
-                if (checked) {
-                  settings.setLanguage(null)
-                  applyAutomaticLanguage(settings.languagePriority)
-                }
-              }}
-            />
+          <Collapsible.Content {...attrs(styles.panel)}>
+            <div {...attrs(styles.options)}>
+              <Checkbox
+                checked={settings.language === null}
+                label={t('settings.automaticLanguage', {
+                  language: t(`settings.languages.${currentLanguage()}`),
+                })}
+                style={[text.heading3Medium, styles.option]}
+                onCheckedChange={(checked) => {
+                  if (checked) {
+                    settings.setLanguage(null)
+                    applyAutomaticLanguage(settings.languagePriority)
+                  }
+                }}
+              />
 
-            <Show when={settings.language === null}>
-              <div {...attrs(styles.priorityBox)}>
-                <p {...attrs(text.body4Medium, styles.priorityLabel)}>{t('settings.languagePriority.title')}</p>
+              <Show when={settings.language === null}>
+                <div {...attrs(styles.priorityBox)}>
+                  <p {...attrs(text.body4Medium, styles.priorityLabel)}>{t('settings.languagePriority.title')}</p>
 
-                <RadioGroup
-                  aria-label={t('settings.languagePriority.title')}
-                  style={styles.priorityChoices}
-                  value={settings.languagePriority}
-                  onValueChange={(value) => {
-                    if (value === 'client-first' || value === 'browser-first') {
-                      settings.setLanguagePriority(value)
-                      applyAutomaticLanguage(value)
-                    }
-                  }}
-                >
-                  <Radio label={t('settings.languagePriority.clientFirst')} value="client-first" />
-
-                  <Radio label={t('settings.languagePriority.browserFirst')} value="browser-first" />
-                </RadioGroup>
-              </div>
-            </Show>
-
-            <For each={SETTINGS_LANGUAGES}>
-              {(language) => {
-                return (
-                  <Checkbox
-                    checked={settings.language === language}
-                    label={t(`settings.languages.${language}`)}
-                    style={[text.heading3Medium, styles.option]}
-                    onCheckedChange={(checked) => {
-                      // The current one stays checked: there's always an active language mode
-                      if (checked) {
-                        settings.setLanguage(language)
-                        void i18n.changeLanguage(language)
+                  <RadioGroup
+                    aria-label={t('settings.languagePriority.title')}
+                    style={styles.priorityChoices}
+                    value={settings.languagePriority}
+                    onValueChange={(value) => {
+                      if (value === 'client-first' || value === 'browser-first') {
+                        settings.setLanguagePriority(value)
+                        applyAutomaticLanguage(value)
                       }
                     }}
-                  />
-                )
-              }}
-            </For>
+                  >
+                    <Radio label={t('settings.languagePriority.clientFirst')} value="client-first" />
+
+                    <Radio label={t('settings.languagePriority.browserFirst')} value="browser-first" />
+                  </RadioGroup>
+                </div>
+              </Show>
+
+              <For each={SETTINGS_LANGUAGES}>
+                {(language) => {
+                  return (
+                    <Checkbox
+                      checked={settings.language === language}
+                      label={t(`settings.languages.${language}`)}
+                      style={[text.heading3Medium, styles.option]}
+                      onCheckedChange={(checked) => {
+                        // The current one stays checked: there's always an active language mode
+                        if (checked) {
+                          settings.setLanguage(language)
+                          void i18n.changeLanguage(language)
+                        }
+                      }}
+                    />
+                  )
+                }}
+              </For>
+            </div>
+          </Collapsible.Content>
+        </Collapsible>
+
+        <div {...attrs(styles.divider)} />
+
+        <section aria-labelledby="settings-updates-heading" {...attrs(styles.updatesSection)}>
+          <h3 id="settings-updates-heading" {...attrs(text.heading3Medium, styles.updatesHeading)}>
+            {t('settings.updates.title')}
+          </h3>
+
+          <div {...attrs(styles.versionRow)}>
+            <span {...attrs(text.body3, styles.versionLabel)}>{t('settings.updates.currentVersion')}</span>
+
+            <Show
+              when={__GIT_COMMIT_URL__ !== '#'}
+              fallback={
+                <span {...attrs(text.body3Medium, styles.versionValue)}>
+                  {t('settings.updates.build', { commit: __GIT_COMMIT_SHORT__ })}
+                </span>
+              }
+            >
+              <a
+                href={__GIT_COMMIT_URL__}
+                rel="noopener noreferrer"
+                target="_blank"
+                {...attrs(text.body3Medium, styles.versionLink)}
+              >
+                {t('settings.updates.build', { commit: __GIT_COMMIT_SHORT__ })}
+              </a>
+            </Show>
           </div>
-        </Collapsible.Content>
-      </Collapsible>
+
+          <Button
+            aria-busy={isUpdateBusy()}
+            disabled={isUpdateBusy()}
+            style={styles.updateButton}
+            variant={hasPendingUpdate() ? 'primary' : 'secondary'}
+            onClick={() => {
+              if (hasPendingUpdate()) {
+                pwa?.update(true)
+
+                return
+              }
+
+              void handleCheckForUpdates()
+            }}
+          >
+            {updateActionLabel()}
+          </Button>
+
+          <Show when={updateStatusMessage()}>
+            {(message) => {
+              return (
+                <p role="status" {...attrs(text.body4, styles.updateStatus)}>
+                  {message()}
+                </p>
+              )
+            }}
+          </Show>
+        </section>
+      </div>
     </BottomSheet>
   )
 }
@@ -155,6 +295,16 @@ const styles = create({
   },
   chevronClosed: {
     transform: 'rotate(-90deg)',
+  },
+  content: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 24,
+  },
+  divider: {
+    backgroundColor: color.border,
+    height: 1,
+    width: '100%',
   },
   // Figma: Heading 3 labels 16px from the box
   option: {
@@ -213,5 +363,41 @@ const styles = create({
     outlineStyle: { ':focus-visible': 'solid', default: 'none' },
     outlineWidth: 2,
     padding: 0,
+  },
+  updateButton: {
+    width: '100%',
+  },
+  updateStatus: {
+    color: color.textSecondary,
+    margin: 0,
+  },
+  updatesHeading: {
+    color: color.text,
+    margin: 0,
+  },
+  updatesSection: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 12,
+  },
+  versionLabel: {
+    color: color.textSecondary,
+  },
+  versionLink: {
+    color: color.brand,
+    outlineColor: color.focusRing,
+    outlineOffset: 2,
+    outlineStyle: { ':focus-visible': 'solid', default: 'none' },
+    outlineWidth: 2,
+    textDecoration: { ':hover': 'underline', default: 'none' },
+  },
+  versionRow: {
+    alignItems: 'center',
+    display: 'flex',
+    gap: 12,
+    justifyContent: 'space-between',
+  },
+  versionValue: {
+    color: color.text,
   },
 })

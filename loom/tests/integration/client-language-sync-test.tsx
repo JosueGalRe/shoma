@@ -1,5 +1,5 @@
 import { render } from '@solidjs/web'
-import { flush } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 
 import { LcuPaths } from '@shoma/protocol-contract'
 import { ToastProvider } from '@shoma/ui/toast'
@@ -7,11 +7,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { gameflowPhaseDescriptor } from '@/core/lcu/queries'
+import { PwaUpdateContext } from '@/core/pwa/pwa-update-context'
 import { initialSettingsStoreState, useSettingsStore } from '@/core/state/settings-store'
 import { ClientLanguageSync } from '@/features/settings/client-language-sync'
 import { i18n, resolveEffectiveLanguage } from '@/i18n'
 import { SettingsSheet } from '@/screens/lobby/components/settings-sheet'
 import { createMockLcuTransport, type MockLcuTransport } from '@/testing/lcu-mock'
+
+import type { PwaUpdateController } from '@/core/pwa/use-pwa-update'
 
 let transport: MockLcuTransport
 
@@ -257,6 +260,89 @@ describe('ClientLanguageSync', () => {
       browserFirstRadio?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       await settle(40)
       expect(useSettingsStore.getState().languagePriority).toBe('browser-first')
+    } finally {
+      dispose()
+      root.remove()
+      queryClient.clear()
+    }
+  })
+
+  test('SettingsSheet displays the current build and handles manual update checks and install actions', async () => {
+    transport = createMockLcuTransport({
+      '/riotclient/region-locale': { locale: 'en_US', region: 'NA1', webLanguage: 'en', webRegion: 'na' },
+    })
+
+    const [available, setAvailable] = createSignal(false)
+    const [checking, setChecking] = createSignal(false)
+    const [updating] = createSignal(false)
+    const [failed] = createSignal(false)
+    const [loadError] = createSignal(false)
+    const update = vi.fn()
+    const checkForUpdates = vi.fn(async () => {
+      setChecking(true)
+      await Promise.resolve()
+      setChecking(false)
+
+      return available() ? ('available' as const) : ('up-to-date' as const)
+    })
+
+    const pwa: PwaUpdateController = {
+      available,
+      checkForUpdates,
+      checking,
+      dismiss: vi.fn(),
+      failed,
+      isPreloadError: () => {
+        return false
+      },
+      loadError,
+      needsRefresh: available,
+      preloadFailed: vi.fn(),
+      update,
+      updating,
+    }
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const root = document.createElement('div')
+
+    document.body.append(root)
+
+    const dispose = render(() => {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <PwaUpdateContext value={pwa}>
+            <SettingsSheet open onOpenChange={() => {}} />
+          </PwaUpdateContext>
+        </QueryClientProvider>
+      )
+    }, root)
+
+    try {
+      await settle(60)
+      expect(document.body.textContent).toContain('App version')
+      expect(document.body.textContent).toContain(`Build ${__GIT_COMMIT_SHORT__}`)
+
+      const checkButton = [...document.body.querySelectorAll('button')].find((button) => {
+        return button.textContent?.trim() === 'Check for updates'
+      })
+
+      expect(checkButton).toBeDefined()
+      checkButton?.click()
+      await settle(40)
+      expect(checkForUpdates).toHaveBeenCalledTimes(1)
+      expect(document.body.textContent).toContain("You're on the latest version.")
+
+      setAvailable(true)
+      await settle(40)
+
+      const updateNowButton = [...document.body.querySelectorAll('button')].find((button) => {
+        return button.textContent?.includes('Update Now')
+      })
+
+      expect(updateNowButton).toBeDefined()
+      updateNowButton?.click()
+      await settle(20)
+      expect(update).toHaveBeenCalledWith(true)
     } finally {
       dispose()
       root.remove()

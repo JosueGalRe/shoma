@@ -5,7 +5,10 @@ import { debugError } from '@/core/debug'
 import { watchRegistration } from './watch-registration'
 
 const ACTIVATION_TIMEOUT = 10_000
+const INSTALL_SETTLE_TIMEOUT = 10_000
 const PRELOAD_RETRY = 'shoma:preload-reload'
+
+export type UpdateCheckOutcome = 'available' | 'error' | 'unavailable' | 'up-to-date'
 
 function canRetryPreload() {
   try {
@@ -22,6 +25,30 @@ function canRetryPreload() {
   }
 }
 
+function waitForInstallToSettle(worker: ServiceWorker): Promise<void> {
+  if (worker.state === 'installed' || worker.state === 'activated' || worker.state === 'redundant') {
+    return Promise.resolve()
+  }
+
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer)
+      worker.removeEventListener('statechange', handleChange)
+      resolve()
+    }
+
+    const handleChange = () => {
+      if (worker.state === 'installed' || worker.state === 'activated' || worker.state === 'redundant') {
+        finish()
+      }
+    }
+
+    const timer = setTimeout(finish, INSTALL_SETTLE_TIMEOUT)
+
+    worker.addEventListener('statechange', handleChange)
+  })
+}
+
 export function usePwaUpdate(
   safe: Accessor<boolean>,
   reload = () => {
@@ -29,6 +56,7 @@ export function usePwaUpdate(
   },
 ) {
   const [available, setAvailable] = createSignal(false)
+  const [checking, setChecking] = createSignal(false)
   const [updating, setUpdating] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   const [loadError, setLoadError] = createSignal(false)
@@ -38,6 +66,7 @@ export function usePwaUpdate(
   let offered: ServiceWorker | null = null
   let dismissed: ServiceWorker | null = null
   let requested: ServiceWorker | null = null
+  let forcedActivation = false
   let timeout: ReturnType<typeof setTimeout> | undefined
   let reloading = false
 
@@ -45,11 +74,12 @@ export function usePwaUpdate(
     clearTimeout(timeout)
     requested?.removeEventListener('statechange', activated)
     requested = null
+    forcedActivation = false
     setUpdating(false)
   }
 
-  function refresh() {
-    if (!reloading && untrack(safe)) {
+  function refresh(force = false) {
+    if (!reloading && (force || untrack(safe))) {
       reloading = true
       reload()
     }
@@ -64,8 +94,10 @@ export function usePwaUpdate(
 
   function activated() {
     if (requested && isCurrent(requested)) {
+      const force = forcedActivation
+
       disarm()
-      refresh()
+      refresh(force)
     }
   }
 
@@ -74,21 +106,29 @@ export function usePwaUpdate(
     setFailed(true)
   }
 
-  function update() {
-    if (requested || reloading || !untrack(safe)) {
+  function offerWaiting(worker: ServiceWorker) {
+    disarm()
+    dismissed = null
+    offered = worker
+    setFailed(false)
+    setAvailable(true)
+  }
+
+  function update(force = false) {
+    if (requested || reloading || (!force && !untrack(safe))) {
       return
     }
 
     if (!offered) {
       if (untrack(loadError)) {
-        refresh()
+        refresh(force)
       }
 
       return
     }
 
     if (isCurrent(offered)) {
-      refresh()
+      refresh(force)
 
       return
     }
@@ -103,6 +143,7 @@ export function usePwaUpdate(
     setFailed(false)
     setUpdating(true)
     requested = offered
+    forcedActivation = force
     requested.addEventListener('statechange', activated)
     timeout = setTimeout(failedActivation, ACTIVATION_TIMEOUT)
 
@@ -112,6 +153,45 @@ export function usePwaUpdate(
     } catch (error) {
       debugError('Could not activate the waiting service worker', error)
       failedActivation()
+    }
+  }
+
+  async function checkForUpdates(): Promise<UpdateCheckOutcome> {
+    if (!watcher) {
+      return 'unavailable'
+    }
+
+    if (untrack(checking)) {
+      return untrack(available) ? 'available' : 'up-to-date'
+    }
+
+    setChecking(true)
+
+    try {
+      const result = await watcher.check(true)
+      const current = result.registration ?? registration
+
+      if (current) {
+        registration = current
+      }
+
+      if (!result.ok) {
+        return 'error'
+      }
+
+      if (current?.installing) {
+        await waitForInstallToSettle(current.installing)
+      }
+
+      if (current?.active && current.waiting) {
+        offerWaiting(current.waiting)
+
+        return 'available'
+      }
+
+      return untrack(available) ? 'available' : 'up-to-date'
+    } finally {
+      setChecking(false)
     }
   }
 
@@ -164,10 +244,7 @@ export function usePwaUpdate(
       const { active, waiting } = current
 
       if (active && waiting && waiting !== offered && waiting !== dismissed) {
-        disarm()
-        offered = waiting
-        setFailed(false)
-        setAvailable(true)
+        offerWaiting(waiting)
       }
     })
 
@@ -183,5 +260,19 @@ export function usePwaUpdate(
     return available() && safe()
   }
 
-  return { dismiss, failed, isPreloadError, loadError, needsRefresh, preloadFailed, update, updating }
+  return {
+    available,
+    checkForUpdates,
+    checking,
+    dismiss,
+    failed,
+    isPreloadError,
+    loadError,
+    needsRefresh,
+    preloadFailed,
+    update,
+    updating,
+  }
 }
+
+export type PwaUpdateController = ReturnType<typeof usePwaUpdate>
