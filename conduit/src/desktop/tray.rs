@@ -125,6 +125,7 @@ mod tests {
             rect: Rect::default(),
             button,
             button_state,
+            activation_token: None,
         };
         assert!(shows(&click(MouseButton::Left, MouseButtonState::Up)));
         assert!(!shows(&click(MouseButton::Left, MouseButtonState::Down)));
