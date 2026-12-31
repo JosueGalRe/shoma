@@ -22,6 +22,8 @@ Keep the 70px header fixed. The hero phone is 288px wide beside Conduit, with a 
 
 `BracketFrame` has mana and subtle borders. `BrandIcon` carries Sho’ma, platform and source marks. `GoldOrnament` runs horizontally around a label or vertically between columns. `QrCodeSvg` preserves a clear margin. Loom uses `@shoma/ui` buttons, icons, avatars, switch, search field and champion tiles. The shared `PreviewTopBar` opens party chat. Ready Check dims and disables only its own lobby.
 
+`LanguageSwitcher` groups two fixed-width Marcellus buttons in the header. Use the navigation’s gold text and tint for the pressed language, a mana wash on hover and a visible keyboard focus ring. Keep the targets 36px square, 44px at 760px and below. Reserve the same space for Download in both languages so the switch stays under the pointer.
+
 ## 6. Motion and interaction
 
 Keep controls stationary through hover, focus and press. Use 150–200ms feedback with reduced motion respected. Copy feedback replaces the label in place for two seconds. Selecting a champion updates its pressed state and enables locking.

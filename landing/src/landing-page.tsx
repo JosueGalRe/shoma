@@ -8,7 +8,7 @@ import { HeroSection } from './components/hero-section'
 import { SiteFooter } from './components/site-footer'
 import { SiteHeader } from './components/site-header'
 import { WalkthroughSection } from './components/walkthrough-section'
-import { FAQ_ENTRIES, FEATURE_COVERAGE, RIOT_DISCLAIMER } from './landing-data'
+import { useDocumentLocale, useMessages } from './i18n/locale'
 import { landingLayout } from './landing-styles'
 
 import type { StyleXStyles } from '@stylexjs/stylex'
@@ -18,6 +18,10 @@ export interface LandingPageProps {
 }
 
 export function LandingPage(props: LandingPageProps) {
+  const messages = useMessages()
+
+  useDocumentLocale()
+
   return (
     <div {...attrs(styles.page, props.style)}>
       <SiteHeader />
@@ -29,14 +33,14 @@ export function LandingPage(props: LandingPageProps) {
 
         <hr {...attrs(landingLayout.hairline)} />
 
-        <ArchitectureSection features={FEATURE_COVERAGE} />
+        <ArchitectureSection copy={messages().architecture} />
 
         <DownloadSection />
 
-        <FaqSection entries={FAQ_ENTRIES} />
+        <FaqSection copy={messages().faq} />
       </main>
 
-      <SiteFooter disclaimer={RIOT_DISCLAIMER} />
+      <SiteFooter copy={messages().footer} />
     </div>
   )
 }

@@ -3,6 +3,7 @@ import { createSignal } from 'solid-js'
 
 import { attrs, create } from '@stylexjs/stylex'
 
+import { useMessages } from '../i18n/locale'
 import { landingLayout, landingType } from '../landing-styles'
 import { viewTransition } from '../view-transition'
 
@@ -15,34 +16,10 @@ export interface WalkthroughSectionProps {
   readonly style?: StyleXStyles
 }
 
-const chapters = [
-  {
-    detail: 'Pick a mode, invite friends, and set your primary and secondary roles.',
-    id: 'lobby',
-    kicker: '01 · Lobby',
-    title: 'Build your party from the couch',
-  },
-  {
-    detail: 'Start matchmaking from your phone and follow the live queue timer.',
-    id: 'queue',
-    kicker: '02 · Queue',
-    title: 'Step away while matchmaking runs',
-  },
-  {
-    detail: 'Get a sound or vibration alert on your phone when a match is ready.',
-    id: 'match-found',
-    kicker: '03 · Ready Check',
-    title: 'Accept the pop in one tap',
-  },
-  {
-    detail: 'Ban and pick champions, swap runes, spells and skins, or take a champion from the ARAM bench.',
-    id: 'champ-select',
-    kicker: '04 · Champ Select',
-    title: 'Lock in before you walk back',
-  },
-] as const
+const chapters = ['lobby', 'queue', 'match-found', 'champ-select'] as const
 
 export function WalkthroughSection(props: WalkthroughSectionProps) {
+  const messages = useMessages()
   const [scene, setScene] = createSignal<PhoneScene>('lobby')
 
   function select(next: PhoneScene) {
@@ -57,31 +34,34 @@ export function WalkthroughSection(props: WalkthroughSectionProps) {
       id="how-it-works"
       {...attrs(landingLayout.container, landingLayout.chapter, props.style)}
     >
-      <span {...attrs(landingType.eyebrow)}>Every pre-game moment</span>
+      <span {...attrs(landingType.eyebrow)}>{messages().walkthrough.eyebrow}</span>
 
       <h2 id="walkthrough-title" {...attrs(landingType.displaySection, styles.title)}>
-        From lobby invite to champion lock-in.
+        {messages().walkthrough.title}
       </h2>
 
       <div {...attrs(styles.grid)}>
-        <div aria-label="Walkthrough chapters" aria-orientation="vertical" role="tablist" {...attrs(styles.list)}>
+        <div aria-label={messages().walkthrough.label} aria-orientation="vertical" role="tablist" {...attrs(styles.list)}>
           <For each={chapters}>
             {(chapter, index) => {
+              const copy = () => {
+                return messages().walkthrough.chapters[index()]
+              }
               const selected = () => {
-                return scene() === chapter.id
+                return scene() === chapter
               }
 
               return (
                 <button
                   aria-controls="loom-stage"
                   aria-selected={selected() ? 'true' : 'false'}
-                  id={`chapter-${chapter.id}`}
+                  id={`chapter-${chapter}`}
                   role="tab"
                   tabindex={selected() ? 0 : -1}
                   type="button"
                   {...attrs(styles.tab, selected() && styles.active)}
                   onClick={() => {
-                    select(chapter.id)
+                    select(chapter)
                   }}
                   onKeyDown={(event) => {
                     const last = chapters.length - 1
@@ -97,22 +77,22 @@ export function WalkthroughSection(props: WalkthroughSectionProps) {
 
                       const next = chapters[destinations[event.key]]
 
-                      select(next.id)
-                      document.getElementById(`chapter-${next.id}`)?.focus()
+                      select(next)
+                      document.getElementById(`chapter-${next}`)?.focus()
                     }
                   }}
                 >
                   <span {...attrs(landingType.metaLabel, styles.kicker, selected() && styles.highlight)}>
-                    {chapter.kicker}
+                    {copy().kicker}
 
                     <Show when={selected()}>
                       <span aria-hidden="true" data-chapter-indicator {...attrs(styles.diamond)} />
                     </Show>
                   </span>
 
-                  <span {...attrs(landingType.subheading)}>{chapter.title}</span>
+                  <span {...attrs(landingType.subheading)}>{copy().title}</span>
 
-                  <span {...attrs(landingType.bodyCompact)}>{chapter.detail}</span>
+                  <span {...attrs(landingType.bodyCompact)}>{copy().detail}</span>
                 </button>
               )
             }}

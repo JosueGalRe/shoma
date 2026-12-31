@@ -7,10 +7,10 @@ import { attrs, create } from '@stylexjs/stylex'
 
 import { landingLayout, landingType } from '../landing-styles'
 
-import type { FaqEntry } from '../landing-data'
+import type { LandingMessages } from '../i18n/i18n-types'
 
 export interface FaqSectionProps {
-  readonly entries: readonly FaqEntry[]
+  readonly copy: LandingMessages['faq']
 }
 
 export function FaqSection(props: FaqSectionProps) {
@@ -18,32 +18,32 @@ export function FaqSection(props: FaqSectionProps) {
 
   return (
     <section aria-labelledby="faq-title" id="faq" {...attrs(landingLayout.containerNarrow, styles.section)}>
-      <span {...attrs(landingType.eyebrow)}>Questions</span>
+      <span {...attrs(landingType.eyebrow)}>{props.copy.eyebrow}</span>
 
       <h2 id="faq-title" {...attrs(landingType.displaySection, styles.title)}>
-        Before you queue up
+        {props.copy.title}
       </h2>
 
       <div {...attrs(styles.list)}>
-        <For each={props.entries}>
+        <For each={props.copy.entries} keyed={false}>
           {(entry, index) => {
             const expanded = () => {
-              return open() === index()
+              return open() === index
             }
 
             return (
               <div {...attrs(styles.item)}>
                 <h3>
                   <button
-                    aria-controls={`faq-answer-${index()}`}
+                    aria-controls={`faq-answer-${index}`}
                     aria-expanded={expanded() ? 'true' : 'false'}
                     type="button"
                     {...attrs(landingType.subheading, styles.trigger)}
                     onClick={() => {
-                      setOpen(expanded() ? null : index())
+                      setOpen(expanded() ? null : index)
                     }}
                   >
-                    <span>{entry.question}</span>
+                    <span>{entry().question}</span>
 
                     <Icon name="arrow-down" size={18} style={[styles.chevron, expanded() && styles.rotated]} />
                   </button>
@@ -51,11 +51,11 @@ export function FaqSection(props: FaqSectionProps) {
 
                 <div
                   aria-hidden={expanded() ? 'false' : 'true'}
-                  id={`faq-answer-${index()}`}
+                  id={`faq-answer-${index}`}
                   {...attrs(styles.panel, expanded() && styles.expanded)}
                 >
                   <div {...attrs(styles.clip)}>
-                    <p {...attrs(landingType.bodyCompact, styles.answer)}>{entry.answer}</p>
+                    <p {...attrs(landingType.bodyCompact, styles.answer)}>{entry().answer}</p>
                   </div>
                 </div>
               </div>

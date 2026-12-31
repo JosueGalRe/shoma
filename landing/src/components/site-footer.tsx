@@ -6,8 +6,10 @@ import { landingActions, landingLayout } from '../landing-styles'
 
 import { BrandIcon } from './brand-icon'
 
+import type { LandingMessages } from '../i18n/i18n-types'
+
 export interface SiteFooterProps {
-  readonly disclaimer: string
+  readonly copy: LandingMessages['footer']
 }
 
 export function SiteFooter(props: SiteFooterProps) {
@@ -20,13 +22,13 @@ export function SiteFooter(props: SiteFooterProps) {
             Sho’ma
           </a>
 
-          <nav aria-label="Resources" {...attrs(styles.links)}>
+          <nav aria-label={props.copy.resources} {...attrs(styles.links)}>
             <a href={LINKS.app} rel="noreferrer" target="_blank" {...attrs(landingActions.navLink)}>
-              Loom Web App
+              {props.copy.loom}
             </a>
 
             <a href={LINKS.releases} rel="noreferrer" target="_blank" {...attrs(landingActions.navLink)}>
-              Releases
+              {props.copy.releases}
             </a>
 
             <a href={LINKS.github} rel="noreferrer" target="_blank" {...attrs(landingActions.navLink)}>
@@ -38,7 +40,7 @@ export function SiteFooter(props: SiteFooterProps) {
         <p {...attrs(styles.disclaimer)}>
           <Icon name="info" size={14} style={styles.info} />
 
-          {props.disclaimer}
+          {props.copy.disclaimer}
         </p>
       </div>
     </footer>

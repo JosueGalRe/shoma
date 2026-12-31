@@ -5,6 +5,8 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create, keyframes } from '@stylexjs/stylex'
 
+import { useMessages } from '../i18n/locale'
+
 import type { PhoneScene } from './loom-phone-preview'
 
 interface ReadyCheckPreviewProps {
@@ -12,12 +14,13 @@ interface ReadyCheckPreviewProps {
 }
 
 export function ReadyCheckPreview(props: ReadyCheckPreviewProps) {
+  const messages = useMessages()
   const gradient = createUniqueId()
 
   // Keep the decision local: a portalled AlertDialog would lock the landing page and the other phone.
   return (
     <div {...attrs(styles.overlay)}>
-      <div aria-label="Match found" role="group" {...attrs(styles.modal)}>
+      <div aria-label={messages().loom.found} role="group" {...attrs(styles.modal)}>
         <span aria-hidden="true" {...attrs(styles.corner, styles.topLeft)} />
 
         <span aria-hidden="true" {...attrs(styles.corner, styles.topRight)} />
@@ -61,15 +64,15 @@ export function ReadyCheckPreview(props: ReadyCheckPreviewProps) {
 
           <img alt="" height={40} src="/preview/rift.webp" width={40} />
 
-          <span>Match found</span>
+          <span {...attrs(styles.found)}>{messages().loom.found}</span>
         </div>
 
         <div {...attrs(text.marcellus11, styles.details)}>
-          <span>Summoner’s Rift</span>
+          <span>{messages().loom.map}</span>
 
           <span aria-hidden="true" {...attrs(styles.dot)} />
 
-          <span>Ranked Solo/Duo</span>
+          <span>{messages().loom.ranked}</span>
 
           <span aria-hidden="true" {...attrs(styles.dot)} />
 
@@ -81,7 +84,7 @@ export function ReadyCheckPreview(props: ReadyCheckPreviewProps) {
             props.onSceneChange('champ-select')
           }}
         >
-          Accept
+          {messages().loom.accept}
         </Button>
 
         <Button
@@ -90,7 +93,7 @@ export function ReadyCheckPreview(props: ReadyCheckPreviewProps) {
             props.onSceneChange('lobby')
           }}
         >
-          Decline
+          {messages().loom.decline}
         </Button>
       </div>
     </div>
@@ -120,11 +123,13 @@ const styles = create({
   details: {
     alignItems: 'center',
     display: 'flex',
-    gap: 12,
+    gap: 6,
     justifyContent: 'center',
-    letterSpacing: '0.06em',
+    letterSpacing: '0.03em',
+    textAlign: 'center',
   },
   dot: { backgroundColor: 'currentColor', borderRadius: '50%', height: 4, width: 4 },
+  found: { maxWidth: 144, textAlign: 'center', textWrap: 'balance' },
   modal: {
     backgroundImage: `linear-gradient(rgb(45 81 92 / 70%), rgb(5 16 25 / 70%) 69%),
       linear-gradient(rgb(255 255 255 / 25%), rgb(255 255 255 / 25%)), url("/preview/ready-check.webp")`,

@@ -4,7 +4,8 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { font } from '@shoma/ui/tokens/font.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
-import { CONDUIT_VERSION, LINKS } from '../landing-data'
+import { useMessages } from '../i18n/locale'
+import { LINKS } from '../landing-data'
 import { landingActions, landingLayout, landingType } from '../landing-styles'
 
 import { BracketFrame } from './bracket-frame'
@@ -19,6 +20,8 @@ export interface DownloadSectionProps {
 }
 
 export function DownloadSection(props: DownloadSectionProps) {
+  const messages = useMessages()
+
   return (
     <section
       aria-labelledby="download-title"
@@ -27,15 +30,13 @@ export function DownloadSection(props: DownloadSectionProps) {
     >
       <BracketFrame style={styles.card}>
         <div {...attrs(styles.heading)}>
-          <Chip>Ready in 30 seconds</Chip>
+          <Chip>{messages().download.eyebrow}</Chip>
 
           <h2 id="download-title" {...attrs(landingType.displayMedium, styles.title)}>
-            Install Conduit. Scan with Loom.
+            {messages().download.title}
           </h2>
 
-          <p {...attrs(landingType.body, styles.lead)}>
-            Run Conduit on your League computer. Scan its QR code with your phone and approve the connection.
-          </p>
+          <p {...attrs(landingType.body, styles.lead)}>{messages().download.lead}</p>
         </div>
 
         <div {...attrs(styles.columns)}>
@@ -43,22 +44,22 @@ export function DownloadSection(props: DownloadSectionProps) {
             <a href={LINKS.windows} {...attrs(landingActions.primaryLink, styles.button)}>
               <BrandIcon name="windows" size={16} />
 
-              <span>Download for Windows</span>
+              <span>{messages().download.windows}</span>
             </a>
 
             <a href={LINKS.macos} {...attrs(landingActions.secondaryLink, styles.button)}>
               <BrandIcon name="apple" size={16} />
 
-              <span>Download for macOS</span>
+              <span>{messages().download.macos}</span>
             </a>
 
             <div {...attrs(styles.meta)}>
-              <span>Conduit {CONDUIT_VERSION} · Windows 10/11 x64 &amp; macOS Apple Silicon</span>
+              <span>{messages().download.version}</span>
 
               <a href={LINKS.github} rel="noreferrer" target="_blank" {...attrs(styles.link)}>
                 <BrandIcon name="github" size={14} />
 
-                <span>Inspect source on GitHub</span>
+                <span>{messages().download.source}</span>
               </a>
             </div>
           </div>
@@ -66,7 +67,7 @@ export function DownloadSection(props: DownloadSectionProps) {
           <GoldOrnament orientation="vertical" style={styles.divider} />
 
           <div {...attrs(styles.qr)}>
-            <QrCodeSvg label="Scan to open Loom mobile app" value={LINKS.app} />
+            <QrCodeSvg label={messages().download.qr} value={LINKS.app} />
 
             <a href={LINKS.app} rel="noreferrer" target="_blank" {...attrs(styles.link)}>
               app.shoma.lol

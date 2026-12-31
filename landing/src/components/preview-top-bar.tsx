@@ -8,11 +8,14 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { useMessages } from '../i18n/locale'
+
 interface PreviewTopBarProps {
   readonly onBack?: () => void
 }
 
 export function PreviewTopBar(props: PreviewTopBarProps) {
+  const messages = useMessages()
   const [chat, setChat] = createSignal(false)
 
   return (
@@ -21,7 +24,7 @@ export function PreviewTopBar(props: PreviewTopBarProps) {
         {(onBack) => {
           return (
             <IconButton
-              aria-label="Back to lobby"
+              aria-label={messages().loom.back}
               onClick={() => {
                 onBack()()
               }}
@@ -34,7 +37,7 @@ export function PreviewTopBar(props: PreviewTopBarProps) {
 
       <IconButton
         aria-expanded={chat() ? 'true' : 'false'}
-        aria-label="Party chat"
+        aria-label={messages().loom.partyChat}
         onClick={() => {
           setChat(!chat())
         }}
@@ -44,11 +47,11 @@ export function PreviewTopBar(props: PreviewTopBarProps) {
 
       <Show when={chat()}>
         <div {...attrs(styles.chat)}>
-          <span {...attrs(text.marcellus16)}>Party chat</span>
+          <span {...attrs(text.marcellus16)}>{messages().loom.partyChat}</span>
 
-          <MessageBubble variant="received">Ready to queue?</MessageBubble>
+          <MessageBubble variant="received">{messages().loom.chat[0]}</MessageBubble>
 
-          <MessageBubble variant="sent">Ready!</MessageBubble>
+          <MessageBubble variant="sent">{messages().loom.chat[1]}</MessageBubble>
         </div>
       </Show>
     </div>

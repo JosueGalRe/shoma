@@ -4,7 +4,8 @@ import { Icon } from '@shoma/ui/icon'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
-import { CONDUIT_VERSION, LINKS } from '../landing-data'
+import { useMessages } from '../i18n/locale'
+import { LINKS } from '../landing-data'
 import { landingActions, landingLayout, landingType } from '../landing-styles'
 import { viewTransition } from '../view-transition'
 
@@ -20,39 +21,30 @@ export interface HeroSectionProps {
   readonly style?: StyleXStyles
 }
 
-const hints = {
-  'champ-select': 'Choose a champion and lock in your pick.',
-  lobby: 'Select Find match to try another ready check.',
-  'match-found': 'Select Accept on the phone to jump into Champ Select.',
-  queue: 'Select Quit to return to the lobby.',
-} as const
-
 export function HeroSection(props: HeroSectionProps) {
+  const messages = useMessages()
   const [scene, setScene] = createSignal<PhoneScene>('match-found')
 
   return (
     <section aria-labelledby="hero-title" id="top" {...attrs(styles.hero, props.style)}>
       <div {...attrs(landingLayout.container, styles.intro)}>
         <GoldOrnament style={styles.ornament}>
-          <span {...attrs(landingType.eyebrow, styles.version)}>Conduit {CONDUIT_VERSION} · Windows &amp; macOS</span>
+          <span {...attrs(landingType.eyebrow, styles.version)}>{messages().hero.version}</span>
         </GoldOrnament>
 
         <h1 id="hero-title" {...attrs(landingType.displayHero, styles.title)}>
-          The League client, untethered.
+          {messages().hero.title}
         </h1>
 
-        <p {...attrs(landingType.bodyLead, styles.lead)}>
-          Accept queue pops, pick and ban champions, swap runes, and chat with your party from your phone. Sho’ma connects you
-          to the League client on your computer.
-        </p>
+        <p {...attrs(landingType.bodyLead, styles.lead)}>{messages().hero.lead}</p>
 
         <div {...attrs(styles.actions)}>
           <a href="#download" {...attrs(landingActions.primaryLink)}>
-            Download Conduit
+            {messages().hero.download}
           </a>
 
           <a href={LINKS.app} rel="noreferrer" target="_blank" {...attrs(landingActions.secondaryLink)}>
-            Open Loom on phone
+            {messages().hero.open}
           </a>
         </div>
 
@@ -73,7 +65,8 @@ export function HeroSection(props: HeroSectionProps) {
 
           <span {...attrs(styles.note, styles.security)}>
             <Icon name="sentinel" size={14} />
-            End-to-end encrypted · MIT
+
+            {messages().hero.security}
           </span>
         </div>
       </div>
@@ -95,7 +88,7 @@ export function HeroSection(props: HeroSectionProps) {
         </div>
 
         <p data-hero-hint {...attrs(landingType.bodyCompact, styles.caption)}>
-          Interactive preview · {hints[scene()]}
+          {`${messages().hero.preview} · ${messages().hero.hints[scene()]}`}
         </p>
       </div>
     </section>

@@ -4,6 +4,8 @@ import { Button } from '@shoma/ui/button'
 import { font } from '@shoma/ui/tokens/font.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { useMessages } from '../i18n/locale'
+
 import type { StyleXStyles } from '@stylexjs/stylex'
 
 interface ConduitConnectionCodeProps {
@@ -12,7 +14,8 @@ interface ConduitConnectionCodeProps {
 }
 
 export function ConduitConnectionCode(props: ConduitConnectionCodeProps) {
-  const [copyLabel, setCopyLabel] = createSignal('Copy code')
+  const messages = useMessages()
+  const [copyLabel, setCopyLabel] = createSignal<'copy' | 'copied' | 'failed'>('copy')
   let timer: ReturnType<typeof globalThis.setTimeout> | undefined
   let request = 0
 
@@ -65,10 +68,10 @@ export function ConduitConnectionCode(props: ConduitConnectionCodeProps) {
       return
     }
 
-    setCopyLabel(copied ? 'Copied!' : 'Not copied')
+    setCopyLabel(copied ? 'copied' : 'failed')
 
     timer = globalThis.setTimeout(() => {
-      setCopyLabel('Copy code')
+      setCopyLabel('copy')
     }, 2000)
   }
 
@@ -77,7 +80,7 @@ export function ConduitConnectionCode(props: ConduitConnectionCodeProps) {
       <span {...attrs(styles.digits)}>{`${props.code.slice(0, 3)} ${props.code.slice(3)}`}</span>
 
       <Button aria-live="polite" style={[props.style, styles.copy]} variant="secondary" onClick={copyCode}>
-        {copyLabel()}
+        {messages().conduit[copyLabel()]}
       </Button>
     </>
   )

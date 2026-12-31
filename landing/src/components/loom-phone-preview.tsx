@@ -3,6 +3,8 @@ import { Show } from '@solidjs/web'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { useMessages } from '../i18n/locale'
+
 import { ChampionPreview } from './champion-preview'
 import { LobbyPreview } from './lobby-preview'
 import { ReadyCheckPreview } from './ready-check-preview'
@@ -19,8 +21,10 @@ export interface LoomPhonePreviewProps {
 }
 
 export function LoomPhonePreview(props: LoomPhonePreviewProps) {
+  const messages = useMessages()
+
   return (
-    <div aria-label="Loom phone preview" role="group" {...attrs(styles.device, props.style)}>
+    <div aria-label={messages().loom.preview} role="group" {...attrs(styles.device, props.style)}>
       <div data-phone-viewport {...attrs(styles.viewport)}>
         <div {...attrs(styles.screen)}>
           <Show

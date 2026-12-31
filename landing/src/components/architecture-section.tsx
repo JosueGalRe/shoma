@@ -6,35 +6,34 @@ import { attrs, create } from '@stylexjs/stylex'
 
 import { landingLayout, landingType } from '../landing-styles'
 
-import type { FeatureCoverage } from '../landing-data'
+import type { LandingMessages } from '../i18n/i18n-types'
+
+const featureIcons = ['dashboard', 'success', 'champion', 'rune', 'switch', 'chat'] as const
 
 export interface ArchitectureSectionProps {
-  readonly features: readonly FeatureCoverage[]
+  readonly copy: LandingMessages['architecture']
 }
 
 export function ArchitectureSection(props: ArchitectureSectionProps) {
   return (
     <section aria-labelledby="security-title" id="security" {...attrs(landingLayout.container, landingLayout.chapter)}>
       <div {...attrs(styles.heading)}>
-        <span {...attrs(landingType.eyebrow)}>End-to-end encryption</span>
+        <span {...attrs(landingType.eyebrow)}>{props.copy.eyebrow}</span>
 
         <h2 id="security-title" {...attrs(landingType.displaySection)}>
-          Your client traffic stays between your devices.
+          {props.copy.title}
         </h2>
 
-        <p {...attrs(landingType.body, styles.lead)}>
-          Only your phone and computer can read your picks and party chat. You don’t need to open a public port on your
-          computer.
-        </p>
+        <p {...attrs(landingType.body, styles.lead)}>{props.copy.lead}</p>
       </div>
 
       <div {...attrs(styles.strip)}>
         <div {...attrs(styles.node)}>
-          <span {...attrs(landingType.metaLabel)}>Mobile · Web app</span>
+          <span {...attrs(landingType.metaLabel)}>{props.copy.loom.label}</span>
 
           <h3 {...attrs(landingType.subheading)}>Loom</h3>
 
-          <p {...attrs(landingType.bodyCompact)}>Runs in your phone’s browser and encrypts your actions before sending them.</p>
+          <p {...attrs(landingType.bodyCompact)}>{props.copy.loom.description}</p>
         </div>
 
         <span aria-hidden="true" {...attrs(styles.connector)}>
@@ -42,13 +41,11 @@ export function ArchitectureSection(props: ArchitectureSectionProps) {
         </span>
 
         <div {...attrs(styles.node, styles.relay)}>
-          <span {...attrs(landingType.metaLabel)}>Relay · WebSocket</span>
+          <span {...attrs(landingType.metaLabel)}>{props.copy.leyline.label}</span>
 
           <h3 {...attrs(landingType.subheading)}>Leyline</h3>
 
-          <p {...attrs(landingType.bodyCompact)}>
-            Connects the two devices and routes encrypted messages without the session key.
-          </p>
+          <p {...attrs(landingType.bodyCompact)}>{props.copy.leyline.description}</p>
         </div>
 
         <span aria-hidden="true" {...attrs(styles.connector)}>
@@ -56,29 +53,27 @@ export function ArchitectureSection(props: ArchitectureSectionProps) {
         </span>
 
         <div {...attrs(styles.node)}>
-          <span {...attrs(landingType.metaLabel)}>Desktop · Native Rust</span>
+          <span {...attrs(landingType.metaLabel)}>{props.copy.conduit.label}</span>
 
           <h3 {...attrs(landingType.subheading)}>Conduit</h3>
 
-          <p {...attrs(landingType.bodyCompact)}>
-            Asks you to approve each new phone and sends your actions to the local League Client API.
-          </p>
+          <p {...attrs(landingType.bodyCompact)}>{props.copy.conduit.description}</p>
         </div>
       </div>
 
       <div {...attrs(styles.features)}>
-        <For each={props.features}>
-          {(feature) => {
+        <For each={props.copy.features} keyed={false}>
+          {(feature, index) => {
             return (
               <div {...attrs(styles.item)}>
                 <span {...attrs(styles.icon)}>
-                  <Icon name={feature.icon} size={20} />
+                  <Icon name={featureIcons[index]} size={20} />
                 </span>
 
                 <div>
-                  <h3 {...attrs(landingType.subheading, styles.label)}>{feature.title}</h3>
+                  <h3 {...attrs(landingType.subheading, styles.label)}>{feature().title}</h3>
 
-                  <p {...attrs(landingType.bodyCompact)}>{feature.description}</p>
+                  <p {...attrs(landingType.bodyCompact)}>{feature().description}</p>
                 </div>
               </div>
             )

@@ -4,11 +4,14 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { useMessages } from '../i18n/locale'
+
 interface ChampionTimerProps {
   readonly locked: boolean
 }
 
 export function ChampionTimer(props: ChampionTimerProps) {
+  const messages = useMessages()
   const [seconds, setSeconds] = createSignal(11)
 
   createEffect(
@@ -34,7 +37,7 @@ export function ChampionTimer(props: ChampionTimerProps) {
 
   return (
     <div {...attrs(styles.header)}>
-      <span {...attrs(text.heading2, styles.title)}>{props.locked ? '• Champion locked •' : '• Pick your champion •'}</span>
+      <span {...attrs(text.heading2, styles.title)}>• {props.locked ? messages().loom.confirmed : messages().loom.pick} •</span>
 
       <div role="timer" {...attrs(styles.timer)}>
         <div {...attrs(styles.bar)}>

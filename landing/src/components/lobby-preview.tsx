@@ -11,6 +11,8 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { useMessages } from '../i18n/locale'
+
 import { PreviewTopBar } from './preview-top-bar'
 import { QueuePreview } from './queue-preview'
 
@@ -30,6 +32,7 @@ const roles = [
 ] as const
 
 export function LobbyPreview(props: LobbyPreviewProps) {
+  const messages = useMessages()
   const [open, setOpen] = createSignal(false)
   const [invited, setInvited] = createSignal(false)
   const [positions, setPositions] = createSignal([0, 1])
@@ -53,7 +56,7 @@ export function LobbyPreview(props: LobbyPreviewProps) {
       <div {...attrs(text.heading2, styles.title)}>
         <img alt="" height={40} src="/preview/rift.webp" width={40} />
 
-        <span>• S.R • Ranked Solo/Duo</span>
+        <span>{messages().loom.mode}</span>
       </div>
 
       <div {...attrs(styles.pillar)}>
@@ -68,7 +71,7 @@ export function LobbyPreview(props: LobbyPreviewProps) {
 
           <Show when={!queued()} fallback={<span {...attrs(styles.closedSlot)} />}>
             <EmptySlot
-              aria-label={invited() ? 'Cancel invitation' : 'Invite a friend'}
+              aria-label={invited() ? messages().loom.cancel : messages().loom.invite}
               aria-pressed={invited() ? 'true' : 'false'}
               icon={<Icon name={invited() ? 'checkmark' : 'add'} />}
               variant="friend"
@@ -93,7 +96,7 @@ export function LobbyPreview(props: LobbyPreviewProps) {
           </div>
 
           <div {...attrs(styles.roles)}>
-            <For each={['Primary', 'Secondary']}>
+            <For each={['primary', 'secondary'] as const}>
               {(priority, index) => {
                 const role = () => {
                   return roles[positions()[index()]]
@@ -101,7 +104,7 @@ export function LobbyPreview(props: LobbyPreviewProps) {
 
                 return (
                   <button
-                    aria-label={`${priority} role: ${role().name}`}
+                    aria-label={`${messages().loom[priority]}: ${messages().loom.lanes[role().name]}`}
                     type="button"
                     {...attrs(styles.role)}
                     onClick={() => {
@@ -123,16 +126,21 @@ export function LobbyPreview(props: LobbyPreviewProps) {
           </div>
 
           <div {...attrs(text.marcellus11, styles.privacy)}>
-            <Switch aria-label="Open party" checked={open()} icon={<Icon name="group" size={14} />} onCheckedChange={setOpen} />
+            <Switch
+              aria-label={messages().loom.open}
+              checked={open()}
+              icon={<Icon name="group" size={14} />}
+              onCheckedChange={setOpen}
+            />
 
-            <span>{open() ? 'Open party' : 'Closed party'}</span>
+            <span>{open() ? messages().loom.open : messages().loom.closed}</span>
           </div>
         </Show>
       </div>
 
       <div {...attrs(styles.footer)}>
         <Show when={queued()}>
-          <Button disabled>In queue</Button>
+          <Button disabled>{messages().loom.queued}</Button>
         </Show>
 
         <Button
@@ -141,7 +149,7 @@ export function LobbyPreview(props: LobbyPreviewProps) {
             props.onSceneChange(queued() ? 'lobby' : 'queue')
           }}
         >
-          {queued() ? 'Quit' : 'Find match'}
+          {queued() ? messages().loom.quit : messages().loom.find}
         </Button>
       </div>
     </div>
@@ -180,7 +188,7 @@ const styles = create({
     gap: 8,
     marginTop: 40,
     textTransform: 'uppercase',
-    width: 144,
+    width: 164,
   },
   role: {
     backgroundColor: { ':active': color.pressed, default: color.sheet },

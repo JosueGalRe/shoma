@@ -4,7 +4,10 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { useMessages } from '../i18n/locale'
+
 export function QueuePreview() {
+  const messages = useMessages()
   const [seconds, setSeconds] = createSignal(0)
 
   onSettled(() => {
@@ -22,13 +25,13 @@ export function QueuePreview() {
     <div role="timer" {...attrs(text.marcellus16, styles.clock)}>
       <img alt="" height={40} src="/preview/rift.webp" width={40} />
 
-      <span>Finding match</span>
+      <span>{messages().loom.finding}</span>
 
       <span {...attrs(text.marcellus33)}>
         {`${String(Math.floor(seconds() / 60)).padStart(2, '0')}:${String(seconds() % 60).padStart(2, '0')}`}
       </span>
 
-      <span {...attrs(styles.estimate)}>Estimated 01:30</span>
+      <span {...attrs(styles.estimate)}>{messages().loom.estimated}</span>
     </div>
   )
 }

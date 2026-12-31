@@ -7,6 +7,8 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { useMessages } from '../i18n/locale'
+
 interface TeamPreviewProps {
   readonly image: string
   readonly onOpenChange: (open: boolean) => void
@@ -14,8 +16,8 @@ interface TeamPreviewProps {
 }
 
 const teams = [
-  { label: 'Your team', players: ['JosueGalRe', 'Solecito', 'Novex', 'Inferno', 'Linux'] },
-  { label: 'Enemys team', players: ['Echo', 'Briar', 'Nightfall', 'Flash', 'Lunar'] },
+  { label: 'allies', players: ['JosueGalRe', 'Solecito', 'Novex', 'Inferno', 'Linux'] },
+  { label: 'enemies', players: ['Echo', 'Briar', 'Nightfall', 'Flash', 'Lunar'] },
 ] as const
 
 const lanes = [
@@ -27,6 +29,8 @@ const lanes = [
 ] as const
 
 export function TeamPreview(props: TeamPreviewProps) {
+  const messages = useMessages()
+
   return (
     <div {...attrs(styles.strip)}>
       <div {...attrs(styles.panel, props.open && styles.open)}>
@@ -38,7 +42,7 @@ export function TeamPreview(props: TeamPreviewProps) {
 
             return (
               <div {...attrs(styles.team, enemy() && styles.enemy)}>
-                <span {...attrs(text.body3, styles.label, !props.open && styles.hidden)}>{team.label}</span>
+                <span {...attrs(text.body3, styles.label, !props.open && styles.hidden)}>{messages().loom[team.label]}</span>
 
                 <div {...attrs(styles.members, !props.open && styles.stack)}>
                   <For each={lanes}>
@@ -56,7 +60,7 @@ export function TeamPreview(props: TeamPreviewProps) {
                           <FadeImage src={image()} style={styles.portrait} />
 
                           <div {...attrs(text.body3, styles.name, !props.open && styles.hidden)}>
-                            <span {...attrs(styles.lane)}>{lane.name}</span>
+                            <span {...attrs(styles.lane)}>{messages().loom.lanes[lane.name]}</span>
 
                             <span>{team.players[member()]}</span>
                           </div>
@@ -72,7 +76,7 @@ export function TeamPreview(props: TeamPreviewProps) {
 
         <IconButton
           aria-expanded={props.open ? 'true' : 'false'}
-          aria-label={props.open ? 'Hide teams' : 'Show teams'}
+          aria-label={props.open ? messages().loom.hide : messages().loom.show}
           style={styles.toggle}
           onClick={() => {
             props.onOpenChange(!props.open)

@@ -11,6 +11,7 @@ import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { useMessages } from '../i18n/locale'
 import { SIM_CHAMPIONS } from '../landing-data'
 
 import { ChampionTimer } from './champion-timer'
@@ -24,15 +25,18 @@ interface ChampionPreviewProps {
   readonly onSceneChange: (scene: PhoneScene) => void
 }
 
+const lanes = ['All', 'Top', 'Jungle', 'Mid', 'Bot', 'Support'] as const
+
 function art(name: string) {
   return `/preview/${name.toLowerCase().replace(' ', '-')}`
 }
 
 export function ChampionPreview(props: ChampionPreviewProps) {
+  const messages = useMessages()
   const [selection, setSelection] = createSignal<string>()
   const [locked, setLocked] = createSignal(false)
   const [search, setSearch] = createSignal('')
-  const [position, setPosition] = createSignal('All')
+  const [position, setPosition] = createSignal<(typeof lanes)[number]>('All')
   const [filters, setFilters] = createSignal(false)
   const [teams, setTeams] = createSignal(true)
   const champion = () => {
@@ -60,10 +64,12 @@ export function ChampionPreview(props: ChampionPreviewProps) {
 
       <div {...attrs(styles.search)}>
         <TextField
-          aria-label="Search champions"
-          clearLabel="Clear search"
+          aria-label={messages().loom.searchLabel}
+          clearLabel={messages().loom.clear}
           enterkeyhint="search"
-          placeholder={position() === 'All' ? 'Search' : `Search · ${position()}`}
+          placeholder={
+            position() === 'All' ? messages().loom.search : `${messages().loom.search} · ${messages().loom.lanes[position()]}`
+          }
           style={styles.field}
           value={search()}
           onValueChange={setSearch}
@@ -71,7 +77,7 @@ export function ChampionPreview(props: ChampionPreviewProps) {
 
         <IconButton
           aria-expanded={filters() ? 'true' : 'false'}
-          aria-label="Filter champions by position"
+          aria-label={messages().loom.filter}
           size="large"
           variant={position() === 'All' ? 'default' : 'filled'}
           onClick={() => {
@@ -83,7 +89,7 @@ export function ChampionPreview(props: ChampionPreviewProps) {
 
         <Show when={filters()}>
           <div {...attrs(styles.positions)}>
-            <For each={['All', 'Top', 'Jungle', 'Mid', 'Bot', 'Support']}>
+            <For each={lanes}>
               {(lane) => {
                 return (
                   <Button
@@ -96,7 +102,7 @@ export function ChampionPreview(props: ChampionPreviewProps) {
                       setFilters(false)
                     }}
                   >
-                    {lane}
+                    {messages().loom.lanes[lane]}
                   </Button>
                 )
               }}
@@ -107,11 +113,11 @@ export function ChampionPreview(props: ChampionPreviewProps) {
 
       <div {...attrs(styles.scroll, teams() && styles.short)}>
         <Show when={shown().length === 0}>
-          <p {...attrs(text.body2, styles.empty)}>No champions found</p>
+          <p {...attrs(text.body2, styles.empty)}>{messages().loom.empty}</p>
         </Show>
 
         <TileGroup
-          aria-label="Champions"
+          aria-label={messages().loom.champions}
           style={styles.grid}
           value={[champion()]}
           onValueChange={(values) => {
@@ -133,13 +139,13 @@ export function ChampionPreview(props: ChampionPreviewProps) {
 
       <div {...attrs(styles.footer)}>
         <Button
-          aria-label={locked() ? `Locked · ${champion()}` : `Lock in ${champion()}`}
+          aria-label={locked() ? `${messages().loom.locked} · ${champion()}` : `${messages().loom.lock} ${champion()}`}
           disabled={locked()}
           onClick={() => {
             setLocked(true)
           }}
         >
-          {locked() ? `Locked · ${champion()}` : 'Lock in'}
+          {locked() ? `${messages().loom.locked} · ${champion()}` : messages().loom.lock}
         </Button>
       </div>
     </div>

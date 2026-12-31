@@ -7,6 +7,7 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { font } from '@shoma/ui/tokens/font.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { useMessages } from '../i18n/locale'
 import { LINKS } from '../landing-data'
 import { viewTransition } from '../view-transition'
 
@@ -23,6 +24,7 @@ export interface ConduitWindowPreviewProps {
 type Panel = 'settings' | 'devices'
 
 export function ConduitWindowPreview(props: ConduitWindowPreviewProps) {
+  const messages = useMessages()
   const [panel, setPanel] = createSignal<Panel | null>(null)
   let opener: HTMLElement | undefined
 
@@ -38,7 +40,11 @@ export function ConduitWindowPreview(props: ConduitWindowPreviewProps) {
     }
   }
 
-  function dismiss() {
+  function dismiss(event: KeyboardEvent | MouseEvent) {
+    if (event instanceof KeyboardEvent && (event.key !== 'Escape' || !panel())) {
+      return
+    }
+
     viewTransition('conduit', () => {
       setPanel(null)
     })
@@ -46,36 +52,31 @@ export function ConduitWindowPreview(props: ConduitWindowPreviewProps) {
     opener?.focus({ preventScroll: true })
   }
 
-  function handleKey(event: KeyboardEvent) {
-    if (event.key === 'Escape' && panel()) {
-      dismiss()
-    }
-  }
-
   return (
-    <div aria-label="Conduit desktop preview" role="group" {...attrs(styles.frame, props.style)}>
+    <div aria-label={messages().conduit.preview} role="group" {...attrs(styles.frame, props.style)}>
       <div {...attrs(styles.window)}>
         <span {...attrs(styles.brand)}>Sho’ma</span>
 
         <div {...attrs(styles.chrome)}>
           <IconButton
             aria-expanded={panel() === 'settings' ? 'true' : 'false'}
-            aria-label="Settings"
+            aria-label={messages().conduit.settings}
             size="small"
             style={styles.pressable}
             onClick={toggle('settings')}
-            onKeyDown={handleKey}
+            onKeyDown={dismiss}
           >
             <Icon name="settings" />
           </IconButton>
 
           <IconButton
-            aria-label="Close"
+            aria-keyshortcuts="Escape"
+            aria-label={messages().conduit.close}
             disabled={!panel()}
             size="small"
             style={[panel() && styles.pressable, styles.close]}
             onClick={dismiss}
-            onKeyDown={handleKey}
+            onKeyDown={dismiss}
           >
             <Icon name="close" />
           </IconButton>
@@ -83,20 +84,20 @@ export function ConduitWindowPreview(props: ConduitWindowPreviewProps) {
 
         <div aria-hidden="true" {...attrs(styles.headerRule)} />
 
-        <span {...attrs(styles.title, styles.codeTitle)}>Connection code</span>
+        <span {...attrs(styles.title, styles.codeTitle)}>{messages().conduit.code}</span>
 
         <ConduitConnectionCode code="482917" style={styles.pressable} />
 
         <GoldOrnament orientation="vertical" style={styles.divider} />
 
-        <span {...attrs(styles.title, styles.qrTitle)}>Scan with the app</span>
+        <span {...attrs(styles.title, styles.qrTitle)}>{messages().conduit.scan}</span>
 
-        <QrCodeSvg label="QR code to connect your phone" size={160} style={styles.qr} value={LINKS.app} />
+        <QrCodeSvg label={messages().conduit.qr} size={160} style={styles.qr} value={LINKS.app} />
 
         <div {...attrs(styles.footer)}>
-          <span {...attrs(styles.status)}>Relay connected</span>
+          <span {...attrs(styles.status)}>{messages().conduit.relay}</span>
 
-          <span {...attrs(styles.status)}>LoL connected</span>
+          <span {...attrs(styles.status)}>{messages().conduit.league}</span>
 
           <Button
             aria-expanded={panel() === 'devices' ? 'true' : 'false'}
@@ -104,9 +105,9 @@ export function ConduitWindowPreview(props: ConduitWindowPreviewProps) {
             style={[styles.pressable, styles.devices]}
             variant="tertiary"
             onClick={toggle('devices')}
-            onKeyDown={handleKey}
+            onKeyDown={dismiss}
           >
-            Devices
+            {messages().conduit.devices}
           </Button>
         </div>
 
@@ -116,7 +117,7 @@ export function ConduitWindowPreview(props: ConduitWindowPreviewProps) {
           role="status"
           {...attrs(styles.panel, styles.settingsPanel)}
         >
-          Language · English
+          {messages().conduit.language}
         </div>
 
         <div
@@ -125,7 +126,7 @@ export function ConduitWindowPreview(props: ConduitWindowPreviewProps) {
           role="status"
           {...attrs(styles.panel, styles.devicesPanel)}
         >
-          Linked devices · No authorized devices.
+          {messages().conduit.linked}
         </div>
       </div>
     </div>
@@ -160,7 +161,7 @@ const styles = create({
     textDecoration: 'underline',
     textTransform: 'none',
   },
-  devicesPanel: { right: 15, top: 307, width: 330 },
+  devicesPanel: { right: 15, top: 307, width: 460 },
   divider: { height: 206, left: 296, position: 'absolute', top: 100 },
   footer: {
     '::before': {
@@ -214,9 +215,7 @@ const styles = create({
     transitionProperty: 'opacity',
     transitionTimingFunction: 'ease-out',
   },
-  pressable: {
-    backgroundColor: { ':active': color.pressed, ':hover': 'rgb(116 169 185 / 8%)', default: 'transparent' },
-  },
+  pressable: { backgroundColor: { ':active': color.pressed, ':hover': 'rgb(116 169 185 / 8%)', default: 'transparent' } },
   qr: { left: 367, position: 'absolute', top: 146 },
   qrTitle: { left: 302, width: 290 },
   settingsPanel: { right: 28, top: 62, width: 182 },
