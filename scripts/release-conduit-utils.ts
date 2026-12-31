@@ -401,11 +401,11 @@ function isConduitRelatedCommit(commit: CommitInfo): boolean {
       return true
     }
 
-    if (file === '.github/workflows/conduit.yml') {
+    if (file.startsWith('.github/workflows/conduit')) {
       return true
     }
 
-    if (file.startsWith('scripts/release-conduit.')) {
+    if (file.startsWith('scripts/release-conduit')) {
       return true
     }
 

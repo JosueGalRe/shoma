@@ -53,7 +53,6 @@ const realBuild = repoFile(buildPath)
 
 const commandKey = (command: string, args: string[]): string => `${command} ${args.join(' ')}`
 
-
 const releaseSha = 'abcdef1234567890'
 const [macosJob = '', windowsJob = ''] = releaseJobsOf('0.1.17')
 
@@ -335,7 +334,13 @@ describe('commit filtering', () => {
     const commits = [
       commit({ files: ['conduit/src/main.rs'], sha: 'a111111' }),
       commit({ files: ['.github/workflows/conduit.yml'], sha: 'b222222', subject: 'ci(conduit): harden release workflow' }),
+      commit({ files: ['.github/workflows/conduit-packages.yml'], sha: 'b333333', subject: 'ci(conduit): package checks' }),
       commit({ files: ['scripts/release-conduit.test.ts'], sha: 'c333333', subject: 'test(conduit): cover release utils' }),
+      commit({
+        files: ['scripts/release-conduit-packages-windows.test.ts'],
+        sha: 'c444444',
+        subject: 'fix(conduit): update windows packaging test',
+      }),
       commit({ files: ['.agents/skills/conduit-release/SKILL.md'], sha: 'd444444', subject: 'docs: document release skill' }),
       commit({
         files: ['AGENTS.md', '.agents/skills/conduit-release/SKILL.md'],
@@ -349,7 +354,7 @@ describe('commit filtering', () => {
       filterConduitCommits(commits, 'conduit-v0.1.16').map((entry) => {
         return entry.sha
       }),
-    ).toEqual(['a111111', 'b222222', 'c333333', 'd444444', 'e555555'])
+    ).toEqual(['a111111', 'b222222', 'b333333', 'c333333', 'c444444', 'd444444', 'e555555'])
   })
 
   test('excludes AGENTS.md commits unless they mention conduit-release or touch conduit files', () => {
@@ -476,9 +481,7 @@ describe('version update planning', () => {
       }),
     )
 
-    expect(byPath.get('conduit/Cargo.toml')?.('[package]\nversion = "0.1.14"\n')).toBe(
-      '[package]\nversion = "0.1.17"\n',
-    )
+    expect(byPath.get('conduit/Cargo.toml')?.('[package]\nversion = "0.1.14"\n')).toBe('[package]\nversion = "0.1.17"\n')
   })
 })
 
@@ -781,7 +784,6 @@ describe('release CLI dry-run', () => {
   })
 })
 
-
 /** What the release says when it has these assets and `gh` answers this */
 const errorWith = (assets: string[], outputs: Record<string, CannedOutput>): string => {
   const fake = createFakeCliDeps({ outputs: { [viewCommand]: { exitCode: 0, stdout: releaseViewOf(assets) }, ...outputs } })
@@ -967,10 +969,21 @@ describe('release CLI real mode', () => {
     try {
       expect(runReleaseCli(['--bump', 'patch'], fake.deps)).toBe(0)
 
-      const mutationEvents = fake.events
-        .filter((event) => {
-          return event.startsWith('write:') || event.startsWith('run:pnpm exec') || event.startsWith('run:cargo update') || event.startsWith('run:pnpm --filter') || event.startsWith('run:cargo check') || event.startsWith('run:cargo test') || event.startsWith('run:git add') || event.startsWith('run:git commit') || event.startsWith('run:git tag') || event.startsWith('run:git push') || event.startsWith('run:gh release download')
-        })
+      const mutationEvents = fake.events.filter((event) => {
+        return (
+          event.startsWith('write:') ||
+          event.startsWith('run:pnpm exec') ||
+          event.startsWith('run:cargo update') ||
+          event.startsWith('run:pnpm --filter') ||
+          event.startsWith('run:cargo check') ||
+          event.startsWith('run:cargo test') ||
+          event.startsWith('run:git add') ||
+          event.startsWith('run:git commit') ||
+          event.startsWith('run:git tag') ||
+          event.startsWith('run:git push') ||
+          event.startsWith('run:gh release download')
+        )
+      })
 
       expect(mutationEvents).toEqual([
         'run:git tag --list conduit-v*',
@@ -1546,7 +1559,8 @@ describe('release workflow', () => {
       'cargo build --manifest-path conduit/Cargo.toml --locked --example release_sign --example release_preflight',
     ])
 
-    expect(commands.Sign?.map((line: string) => {
+    expect(
+      commands.Sign?.map((line: string) => {
         return line.trim()
       }),
     ).toEqual([
@@ -1655,15 +1669,18 @@ describe('release workflow', () => {
       windows: [...made, 'Get NSIS', 'Make the Windows installer', 'Check the packages'],
     }
 
-    test.each(['macos', 'windows'] as const)('are made on %s for a tag as on `main`, and only handed over for a tag', (system) => {
-      expect(on(system, 'push', 'refs/heads/main')).toEqual(stepsOf[system])
-      expect(on(system, 'push', 'refs/tags/conduit-v9.9.9')).toEqual([...stepsOf[system], 'Hand them over'])
+    test.each(['macos', 'windows'] as const)(
+      'are made on %s for a tag as on `main`, and only handed over for a tag',
+      (system) => {
+        expect(on(system, 'push', 'refs/heads/main')).toEqual(stepsOf[system])
+        expect(on(system, 'push', 'refs/tags/conduit-v9.9.9')).toEqual([...stepsOf[system], 'Hand them over'])
 
-      expect(making.outputs).toEqual({
-        macos: '${{ steps.check.outputs.macos }}',
-        windows: '${{ steps.check.outputs.windows }}',
-      })
-    })
+        expect(making.outputs).toEqual({
+          macos: '${{ steps.check.outputs.macos }}',
+          windows: '${{ steps.check.outputs.windows }}',
+        })
+      },
+    )
 
     test('come from the executable that was compiled, with no tool but the official NSIS', () => {
       const commands = Object.fromEntries(
