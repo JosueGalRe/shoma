@@ -8,7 +8,7 @@ Legacy applications are **preserved as historical reference only**. They are not
 
 - Built, served, or deployed in CI/CD (`conduit` workflow only touches modern stack)
 - Included in the pnpm workspace (`pnpm-workspace.yaml` excludes `legacy/*`)
-- Referenced in Docker, Railway, Vercel, or release scripts
+- Referenced in Docker, Cloudflare, or release scripts
 - Executed in production or development environments
 
 All Dependabot alerts for legacy dependencies have been reviewed and dismissed with reason **`tolerable_risk`** (previously `not_used`). The rationale: legacy code is reference-only and not deployed, so runtime exploitation is not possible. Individual dependencies may still be technically "used" within legacy source (e.g., `ws`, `jsonwebtoken`, `node-rsa`, `System.Net.Http`), but the containing applications have no active execution path.
@@ -27,12 +27,12 @@ All Dependabot alerts for legacy dependencies have been reviewed and dismissed w
 
 #### Active
 
-| Package | Version | Severity | Advisory | Status |
-|---|---|---|---|---|
+| Package         | Version   | Severity | Advisory            | Status                                                                                            |
+| --------------- | --------- | -------- | ------------------- | ------------------------------------------------------------------------------------------------- |
 | `rustls-webpki` | `0.102.8` | **HIGH** | GHSA-82j2-j2ch-gfr8 | **DISMISSED** — tolerable_risk; [irelia PR #19](https://github.com/AlsoSylv/Irelia/pull/19) filed |
-| `rustls-webpki` | `0.102.8` | MEDIUM | GHSA-pwjx-qhcg-rvj4 | **DISMISSED** — tolerable_risk; [irelia PR #19](https://github.com/AlsoSylv/Irelia/pull/19) filed |
-| `rustls-webpki` | `0.102.8` | LOW | GHSA-965h-392x-2mh5 | **DISMISSED** — tolerable_risk; [irelia PR #19](https://github.com/AlsoSylv/Irelia/pull/19) filed |
-| `rustls-webpki` | `0.102.8` | LOW | GHSA-xgp8-3hg3-c2mh | **DISMISSED** — tolerable_risk; [irelia PR #19](https://github.com/AlsoSylv/Irelia/pull/19) filed |
+| `rustls-webpki` | `0.102.8` | MEDIUM   | GHSA-pwjx-qhcg-rvj4 | **DISMISSED** — tolerable_risk; [irelia PR #19](https://github.com/AlsoSylv/Irelia/pull/19) filed |
+| `rustls-webpki` | `0.102.8` | LOW      | GHSA-965h-392x-2mh5 | **DISMISSED** — tolerable_risk; [irelia PR #19](https://github.com/AlsoSylv/Irelia/pull/19) filed |
+| `rustls-webpki` | `0.102.8` | LOW      | GHSA-xgp8-3hg3-c2mh | **DISMISSED** — tolerable_risk; [irelia PR #19](https://github.com/AlsoSylv/Irelia/pull/19) filed |
 
 #### rustls-webpki
 

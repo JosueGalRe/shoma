@@ -12,5 +12,5 @@
       "@features/*": ["./src/features/*"]
     }
   },
-  "include": ["src", "tests", "vite.config.ts"]
+  "include": ["src", "tests", "cloudflare.config.ts", "vite.config.ts"]
 }

@@ -1,6 +1,6 @@
 import { execSync } from 'child_process'
 
-if (!process.env.CI && !process.env.VERCEL) {
+if (!process.env.CI) {
   try {
     execSync('effect-tsgo patch --tsrs --no-typescript', { stdio: 'inherit' })
   } catch (error) {

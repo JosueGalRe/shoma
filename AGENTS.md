@@ -163,7 +163,7 @@ pnpm --filter @shoma/conduit test       # cargo test; on Windows it opens window
 - **Conduit CI:** `.github/workflows/conduit.yml` builds on PR/push to `main`, releases on `conduit-v*` tags.
   - Release targets: `aarch64-apple-darwin` (macOS) and `x86_64-pc-windows-msvc` (Windows NSIS).
   - On Ubuntu it only has the core, which needs `libssl-dev`.
-- **Loom on Vercel:** project `shoma` (root `loom`, https://app.shoma.lol). Production tracks the `prod` branch, so pushes to `main` only deploy Preview; promote with `git push origin main:prod`.
+- **Landing & Loom on Cloudflare Workers Static Assets:** deployed via `cf` (`landing/cloudflare.config.ts` → `https://shoma.lol` on pushes to `main` via `.github/workflows/deploy-landing.yml`; `loom/cloudflare.config.ts` → `https://app.shoma.lol` on pushes to `prod` via `.github/workflows/deploy-loom.yml`). Promote Loom with `git push origin main:prod`. Response headers live in `landing/public/_headers` and `loom/public/_headers`.
 - **Legacy Travis CI:** `.travis.yml` is for the old web app only; ignore for modern packages.
 
 ## NOTES

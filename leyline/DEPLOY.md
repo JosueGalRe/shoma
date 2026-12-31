@@ -12,13 +12,13 @@ Leyline runs as a Docker Compose service on a self-hosted VPS, behind nginx with
 
 Set in `.env` next to `compose.yml` (gitignored, dockerignored):
 
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `LEYLINE_JWT_SECRET` | ✅ | — | JWT signing secret. Keep it stable: rotating it invalidates issued tokens |
-| `PORT` | ❌ | `8080` | HTTP server port inside the container |
-| `HOSTNAME` | ❌ | `0.0.0.0` | Bind address |
-| `LEYLINE_DB_PATH` | ❌ | `/data/database.db` | SQLite database path |
-| `LOG_LEVEL` | ❌ | `info` | Pino log level |
+| Variable             | Required | Default             | Description                                                               |
+| -------------------- | -------- | ------------------- | ------------------------------------------------------------------------- |
+| `LEYLINE_JWT_SECRET` | ✅       | —                   | JWT signing secret. Keep it stable: rotating it invalidates issued tokens |
+| `PORT`               | ❌       | `8080`              | HTTP server port inside the container                                     |
+| `HOSTNAME`           | ❌       | `0.0.0.0`           | Bind address                                                              |
+| `LEYLINE_DB_PATH`    | ❌       | `/data/database.db` | SQLite database path                                                      |
+| `LOG_LEVEL`          | ❌       | `info`              | Pino log level                                                            |
 
 ## SQLite Persistence
 
@@ -39,7 +39,16 @@ Server setup, firewall and TLS details live in the private infra runbook.
 Leyline emits one JSON object per line to stdout when `NODE_ENV=production` (pino-pretty is dev-only). Read them with `docker compose logs -f leyline`. Shape:
 
 ```json
-{"level":"info","time":1785428340616,"scope":"relay","service":"leyline","code":"ABC123","peerId":"peer-1","event":"mobile_connect_attached","message":"mobile_connect_attached"}
+{
+  "level": "info",
+  "time": 1785428340616,
+  "scope": "relay",
+  "service": "leyline",
+  "code": "ABC123",
+  "peerId": "peer-1",
+  "event": "mobile_connect_attached",
+  "message": "mobile_connect_attached"
+}
 ```
 
 - `level` / `message` — string level and the event name.
@@ -63,25 +72,27 @@ Compose restarts the container if the process exits. Nothing polls the endpoint 
 
 ## Downstream Environment Variables
 
-### Loom (Vercel)
+### Loom (Cloudflare Workers Static Assets)
 
-Set these in your Vercel project settings:
+`loom/.env.production` is committed with the production relay endpoints:
 
-| Variable | Value |
-|----------|-------|
+| Variable                     | Value                   |
+| ---------------------------- | ----------------------- |
 | `VITE_LEYLINE_HTTP_BASE_URL` | `https://api.shoma.lol` |
-| `VITE_LEYLINE_WS_BASE_URL` | `wss://api.shoma.lol` |
+| `VITE_LEYLINE_WS_BASE_URL`   | `wss://api.shoma.lol`   |
 
-Or commit `loom/.env.production` with these values (already done).
+Deploy locally with `pnpm --filter @shoma/loom run deploy` or automatically on pushes to `prod` via `.github/workflows/deploy-loom.yml` (`CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`).
 
 ### Conduit (Desktop App)
 
 Conduit reads the API URL at runtime from:
+
 1. Command-line args (`--leyline-http-url`, `--leyline-ws-url`)
 2. Environment variables (`LEYLINE_HUB_HTTP_URL`, `LEYLINE_HUB_WS_URL`)
 3. An `.env` file next to the executable
 
 GitHub Actions workflows already set defaults:
+
 - `LEYLINE_HUB_HTTP_URL=https://api.shoma.lol`
 - `LEYLINE_HUB_WS_URL=wss://api.shoma.lol`
 

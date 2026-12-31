@@ -4,8 +4,9 @@ const config = {
       htmlHandling: 'auto-trailing-slash',
     },
     compatibilityDate: '2026-12-30',
+    domains: ['shoma.lol'],
     name: 'shoma-landing',
-    workersDev: true,
+    workersDev: false,
   },
 }
 

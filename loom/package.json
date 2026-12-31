@@ -12,6 +12,7 @@
     "fmt": "vp fmt --check",
     "lint": "vp lint --max-warnings=0",
     "preview": "vp preview",
+    "deploy": "pnpm run build && cf deploy ./dist",
     "test": "vitest run"
   },
   "dependencies": {

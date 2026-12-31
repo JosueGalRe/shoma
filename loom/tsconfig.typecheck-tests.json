@@ -13,7 +13,7 @@
     "tests/integration/ui-icon-button-test.tsx",
     "tests/integration/ui-otp-field-test.tsx",
     "tests/integration/update-prompt-test.tsx",
-    "tests/unit/notifications-test.ts",
-    "tests/unit/vercel-headers-test.ts"
+    "tests/unit/cloudflare-headers-test.ts",
+    "tests/unit/notifications-test.ts"
   ]
 }
