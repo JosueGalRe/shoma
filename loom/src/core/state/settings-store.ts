@@ -13,6 +13,8 @@ export interface SettingsStoreState {
   language: LanguageCode | null
   // Automatic resolution order when `language` is null: League client first (default) or browser first.
   languagePriority: LanguagePriority
+  // Last supported language observed from the League client so Automatic (client-first) boots without an English flash.
+  lastClientLanguage: LanguageCode | null
   // Persisted "Don't show again" opt-out for the discreet client-language mismatch toast.
   suppressClientLanguagePrompt: boolean
   theme: SettingsTheme
@@ -21,6 +23,7 @@ export interface SettingsStoreState {
 export interface SettingsStoreActions {
   setLanguage: (language: LanguageCode | null) => void
   setLanguagePriority: (priority: LanguagePriority) => void
+  setLastClientLanguage: (language: LanguageCode | null) => void
   setSuppressClientLanguagePrompt: (suppress: boolean) => void
   setTheme: (theme: SettingsTheme) => void
 }
@@ -30,6 +33,7 @@ export type SettingsStore = SettingsStoreState & SettingsStoreActions
 export const initialSettingsStoreState: SettingsStoreState = {
   language: null,
   languagePriority: 'client-first',
+  lastClientLanguage: null,
   suppressClientLanguagePrompt: false,
   theme: 'system',
 }
@@ -46,6 +50,7 @@ function migrateSettingsStore(persistedState: unknown): Partial<SettingsStoreSta
     languagePriority: isLanguagePriority(state?.languagePriority)
       ? state.languagePriority
       : initialSettingsStoreState.languagePriority,
+    lastClientLanguage: isSupportedLanguage(state?.lastClientLanguage) ? state.lastClientLanguage : null,
     suppressClientLanguagePrompt:
       typeof state?.suppressClientLanguagePrompt === 'boolean'
         ? state.suppressClientLanguagePrompt
@@ -67,6 +72,9 @@ export const useSettingsStore = createPersistedStore<SettingsStore>(
       setLanguagePriority(languagePriority) {
         set({ languagePriority })
       },
+      setLastClientLanguage(lastClientLanguage) {
+        set({ lastClientLanguage })
+      },
       setSuppressClientLanguagePrompt(suppressClientLanguagePrompt) {
         set({ suppressClientLanguagePrompt })
       },
@@ -82,11 +90,12 @@ export const useSettingsStore = createPersistedStore<SettingsStore>(
       return {
         language: state.language,
         languagePriority: state.languagePriority,
+        lastClientLanguage: state.lastClientLanguage,
         suppressClientLanguagePrompt: state.suppressClientLanguagePrompt,
         theme: state.theme,
       }
     },
     storage: 'localStorage',
-    version: 3,
+    version: 4,
   },
 )

@@ -45,6 +45,21 @@ export function ClientLanguageSync() {
     return matchSupportedLanguage(regionLocale.locale) ?? matchSupportedLanguage(regionLocale.webLanguage)
   })
 
+  // Persist the last observed League client language so subsequent cold starts boot directly in that language.
+  createEffect(clientLanguage, (client) => {
+    if (client === null) {
+      return
+    }
+
+    const previous = untrack(() => {
+      return settings.lastClientLanguage
+    })
+
+    if (previous !== client) {
+      settings.setLastClientLanguage(client)
+    }
+  })
+
   // Apply Automatic language resolution once the League client reports a supported locale.
   createEffect(
     () => {

@@ -125,6 +125,7 @@ describe('ClientLanguageSync', () => {
     try {
       await settle(60)
       expect(i18n.resolvedLanguage).toBe('es')
+      expect(useSettingsStore.getState().lastClientLanguage).toBe('es')
       expect(document.body.textContent).not.toContain('Tu cliente de LoL')
       expect(document.body.textContent).not.toContain('Your League client')
     } finally {

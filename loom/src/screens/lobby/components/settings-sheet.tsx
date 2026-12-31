@@ -51,7 +51,7 @@ export function SettingsSheet(props: SettingsSheetProps) {
 
   function applyAutomaticLanguage(priority: LanguagePriority): void {
     const effective = resolveEffectiveLanguage({
-      clientLanguage: clientLanguage(),
+      clientLanguage: clientLanguage() ?? settings.lastClientLanguage,
       manualLanguage: null,
       priority,
     })

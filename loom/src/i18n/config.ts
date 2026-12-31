@@ -2,7 +2,13 @@ import i18next, { init, use } from 'i18next'
 
 import { useSettingsStore } from '@/core/state/settings-store'
 
-import { DEFAULT_LANGUAGE, LANGUAGE_METADATA, matchSupportedLanguage, resolveLanguage, SUPPORTED_LANGUAGES } from './locales'
+import {
+  DEFAULT_LANGUAGE,
+  LANGUAGE_METADATA,
+  matchSupportedLanguage,
+  resolveEffectiveLanguage,
+  SUPPORTED_LANGUAGES,
+} from './locales'
 import en from './translations/en'
 
 import type { LanguageCode } from './locales'
@@ -48,7 +54,12 @@ function applyDocumentLocale(nextLanguage: string): void {
   document.documentElement.dir = LANGUAGE_METADATA[matched].direction
 }
 
-const initialLanguage: LanguageCode = useSettingsStore.getState().language ?? resolveLanguage()
+const initialSettings = useSettingsStore.getState()
+const initialLanguage: LanguageCode = resolveEffectiveLanguage({
+  clientLanguage: initialSettings.lastClientLanguage,
+  manualLanguage: initialSettings.language,
+  priority: initialSettings.languagePriority,
+})
 const resources: Resource = {
   en: {
     translation: en,
