@@ -1,14 +1,14 @@
-export const CONDUIT_VERSION = 'v0.4.0'
+export const CONDUIT_VERSION = __CONDUIT_VERSION__
 
 const github = 'https://github.com/JosueGalRe/shoma'
-const installer = `${github}/releases/download/conduit-${CONDUIT_VERSION}/Shoma.Conduit_${CONDUIT_VERSION.slice(1)}`
 
 export const LINKS = {
   app: 'https://app.shoma.lol',
+  download: '/download',
   github,
-  macos: `${installer}_aarch64.dmg`,
+  macos: '/download/macos',
   releases: `${github}/releases/latest`,
-  windows: `${installer}_x64-setup.exe`,
+  windows: '/download/windows',
 } as const
 
 export const SIM_CHAMPIONS = [

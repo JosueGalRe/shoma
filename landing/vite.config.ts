@@ -1,10 +1,27 @@
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import solid from '@solidjs/vite-plugin'
 import stylex from '@stylexjs/unplugin/vite'
 import { defineConfig } from 'vite-plus'
 
+function readConduitVersion(): string {
+  const cargoTomlPath = path.resolve(import.meta.dirname, '../conduit/Cargo.toml')
+  const cargoToml = readFileSync(cargoTomlPath, 'utf8')
+  const match = /^version\s*=\s*"(?<version>[^"]+)"/m.exec(cargoToml)
+  const version = match?.groups?.version
+
+  if (!version) {
+    throw new Error(`Unable to read Conduit version from ${cargoTomlPath}`)
+  }
+
+  return `v${version}`
+}
+
 export const landingConfig = defineConfig({
+  define: {
+    __CONDUIT_VERSION__: JSON.stringify(readConduitVersion()),
+  },
   plugins: [
     stylex({
       lightningcssOptions: { minify: true },

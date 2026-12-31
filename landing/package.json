@@ -5,13 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
-    "build": "tsrs -p tsconfig.build.json --noEmit --fast --pretty false && pnpm run prerender",
+    "build": "tsrs -p tsconfig.build.json --noEmit --fast --pretty false && pnpm run prerender && node scripts/build-cloudflare.mjs",
     "prerender": "vp build && node scripts/prerender.mjs",
     "typecheck": "tsrs -p tsconfig.json --noEmit --fast --pretty false",
     "fmt": "vp fmt --check",
     "lint": "vp lint --max-warnings=0",
     "preview": "vp preview",
-    "deploy": "pnpm run build && cf deploy ./dist/client",
+    "deploy": "pnpm run build && cf deploy --prebuilt",
     "test": "pnpm run prerender && vitest run"
   },
   "dependencies": {

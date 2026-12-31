@@ -5,6 +5,7 @@ on:
     branches:
       - main
     paths:
+      - 'conduit/Cargo.toml'
       - 'landing/**'
       - 'packages/ui/**'
       - 'package.json'
@@ -15,6 +16,7 @@ on:
     branches:
       - main
     paths:
+      - 'conduit/Cargo.toml'
       - 'landing/**'
       - 'packages/ui/**'
       - 'package.json'
@@ -61,7 +63,7 @@ jobs:
 
       - name: Dry-run deploy
         working-directory: landing
-        run: cf deploy ./dist/client --dry-run
+        run: cf deploy --prebuilt --dry-run
 
       - name: Deploy to Cloudflare
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
@@ -69,4 +71,4 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: cf deploy ./dist/client
+        run: cf deploy --prebuilt

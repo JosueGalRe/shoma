@@ -115,10 +115,9 @@ it('collapses an open question on a second press', () => {
 it('offers both release assets, the source repository and Loom in the download panel', () => {
   const card = within(screen.getByRole('region', { name: /Install Conduit/ }))
   const github = 'https://github.com/JosueGalRe/shoma'
-  const release = `${github}/releases/download/conduit-v0.4.0/Shoma.Conduit_0.4.0`
 
-  expect(card.getByRole('link', { name: 'Download for Windows' }).getAttribute('href')).toBe(`${release}_x64-setup.exe`)
-  expect(card.getByRole('link', { name: 'Download for macOS' }).getAttribute('href')).toBe(`${release}_aarch64.dmg`)
+  expect(card.getByRole('link', { name: 'Download for Windows' }).getAttribute('href')).toBe('/download/windows')
+  expect(card.getByRole('link', { name: 'Download for macOS' }).getAttribute('href')).toBe('/download/macos')
   expect(card.getByRole('link', { name: 'Inspect source on GitHub' }).getAttribute('href')).toBe(github)
   expect(card.getByRole('link', { name: 'app.shoma.lol' }).getAttribute('href')).toBe('https://app.shoma.lol')
 })
