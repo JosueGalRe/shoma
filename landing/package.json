@@ -28,7 +28,7 @@
     "@types/node": "^26.6.12",
     "jsdom": "^31.3.0",
     "tsrs": "catalog:",
-    "vite": "^0.1.20",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
     "vite-plus": "catalog:",
     "vitest": "5.1.2"
   }

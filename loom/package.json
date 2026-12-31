@@ -42,7 +42,7 @@
     "@vitest/ui": "5.1.2",
     "jsdom": "^31.3.0",
     "tsrs": "catalog:",
-    "vite": "^0.1.20",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
     "vite-console-forward-plugin": "^2.0.1",
     "vite-plugin-pwa": "^2.0.0",
     "vite-plus": "catalog:",
