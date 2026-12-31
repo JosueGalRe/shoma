@@ -69,8 +69,9 @@ self.addEventListener('activate', (event) => {
 registerRoute(
   ({ url }) => {
     return (
-      url.hostname === 'ddragon.leagueoflegends.com' &&
-      (url.pathname === '/api/versions.json' || url.pathname.includes('/data/'))
+      (url.hostname === 'ddragon.leagueoflegends.com' &&
+        (url.pathname === '/api/versions.json' || url.pathname.includes('/data/'))) ||
+      (url.hostname === 'api.shoma.lol' && url.pathname.startsWith('/cdragon/latest/') && url.pathname.endsWith('.json'))
     )
   },
   new NetworkFirst({
@@ -78,7 +79,7 @@ registerRoute(
     plugins: [
       new ExpirationPlugin({
         maxAgeSeconds: 7 * 24 * 60 * 60,
-        maxEntries: 50,
+        maxEntries: 100,
       }),
     ],
   }),

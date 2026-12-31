@@ -5,6 +5,7 @@ import { createMemo } from 'solid-js'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { localizeSummonerSpells, useLocalizedSummonerSpells } from '@/core/http/cdragon'
 import { communityDragonGameDataUrl, useChampions, useRunes } from '@/core/http/ddragon'
 import { readQuickPlayKeystone, readRole } from '@/core/lcu/parsers/lobby'
 import { createLcuQueryOptions, summonerSpellsDescriptor } from '@/core/lcu/queries'
@@ -41,11 +42,12 @@ export function LobbyQuickPlaySlots(props: LobbyQuickPlaySlotsProps) {
   const spellsQuery = useQuery(() => {
     return createLcuQueryOptions(summonerSpellsDescriptor, transport())
   })
+  const localizedSpellsQuery = useLocalizedSummonerSpells()
   const runesQuery = useRunes()
   const championsQuery = useChampions()
 
   const spells = createMemo(() => {
-    return readQueryData(spellsQuery) ?? []
+    return localizeSummonerSpells(readQueryData(spellsQuery) ?? [], readQueryData(localizedSpellsQuery))
   })
   const runes = createMemo(() => {
     return readQueryData(runesQuery) ?? []

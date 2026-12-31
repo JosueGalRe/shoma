@@ -10,6 +10,15 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
 import {
+  localizePerks,
+  localizePerkStyles,
+  localizeRecommendedPages,
+  localizeSummonerSpells,
+  useLocalizedPerks,
+  useLocalizedPerkStyles,
+  useLocalizedSummonerSpells,
+} from '@/core/http/cdragon'
+import {
   createLcuQueryOptions,
   perksDescriptor,
   perkStylesDescriptor,
@@ -75,18 +84,25 @@ export function RuneRecommender(props: RuneRecommenderProps) {
   const spellsQuery = useQuery(() => {
     return createLcuQueryOptions(summonerSpellsDescriptor, transport())
   })
+  const localizedPerkStylesQuery = useLocalizedPerkStyles()
+  const localizedPerksQuery = useLocalizedPerks()
+  const localizedSpellsQuery = useLocalizedSummonerSpells()
   const perkStyles = createMemo(() => {
-    return readQueryData(perkStylesQuery) ?? []
+    return localizePerkStyles(readQueryData(perkStylesQuery) ?? [], readQueryData(localizedPerkStylesQuery))
   })
   const perks = createMemo(() => {
-    return readQueryData(perksQuery) ?? new Map<number, Perk>()
+    return localizePerks(readQueryData(perksQuery) ?? new Map<number, Perk>(), readQueryData(localizedPerksQuery))
   })
   const spells = createMemo(() => {
-    return readQueryData(spellsQuery) ?? []
+    return localizeSummonerSpells(readQueryData(spellsQuery) ?? [], readQueryData(localizedSpellsQuery))
   })
   // Pages from before an error, or of another lane, are no answer
   const pages = createMemo(() => {
-    return pagesQuery.isSuccess && !isLaneComing() ? (readQueryData(pagesQuery) ?? []) : []
+    if (!pagesQuery.isSuccess || isLaneComing()) {
+      return []
+    }
+
+    return localizeRecommendedPages(readQueryData(pagesQuery) ?? [], readQueryData(localizedPerksQuery))
   })
   // Each opening starts on the first page; resetting on close would move the mark while the sheet slides away
   const [picked, setPicked] = createSignal<string | undefined>((prev) => {

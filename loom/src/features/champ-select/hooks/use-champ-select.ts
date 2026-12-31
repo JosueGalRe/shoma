@@ -2,6 +2,7 @@ import { createEffect, createMemo, createRenderEffect, createSignal } from 'soli
 
 import { hashKey, useQueryClient } from '@tanstack/solid-query'
 
+import { localizeSummonerSpells, useLocalizedSummonerSpells } from '@/core/http/cdragon'
 import { type ChampionSummary, useChampions } from '@/core/http/ddragon'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import {
@@ -156,6 +157,7 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
   const spellsQuery = useQuery(() => {
     return createLcuQueryOptions(summonerSpellsDescriptor, transport())
   })
+  const localizedSpellsQuery = useLocalizedSummonerSpells()
   const pickableChampionIdsQuery = useQuery(() => {
     return createLcuQueryOptions(pickableChampionIdsDescriptor, transport())
   })
@@ -898,7 +900,7 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
       return subteamSize()
     },
     get summonerSpells() {
-      return readQueryData(spellsQuery) ?? []
+      return localizeSummonerSpells(readQueryData(spellsQuery) ?? [], readQueryData(localizedSpellsQuery))
     },
     swapChampion,
     get team() {

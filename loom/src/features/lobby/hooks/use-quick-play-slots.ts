@@ -4,6 +4,7 @@ import { LcuPaths } from '@shoma/protocol-contract'
 import { useIsMutating, useMutationState, useQueryClient } from '@tanstack/solid-query'
 import { string } from 'valibot'
 
+import { localizeSummonerSpells, useLocalizedSummonerSpells } from '@/core/http/cdragon'
 import { quickPlaySlotWritesKey, useSavePerkPage, useSetQuickplayPlayerSlots } from '@/core/lcu/lcu-mutations'
 import { useLcuObserverSync } from '@/core/lcu/lcu-observer-sync'
 import { parseOrNull } from '@/core/lcu/parsers/base'
@@ -91,6 +92,7 @@ export function useQuickPlaySlots(
   const spellsQuery = useQuery(() => {
     return createLcuQueryOptions(summonerSpellsDescriptor, transport())
   })
+  const localizedSpellsQuery = useLocalizedSummonerSpells()
   const putSlots = useSetQuickplayPlayerSlots()
   const lobby = createMemo(() => {
     return readQueryData(lobbyQuery) ?? null
@@ -182,7 +184,7 @@ export function useQuickPlaySlots(
   })
 
   const spells = createMemo(() => {
-    return filterQuickPlaySpells(readQueryData(spellsQuery) ?? [])
+    return localizeSummonerSpells(filterQuickPlaySpells(readQueryData(spellsQuery) ?? []), readQueryData(localizedSpellsQuery))
   })
 
   useLcuObserverSync(lobbySessionDescriptor, transport)

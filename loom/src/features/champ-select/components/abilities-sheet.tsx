@@ -10,6 +10,7 @@ import { Tile, TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { useLocalizedChampionAbilities } from '@/core/http/cdragon'
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { championAbilitiesDescriptor, createLcuQueryOptions } from '@/core/lcu/queries'
 import { useQuery } from '@/core/query'
@@ -43,6 +44,7 @@ export function AbilitiesSheet(props: AbilitiesSheetProps) {
     return props.open && props.championId > 0
   })
 
+  const localizedAbilitiesQuery = useLocalizedChampionAbilities(shownId, isOpen)
   const abilitiesQuery = useQuery(() => {
     const currentTransport = transport()
 
@@ -52,7 +54,7 @@ export function AbilitiesSheet(props: AbilitiesSheetProps) {
     }
   })
   const data = createMemo(() => {
-    return readQueryData(abilitiesQuery)
+    return readQueryData(localizedAbilitiesQuery) ?? readQueryData(abilitiesQuery)
   })
   const ability = createMemo(() => {
     return data()?.abilities.find(({ key }) => {

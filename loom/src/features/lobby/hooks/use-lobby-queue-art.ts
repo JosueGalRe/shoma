@@ -1,5 +1,6 @@
 import { type Accessor, createMemo } from 'solid-js'
 
+import { localizeMap, localizeQueue, useLocalizedMaps, useLocalizedQueues } from '@/core/http/cdragon'
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { createLcuQueryOptions, gameMapsDescriptor, gameQueuesDescriptor } from '@/core/lcu/queries'
 import { useQuery } from '@/core/query'
@@ -17,6 +18,8 @@ export function useLobbyQueueArt(queueId: Accessor<number | null> | number | nul
   const mapsQuery = useQuery(() => {
     return createLcuQueryOptions(gameMapsDescriptor, transport())
   })
+  const localizedQueuesQuery = useLocalizedQueues()
+  const localizedMapsQuery = useLocalizedMaps()
 
   const resolvedQueueId = createMemo(() => {
     return typeof queueId === 'function' ? queueId() : queueId
@@ -24,10 +27,12 @@ export function useLobbyQueueArt(queueId: Accessor<number | null> | number | nul
 
   const art = createMemo(() => {
     const id = resolvedQueueId()
-    const queue = readQueryData(queuesQuery)?.find((entry) => {
+    const rawQueue = readQueryData(queuesQuery)?.find((entry) => {
       return entry.id === id
     })
-    const map = queue ? findQueueMap(queue, readQueryData(mapsQuery) ?? []) : undefined
+    const queue = rawQueue ? localizeQueue(rawQueue, readQueryData(localizedQueuesQuery)) : undefined
+    const rawMap = queue ? findQueueMap(queue, readQueryData(mapsQuery) ?? []) : undefined
+    const map = rawMap ? localizeMap(rawMap, readQueryData(localizedMapsQuery)) : undefined
     const icon = map?.assets['game-select-icon-active']
     const background = map?.assets['gameflow-background']
     const readyCheck = map?.assets['ready-check-background']

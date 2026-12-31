@@ -105,6 +105,9 @@ test('only serves the app shell to root navigations, including pairing links', (
 
 test('refreshes versions and latest art but reuses immutable images', () => {
   expect(route('https://ddragon.leagueoflegends.com/api/versions.json', '')).toBeInstanceOf(NetworkFirst)
+  expect(
+    route('https://api.shoma.lol/cdragon/latest/plugins/rcp-be-lol-game-data/global/es_mx/v1/queues.json', ''),
+  ).toBeInstanceOf(NetworkFirst)
   expect(route('https://api.shoma.lol/cdragon/latest/foo.png')).toBeInstanceOf(StaleWhileRevalidate)
   expect(route('https://ddragon.leagueoflegends.com/cdn/14.1/img/foo.png')).toBeInstanceOf(CacheFirst)
 })

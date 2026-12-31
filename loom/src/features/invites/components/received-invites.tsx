@@ -4,6 +4,7 @@ import { Icon } from '@shoma/ui/icon'
 import { IconButton } from '@shoma/ui/icon-button'
 import { useToast } from '@shoma/ui/use-toast'
 
+import { localizeQueue, useLocalizedQueues } from '@/core/http/cdragon'
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { createLcuQueryOptions, gameMapsDescriptor, gameQueuesDescriptor } from '@/core/lcu/queries'
 import { useQuery } from '@/core/query'
@@ -30,6 +31,7 @@ export function ReceivedInvites() {
   const mapsQuery = useQuery(() => {
     return createLcuQueryOptions(gameMapsDescriptor, transport())
   })
+  const localizedQueuesQuery = useLocalizedQueues()
   // What each shown invite's snackbar says, to add it again only when that changes (the queues load late)
   const shown = new Map<InvitationId, string>()
 
@@ -57,12 +59,14 @@ export function ReceivedInvites() {
     () => {
       const currentInvites = invitesState.invites
       const queues = readQueryData(queuesQuery)
+      const localizedQueues = readQueryData(localizedQueuesQuery)
       const maps = readQueryData(mapsQuery) ?? []
 
       return currentInvites.map((invite) => {
-        const queue = queues?.find(({ id }) => {
+        const rawQueue = queues?.find(({ id }) => {
           return id === invite.queueId
         })
+        const queue = rawQueue ? localizeQueue(rawQueue, localizedQueues) : undefined
         const icon = queue ? findQueueMap(queue, maps)?.assets['game-select-icon-active'] : undefined
         const image = icon ? communityDragonGameDataUrl(icon) : undefined
         const title = t('invites.received', {

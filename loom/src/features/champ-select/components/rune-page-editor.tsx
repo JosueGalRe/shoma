@@ -8,6 +8,7 @@ import { TileGroup } from '@shoma/ui/tile'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { localizePerks, localizePerkStyles, useLocalizedPerks, useLocalizedPerkStyles } from '@/core/http/cdragon'
 import { createLcuQueryOptions, perksDescriptor, perkStylesDescriptor } from '@/core/lcu/queries'
 import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
@@ -50,13 +51,17 @@ export function RunePageEditor(props: RunePageEditorProps) {
   const perksQuery = useQuery(() => {
     return createLcuQueryOptions(perksDescriptor, transport())
   })
+  const localizedPerkStylesQuery = useLocalizedPerkStyles()
+  const localizedPerksQuery = useLocalizedPerks()
   const perkStyles = createMemo(() => {
-    return (readQueryData(perkStylesQuery) ?? []).toSorted((a, b) => {
-      return a.id - b.id
-    })
+    return localizePerkStyles(readQueryData(perkStylesQuery) ?? [], readQueryData(localizedPerkStylesQuery)).toSorted(
+      (a, b) => {
+        return a.id - b.id
+      },
+    )
   })
   const perks = createMemo(() => {
-    return readQueryData(perksQuery) ?? new Map<number, Perk>()
+    return localizePerks(readQueryData(perksQuery) ?? new Map<number, Perk>(), readQueryData(localizedPerksQuery))
   })
   const pageKey = createMemo(() => {
     return JSON.stringify([props.page.id, props.page.primaryStyleId, props.page.subStyleId, props.page.selectedPerkIds])

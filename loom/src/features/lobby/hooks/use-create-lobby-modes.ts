@@ -1,5 +1,6 @@
 import { createMemo } from 'solid-js'
 
+import { localizeMaps, localizeQueues, useLocalizedMaps, useLocalizedQueues } from '@/core/http/cdragon'
 import {
   clashTournamentsDescriptor,
   createLcuQueryOptions,
@@ -40,13 +41,18 @@ export function useCreateLobbyModes(): UseCreateLobbyModesResult {
   const mapsQuery = useQuery(() => {
     return createLcuQueryOptions(gameMapsDescriptor, transport())
   })
+  const localizedQueuesQuery = useLocalizedQueues()
+  const localizedMapsQuery = useLocalizedMaps()
 
   // Today as of when the screen opened
   const now = new Date()
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
 
+  const queues = createMemo(() => {
+    return localizeQueues(readQueryData(queuesQuery) ?? [], readQueryData(localizedQueuesQuery))
+  })
   const maps = createMemo(() => {
-    return readQueryData(mapsQuery) ?? []
+    return localizeMaps(readQueryData(mapsQuery) ?? [], readQueryData(localizedMapsQuery))
   })
   const isClashVisible = createMemo(() => {
     return (readQueryData(clashTournamentsQuery) ?? []).some(({ scheduleTime }) => {
@@ -54,7 +60,7 @@ export function useCreateLobbyModes(): UseCreateLobbyModesResult {
     })
   })
   const openQueues = createMemo(() => {
-    return (readQueryData(queuesQuery) ?? []).filter((queue) => {
+    return queues().filter((queue) => {
       return (queue.category === 'PvP' || queue.category === 'VersusAi') && queue.queueAvailability === 'Available'
     })
   })
@@ -65,7 +71,7 @@ export function useCreateLobbyModes(): UseCreateLobbyModesResult {
   const customModes = createMemo(() => {
     const currentMaps = maps()
 
-    return groupCustomQueuesByMode(readQueryData(queuesQuery) ?? []).map((mode): GameMode => {
+    return groupCustomQueuesByMode(queues()).map((mode): GameMode => {
       return { ...mode, icon: getModeIcon(mode, currentMaps) }
     })
   })

@@ -5,6 +5,7 @@ import { type QueryClient, queryOptions } from '@tanstack/solid-query'
 import { useQuery } from '@/core/query'
 import { readQueryData } from '@/core/query-utils'
 import { ChampionId } from '@/core/types/branded'
+import { currentLanguage } from '@/i18n/use-translation'
 
 import {
   getChampionDetail,
@@ -19,11 +20,18 @@ import type { ChampionIdType, DdragonLanguage } from './ddragon-types'
 
 type MaybeAccessor<T> = Accessor<T> | T
 
-const DEFAULT_LANGUAGE: DdragonLanguage = 'en'
 const DAY_STALE_TIME_MS = 24 * 60 * 60 * 1000
 
 function isAccessor<T>(value: MaybeAccessor<T>): value is Accessor<T> {
   return typeof value === 'function'
+}
+
+function readLanguage(value: MaybeAccessor<DdragonLanguage> | undefined): DdragonLanguage {
+  if (value === undefined) {
+    return currentLanguage()
+  }
+
+  return isAccessor(value) ? value() : value
 }
 
 function readValue<T>(value: MaybeAccessor<T>): T {
@@ -72,11 +80,11 @@ export function useLatestDdragonVersion() {
   })
 }
 
-export function useChampions(language: MaybeAccessor<DdragonLanguage> = DEFAULT_LANGUAGE) {
+export function useChampions(language?: MaybeAccessor<DdragonLanguage>) {
   const versionQuery = useLatestDdragonVersion()
 
   return useQuery(() => {
-    const lang = readValue(language)
+    const lang = readLanguage(language)
     const version = readQueryData(versionQuery)
 
     return {
@@ -90,11 +98,11 @@ export function useChampions(language: MaybeAccessor<DdragonLanguage> = DEFAULT_
   })
 }
 
-export function useRunes(language: MaybeAccessor<DdragonLanguage> = DEFAULT_LANGUAGE) {
+export function useRunes(language?: MaybeAccessor<DdragonLanguage>) {
   const versionQuery = useLatestDdragonVersion()
 
   return useQuery(() => {
-    const lang = readValue(language)
+    const lang = readLanguage(language)
     const version = readQueryData(versionQuery)
 
     return {
@@ -108,15 +116,12 @@ export function useRunes(language: MaybeAccessor<DdragonLanguage> = DEFAULT_LANG
   })
 }
 
-export function useChampionDetail(
-  championKey: MaybeAccessor<string | undefined>,
-  language: MaybeAccessor<DdragonLanguage> = DEFAULT_LANGUAGE,
-) {
+export function useChampionDetail(championKey: MaybeAccessor<string | undefined>, language?: MaybeAccessor<DdragonLanguage>) {
   const versionQuery = useLatestDdragonVersion()
 
   return useQuery(() => {
     const key = readValue(championKey)
-    const lang = readValue(language)
+    const lang = readLanguage(language)
     const version = readQueryData(versionQuery)
 
     return {
@@ -132,13 +137,13 @@ export function useChampionDetail(
 
 export function useChampionSkins(
   championId: MaybeAccessor<ChampionIdType | undefined>,
-  language: MaybeAccessor<DdragonLanguage> = DEFAULT_LANGUAGE,
+  language?: MaybeAccessor<DdragonLanguage>,
 ) {
   const versionQuery = useLatestDdragonVersion()
 
   return useQuery(() => {
     const id = readValue(championId)
-    const lang = readValue(language)
+    const lang = readLanguage(language)
     const version = readQueryData(versionQuery)
 
     return {

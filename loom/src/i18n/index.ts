@@ -5,9 +5,10 @@ export {
   isSupportedLanguage,
   LANGUAGE_METADATA,
   matchSupportedLanguage,
+  resolveCdragonLocale,
   resolveDdragonLocale,
   resolveLanguage,
   SETTINGS_LANGUAGES,
   SUPPORTED_LANGUAGES,
 } from './locales'
-export { t, useTranslation } from './use-translation'
+export { currentLanguage, t, useTranslation } from './use-translation'

@@ -2,31 +2,27 @@ import { createEffect, createMemo } from 'solid-js'
 
 import { useQueryClient } from '@tanstack/solid-query'
 
+import { prefetchLocalizedGameData } from '@/core/http/cdragon'
 import { prefetchDdragonData, useLatestDdragonVersion } from '@/core/http/ddragon'
-import { createLcuQueryOptions, regionLocaleDescriptor } from '@/core/lcu/queries'
-import { useQuery } from '@/core/query'
-import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { currentLanguage } from '@/i18n'
 
+// Prefetch Data Dragon and localized CommunityDragon game-data for Loom's active language.
+// Champion, rune, queue, map, and spell copy never depends on the League client's installed locale.
 export function useDdragonPrefetch() {
   const queryClient = useQueryClient()
-  const transport = useSharedLCUTransport()
   const versionQuery = useLatestDdragonVersion()
-
-  const regionLocaleQuery = useQuery(() => {
-    return createLcuQueryOptions(regionLocaleDescriptor, transport())
-  })
 
   const prefetchTarget = createMemo(
     () => {
-      if (!versionQuery.isSuccess || !regionLocaleQuery.isSuccess || !versionQuery.data || !regionLocaleQuery.data) {
+      if (!versionQuery.isSuccess || !versionQuery.data) {
         return null
       }
 
-      return { locale: regionLocaleQuery.data.locale, version: versionQuery.data }
+      return { language: currentLanguage(), version: versionQuery.data }
     },
     {
       equals(previous, next) {
-        return previous?.version === next?.version && previous?.locale === next?.locale
+        return previous?.version === next?.version && previous?.language === next?.language
       },
     },
   )
@@ -36,6 +32,7 @@ export function useDdragonPrefetch() {
       return
     }
 
-    prefetchDdragonData(queryClient, target.version, target.locale)
+    prefetchDdragonData(queryClient, target.version, target.language)
+    prefetchLocalizedGameData(queryClient, target.version, target.language)
   })
 }

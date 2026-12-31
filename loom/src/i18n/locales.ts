@@ -8,6 +8,7 @@ export const SUPPORTED_LANGUAGES = ['en', 'es'] as const
 export type LanguageCode = (typeof SUPPORTED_LANGUAGES)[number]
 
 export interface LanguageMetadata {
+  readonly cdragonLocale: string
   readonly code: LanguageCode
   readonly ddragonLocale: string
   readonly direction: 'ltr' | 'rtl'
@@ -18,6 +19,7 @@ export interface LanguageMetadata {
 
 export const LANGUAGE_METADATA: Readonly<Record<LanguageCode, LanguageMetadata>> = {
   en: {
+    cdragonLocale: 'default',
     code: 'en',
     ddragonLocale: 'en_US',
     direction: 'ltr',
@@ -28,6 +30,7 @@ export const LANGUAGE_METADATA: Readonly<Record<LanguageCode, LanguageMetadata>>
     settingsOrder: 1,
   },
   es: {
+    cdragonLocale: 'es_mx',
     code: 'es',
     ddragonLocale: 'es_MX',
     direction: 'ltr',
@@ -124,4 +127,28 @@ export function resolveDdragonLocale(language: string): string {
   }
 
   return language
+}
+
+export function resolveCdragonLocale(language: string): string {
+  if (typeof language !== 'string' || language.trim().length === 0) {
+    return LANGUAGE_METADATA[DEFAULT_LANGUAGE].cdragonLocale
+  }
+
+  const matched = matchSupportedLanguage(language)
+
+  if (matched) {
+    return LANGUAGE_METADATA[matched].cdragonLocale
+  }
+
+  const normalized = language.trim().replaceAll('-', '_').toLowerCase()
+
+  if (normalized === 'default' || normalized === 'en_us') {
+    return 'default'
+  }
+
+  if (/^[a-z]{2,3}_[a-z]{2}$/u.test(normalized)) {
+    return normalized
+  }
+
+  return LANGUAGE_METADATA[DEFAULT_LANGUAGE].cdragonLocale
 }

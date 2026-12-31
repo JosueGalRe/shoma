@@ -5,6 +5,7 @@ import { ScrollArea } from '@shoma/ui/scroll-area'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
+import { localizePerks, useLocalizedPerks } from '@/core/http/cdragon'
 import { communityDragonGameDataUrl } from '@/core/http/ddragon'
 import { EMOTE_WHEEL_SLOTS, EMPTY_EMOTE_ID } from '@/core/lcu/parsers/cosmetics'
 import { findSkinOf } from '@/core/lcu/parsers/skins'
@@ -58,6 +59,7 @@ export function PicksPanel(props: PicksPanelProps) {
   const perksQuery = useQuery(() => {
     return createLcuQueryOptions(perksDescriptor, transport())
   })
+  const localizedPerksQuery = useLocalizedPerks()
   // The whole catalog is too much for one image: only if the emotes' section already asked for it
   const emoteCatalogQuery = useQuery(() => {
     return {
@@ -113,7 +115,8 @@ export function PicksPanel(props: PicksPanelProps) {
   const keystone = createMemo(() => {
     const pages = readQueryData(pagesQuery) ?? []
     const currentPage = readQueryData(currentPageQuery)
-    const perks = readQueryData(perksQuery)
+    const rawPerks = readQueryData(perksQuery)
+    const perks = rawPerks ? localizePerks(rawPerks, readQueryData(localizedPerksQuery)) : undefined
     const page = pages.find((each) => {
       return each.id === currentPage?.id
     })
