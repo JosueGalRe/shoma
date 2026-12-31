@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] — 2026-12-31
+
+- macOS 14 or later is required. If you use macOS 13 or earlier, stay on Conduit 0.3.0.
+
+### Fixed
+
+- fix(conduit): include conduit packaging scripts and workflows in release changelog filter (7d2fa09)
+- fix(conduit): read tray quit labels from Fluent catalogs in Windows packaging test (b18daa4)
+
 ## [0.4.1] — 2026-12-31
 
 - macOS 14 or later is required. If you use macOS 13 or earlier, stay on Conduit 0.3.0.
