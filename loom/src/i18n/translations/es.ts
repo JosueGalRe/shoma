@@ -606,7 +606,18 @@ const es = {
     title: 'Runas',
   },
   settings: {
+    automaticLanguage: 'Automático ({{language}})',
+    clientLanguageMismatch: {
+      dontShowAgain: 'No volver a mostrar',
+      switch: 'Cambiar',
+      title: 'Tu cliente de LoL está en {{language}}',
+    },
     language: 'Idioma',
+    languagePriority: {
+      browserFirst: 'Navegador primero',
+      clientFirst: 'Cliente de LoL primero',
+      title: 'Prioridad automática',
+    },
     languages: {
       en: 'Inglés',
       es: 'Español',

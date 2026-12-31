@@ -8,10 +8,16 @@ export interface ToastData {
   image?: string
 }
 
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
 export interface ToastOptions extends ToastData {
-  action?: { label: string; onClick: () => void }
+  action?: ToastAction
   // Adding again with the same id updates that toast in place
   id?: string
+  secondaryAction?: ToastAction
   timeout?: number
   title: string
   type: ToastType

@@ -1,4 +1,4 @@
-import { isSupportedLanguage } from '@/i18n/locales'
+import { isSupportedLanguage, type LanguagePriority } from '@/i18n/locales'
 import { isRecord } from '@/lib/type-guards'
 
 import { createPersistedStore } from './create-persisted-store'
@@ -9,13 +9,19 @@ export type SettingsTheme = 'light' | 'dark' | 'system'
 
 // The friend list's options live in the client (/lol-chat/v1/settings), not here
 export interface SettingsStoreState {
-  // Picked in Settings; null follows the browser's
+  // Picked manually in Settings; null uses automatic resolution according to `languagePriority`.
   language: LanguageCode | null
+  // Automatic resolution order when `language` is null: League client first (default) or browser first.
+  languagePriority: LanguagePriority
+  // Persisted "Don't show again" opt-out for the discreet client-language mismatch toast.
+  suppressClientLanguagePrompt: boolean
   theme: SettingsTheme
 }
 
 export interface SettingsStoreActions {
-  setLanguage: (language: LanguageCode) => void
+  setLanguage: (language: LanguageCode | null) => void
+  setLanguagePriority: (priority: LanguagePriority) => void
+  setSuppressClientLanguagePrompt: (suppress: boolean) => void
   setTheme: (theme: SettingsTheme) => void
 }
 
@@ -23,7 +29,13 @@ export type SettingsStore = SettingsStoreState & SettingsStoreActions
 
 export const initialSettingsStoreState: SettingsStoreState = {
   language: null,
+  languagePriority: 'client-first',
+  suppressClientLanguagePrompt: false,
   theme: 'system',
+}
+
+function isLanguagePriority(value: unknown): value is LanguagePriority {
+  return value === 'client-first' || value === 'browser-first'
 }
 
 function migrateSettingsStore(persistedState: unknown): Partial<SettingsStoreState> {
@@ -31,6 +43,13 @@ function migrateSettingsStore(persistedState: unknown): Partial<SettingsStoreSta
 
   return {
     language: isSupportedLanguage(state?.language) ? state.language : null,
+    languagePriority: isLanguagePriority(state?.languagePriority)
+      ? state.languagePriority
+      : initialSettingsStoreState.languagePriority,
+    suppressClientLanguagePrompt:
+      typeof state?.suppressClientLanguagePrompt === 'boolean'
+        ? state.suppressClientLanguagePrompt
+        : initialSettingsStoreState.suppressClientLanguagePrompt,
     theme:
       state?.theme === 'light' || state?.theme === 'dark' || state?.theme === 'system'
         ? state.theme
@@ -45,6 +64,12 @@ export const useSettingsStore = createPersistedStore<SettingsStore>(
       setLanguage(language) {
         set({ language })
       },
+      setLanguagePriority(languagePriority) {
+        set({ languagePriority })
+      },
+      setSuppressClientLanguagePrompt(suppressClientLanguagePrompt) {
+        set({ suppressClientLanguagePrompt })
+      },
       setTheme(theme) {
         set({ theme })
       },
@@ -56,10 +81,12 @@ export const useSettingsStore = createPersistedStore<SettingsStore>(
     partialize: (state) => {
       return {
         language: state.language,
+        languagePriority: state.languagePriority,
+        suppressClientLanguagePrompt: state.suppressClientLanguagePrompt,
         theme: state.theme,
       }
     },
     storage: 'localStorage',
-    version: 2,
+    version: 3,
   },
 )

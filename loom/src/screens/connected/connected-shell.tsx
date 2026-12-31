@@ -17,6 +17,7 @@ import { HonorNotifications } from '@/features/honor/components/honor-notificati
 import { ReceivedInvites } from '@/features/invites/components/received-invites'
 import { KickedModal } from '@/features/lobby/components/kicked-modal'
 import { ReadyCheckOverlay } from '@/features/ready-check/components/ready-check-overlay'
+import { ClientLanguageSync } from '@/features/settings/client-language-sync'
 import { SocialScreen } from '@/features/social/components/social-screen'
 import { useSocialDocked } from '@/features/social/hooks/use-social-docked'
 import { useTranslation } from '@/i18n'
@@ -95,6 +96,8 @@ export function ConnectedShell(props: ConnectedShellProps) {
         <TurnNotifications />
 
         <HonorNotifications />
+
+        <ClientLanguageSync />
 
         <ConnectionLostModal />
       </ToastProvider>

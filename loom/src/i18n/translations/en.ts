@@ -609,7 +609,18 @@ const en = {
     title: 'Runes',
   },
   settings: {
+    automaticLanguage: 'Automatic ({{language}})',
+    clientLanguageMismatch: {
+      dontShowAgain: "Don't show again",
+      switch: 'Switch',
+      title: 'Your League client is in {{language}}',
+    },
     language: 'Language',
+    languagePriority: {
+      browserFirst: 'Browser first',
+      clientFirst: 'League client first',
+      title: 'Automatic priority',
+    },
     languages: {
       en: 'English',
       es: 'Spanish',

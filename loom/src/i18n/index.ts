@@ -5,10 +5,13 @@ export {
   isSupportedLanguage,
   LANGUAGE_METADATA,
   matchSupportedLanguage,
+  resolveBrowserLanguage,
   resolveCdragonLocale,
   resolveDdragonLocale,
+  resolveEffectiveLanguage,
   resolveLanguage,
   SETTINGS_LANGUAGES,
   SUPPORTED_LANGUAGES,
 } from './locales'
+export type { LanguagePriority } from './locales'
 export { currentLanguage, t, useTranslation } from './use-translation'

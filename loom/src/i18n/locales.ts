@@ -91,9 +91,11 @@ export function matchSupportedLanguage(tag: unknown): LanguageCode | null {
   )
 }
 
-export function resolveLanguage(): LanguageCode {
+export type LanguagePriority = 'browser-first' | 'client-first'
+
+export function resolveBrowserLanguage(): LanguageCode | null {
   if (typeof navigator === 'undefined' || !navigator) {
-    return DEFAULT_LANGUAGE
+    return null
   }
 
   const preferences: readonly unknown[] =
@@ -107,7 +109,30 @@ export function resolveLanguage(): LanguageCode {
     }
   }
 
-  return DEFAULT_LANGUAGE
+  return null
+}
+
+export function resolveLanguage(): LanguageCode {
+  return resolveBrowserLanguage() ?? DEFAULT_LANGUAGE
+}
+
+export function resolveEffectiveLanguage(options: {
+  readonly browserLanguage?: LanguageCode | null
+  readonly clientLanguage: LanguageCode | null
+  readonly manualLanguage: LanguageCode | null
+  readonly priority: LanguagePriority
+}): LanguageCode {
+  if (options.manualLanguage) {
+    return options.manualLanguage
+  }
+
+  const browser = options.browserLanguage === undefined ? resolveBrowserLanguage() : options.browserLanguage
+
+  if (options.priority === 'browser-first') {
+    return browser ?? options.clientLanguage ?? DEFAULT_LANGUAGE
+  }
+
+  return options.clientLanguage ?? browser ?? DEFAULT_LANGUAGE
 }
 
 export function resolveDdragonLocale(language: string): string {

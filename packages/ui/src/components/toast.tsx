@@ -59,6 +59,12 @@ function ToastItem(props: ToastItemProps) {
     return timeout && timeout > 0 ? timeout : undefined
   }
 
+  const hasStackedActions = () => {
+    const current = props.options()
+
+    return current.buttons === undefined && current.secondaryAction !== undefined
+  }
+
   onCleanup(() => {
     props.onUnmount()
   })
@@ -89,49 +95,97 @@ function ToastItem(props: ToastItemProps) {
           event.preventDefault()
         }
       }}
-      {...attrs(styles.toast, bars[props.options().type], props.hiddenOnExit && styles.hideOnClose)}
+      {...attrs(
+        styles.toast,
+        hasStackedActions() && styles.toastStacked,
+        bars[props.options().type],
+        props.hiddenOnExit && styles.hideOnClose,
+      )}
     >
-      <Show
-        when={props.options().image}
-        fallback={<Icon name={props.options().type === 'success' ? 'success' : 'error'} style={icons[props.options().type]} />}
-      >
-        {(image) => {
-          return <FadeImage src={image()} style={styles.image} />
-        }}
-      </Show>
+      <div {...attrs(styles.headerRow)}>
+        <Show
+          when={props.options().image}
+          fallback={
+            <Icon name={props.options().type === 'success' ? 'success' : 'error'} style={icons[props.options().type]} />
+          }
+        >
+          {(image) => {
+            return <FadeImage src={image()} style={styles.image} />
+          }}
+        </Show>
 
-      <Toast.Title {...attrs(text.marcellus13, styles.title)}>{props.options().title}</Toast.Title>
+        <Toast.Title {...attrs(text.marcellus13, styles.title)}>{props.options().title}</Toast.Title>
 
-      <Show
-        when={props.options().buttons}
-        fallback={
-          <>
-            <Show when={props.options().action}>
-              {(action) => {
-                return (
-                  <Button
-                    size="medium"
-                    variant="tertiary"
-                    onClick={() => {
-                      action().onClick()
-                      Toast.toaster.dismiss(props.toastId)
-                    }}
-                  >
-                    {action().label}
-                  </Button>
-                )
-              }}
-            </Show>
+        <Show
+          when={props.options().buttons}
+          fallback={
+            <>
+              <Show when={!hasStackedActions() && props.options().action}>
+                {(action) => {
+                  return (
+                    <Button
+                      size="medium"
+                      variant="tertiary"
+                      onClick={() => {
+                        action().onClick()
+                        Toast.toaster.dismiss(props.toastId)
+                      }}
+                    >
+                      {action().label}
+                    </Button>
+                  )
+                }}
+              </Show>
 
-            <Toast.CloseButton aria-label={props.closeLabel} as={IconButton} size="small">
-              <Icon name="close" />
-            </Toast.CloseButton>
-          </>
-        }
-      >
-        {(buttons) => {
-          return <div {...attrs(styles.buttons)}>{buttons()()}</div>
-        }}
+              <Toast.CloseButton aria-label={props.closeLabel} as={IconButton} size="small">
+                <Icon name="close" />
+              </Toast.CloseButton>
+            </>
+          }
+        >
+          {(buttons) => {
+            return <div {...attrs(styles.buttons)}>{buttons()()}</div>
+          }}
+        </Show>
+      </div>
+
+      <Show when={hasStackedActions()}>
+        <div {...attrs(styles.actionsRow)}>
+          <Show when={props.options().action}>
+            {(action) => {
+              return (
+                <Button
+                  size="medium"
+                  variant="tertiary"
+                  onClick={() => {
+                    action().onClick()
+                    Toast.toaster.dismiss(props.toastId)
+                  }}
+                >
+                  {action().label}
+                </Button>
+              )
+            }}
+          </Show>
+
+          <Show when={props.options().secondaryAction}>
+            {(action) => {
+              return (
+                <Button
+                  size="medium"
+                  style={styles.secondaryAction}
+                  variant="tertiary"
+                  onClick={() => {
+                    action().onClick()
+                    Toast.toaster.dismiss(props.toastId)
+                  }}
+                >
+                  {action().label}
+                </Button>
+              )
+            }}
+          </Show>
+        </div>
       </Show>
     </Toast>
   )
@@ -256,9 +310,22 @@ export function ToastProvider(props: ToastProviderProps) {
 }
 
 const styles = create({
+  actionsRow: {
+    alignItems: 'center',
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingInlineStart: 38,
+  },
   buttons: {
     display: 'flex',
     flexShrink: 0,
+  },
+  headerRow: {
+    alignItems: 'center',
+    display: 'flex',
+    gap: 14,
+    width: '100%',
   },
   hideOnClose: {
     display: { ':is([data-closed])': 'none', default: 'flex' },
@@ -269,6 +336,9 @@ const styles = create({
     height: 24,
     objectFit: 'contain',
     width: 24,
+  },
+  secondaryAction: {
+    color: { ':hover': color.text, default: color.textSecondary },
   },
   title: {
     color: color.text,
@@ -291,7 +361,9 @@ const styles = create({
     boxShadow: '0 12px 32px rgb(0 0 0 / 45%)',
     boxSizing: 'border-box',
     display: 'flex',
-    gap: 14,
+    flexDirection: 'column',
+    gap: 10,
+    justifyContent: 'center',
     minHeight: 54,
     opacity: { ':is([data-closed])': 0, default: 1 },
     paddingBlock: 10,
@@ -307,6 +379,9 @@ const styles = create({
     transitionProperty: 'opacity, transform',
     transitionTimingFunction: 'ease-out',
     width: '100%',
+  },
+  toastStacked: {
+    alignItems: 'stretch',
   },
   viewport: {
     // The sheet's footer already takes in the safe area

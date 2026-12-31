@@ -1,38 +1,63 @@
-import { For } from '@solidjs/web'
-import { createSignal, onSettled } from 'solid-js'
+import { For, Show } from '@solidjs/web'
+import { createMemo, createSignal } from 'solid-js'
 
 import { Collapsible } from '@kobalte/core/collapsible'
 import { BottomSheet } from '@shoma/ui/bottom-sheet'
 import { Checkbox } from '@shoma/ui/checkbox'
 import { Icon } from '@shoma/ui/icon'
+import { Radio, RadioGroup } from '@shoma/ui/radio-group'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create, keyframes } from '@stylexjs/stylex'
 
+import { createLcuQueryOptions, regionLocaleDescriptor } from '@/core/lcu/queries'
+import { useQuery } from '@/core/query'
+import { readQueryData } from '@/core/query-utils'
+import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useSettingsStore } from '@/core/state/settings-store'
-import { SETTINGS_LANGUAGES, useTranslation } from '@/i18n'
+import {
+  currentLanguage,
+  type LanguagePriority,
+  matchSupportedLanguage,
+  resolveEffectiveLanguage,
+  SETTINGS_LANGUAGES,
+  useTranslation,
+} from '@/i18n'
 
 import type { SettingsSheetProps } from './lobby-screen-types'
 
 // Figma "Settings" (458:39801): a full-height sheet from the dashboard's gear, with the app's language under a section
-// That folds as the lobby's invite folders do. Picking one keeps it over the browser's from then on
+// That folds as the lobby's invite folders do. Automatic follows the configured priority (League client or browser),
+// While picking a specific language keeps it over automatic detection.
 export function SettingsSheet(props: SettingsSheetProps) {
   const { i18n, t } = useTranslation()
   const settings = useSettingsStore()
+  const transport = useSharedLCUTransport()
   const [isLanguageOpen, setIsLanguageOpen] = createSignal(true)
-  const [resolvedLanguage, setResolvedLanguage] = createSignal(i18n.resolvedLanguage ?? i18n.language)
 
-  onSettled(() => {
-    function handleLanguageChanged() {
-      setResolvedLanguage(i18n.resolvedLanguage ?? i18n.language)
-    }
-
-    i18n.on('languageChanged', handleLanguageChanged)
-
-    return () => {
-      i18n.off('languageChanged', handleLanguageChanged)
-    }
+  const regionLocaleQuery = useQuery(() => {
+    return createLcuQueryOptions(regionLocaleDescriptor, transport())
   })
+
+  const clientLanguage = createMemo(() => {
+    const regionLocale = readQueryData(regionLocaleQuery)
+
+    if (!regionLocale) {
+      return null
+    }
+
+    return matchSupportedLanguage(regionLocale.locale) ?? matchSupportedLanguage(regionLocale.webLanguage)
+  })
+
+  function applyAutomaticLanguage(priority: LanguagePriority): void {
+    const effective = resolveEffectiveLanguage({
+      clientLanguage: clientLanguage(),
+      manualLanguage: null,
+      priority,
+    })
+
+    void i18n.changeLanguage(effective)
+  }
 
   return (
     <BottomSheet
@@ -52,15 +77,51 @@ export function SettingsSheet(props: SettingsSheetProps) {
 
         <Collapsible.Content {...attrs(styles.panel)}>
           <div {...attrs(styles.options)}>
+            <Checkbox
+              checked={settings.language === null}
+              label={t('settings.automaticLanguage', {
+                language: t(`settings.languages.${currentLanguage()}`),
+              })}
+              style={[text.heading3Medium, styles.option]}
+              onCheckedChange={(checked) => {
+                if (checked) {
+                  settings.setLanguage(null)
+                  applyAutomaticLanguage(settings.languagePriority)
+                }
+              }}
+            />
+
+            <Show when={settings.language === null}>
+              <div {...attrs(styles.priorityBox)}>
+                <p {...attrs(text.body4Medium, styles.priorityLabel)}>{t('settings.languagePriority.title')}</p>
+
+                <RadioGroup
+                  aria-label={t('settings.languagePriority.title')}
+                  style={styles.priorityChoices}
+                  value={settings.languagePriority}
+                  onValueChange={(value) => {
+                    if (value === 'client-first' || value === 'browser-first') {
+                      settings.setLanguagePriority(value)
+                      applyAutomaticLanguage(value)
+                    }
+                  }}
+                >
+                  <Radio label={t('settings.languagePriority.clientFirst')} value="client-first" />
+
+                  <Radio label={t('settings.languagePriority.browserFirst')} value="browser-first" />
+                </RadioGroup>
+              </div>
+            </Show>
+
             <For each={SETTINGS_LANGUAGES}>
               {(language) => {
                 return (
                   <Checkbox
-                    checked={resolvedLanguage() === language}
+                    checked={settings.language === language}
                     label={t(`settings.languages.${language}`)}
                     style={[text.heading3Medium, styles.option]}
                     onCheckedChange={(checked) => {
-                      // The current one stays checked: there's always a language
+                      // The current one stays checked: there's always an active language mode
                       if (checked) {
                         settings.setLanguage(language)
                         void i18n.changeLanguage(language)
@@ -111,6 +172,25 @@ const styles = create({
     animationName: { ':is([data-closed])': slideUp, ':is([data-expanded])': slideDown, default: 'none' },
     animationTimingFunction: 'ease-out',
     overflow: 'hidden',
+  },
+  priorityBox: {
+    borderInlineStartColor: color.border,
+    borderInlineStartStyle: 'solid',
+    borderInlineStartWidth: 2,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 10,
+    marginInlineStart: 10,
+    paddingInlineStart: 16,
+  },
+  priorityChoices: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 10,
+  },
+  priorityLabel: {
+    color: color.textSecondary,
+    margin: 0,
   },
   // The sheet's body pads 10, the Figma 16
   section: {

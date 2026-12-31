@@ -1,0 +1,265 @@
+import { render } from '@solidjs/web'
+import { flush } from 'solid-js'
+
+import { LcuPaths } from '@shoma/protocol-contract'
+import { ToastProvider } from '@shoma/ui/toast'
+import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+
+import { gameflowPhaseDescriptor } from '@/core/lcu/queries'
+import { initialSettingsStoreState, useSettingsStore } from '@/core/state/settings-store'
+import { ClientLanguageSync } from '@/features/settings/client-language-sync'
+import { i18n, resolveEffectiveLanguage } from '@/i18n'
+import { SettingsSheet } from '@/screens/lobby/components/settings-sheet'
+import { createMockLcuTransport, type MockLcuTransport } from '@/testing/lcu-mock'
+
+let transport: MockLcuTransport
+
+vi.mock('@/core/relay/use-relay-state', () => {
+  return {
+    useSharedLCUTransport: () => {
+      return () => {
+        return transport
+      }
+    },
+  }
+})
+
+async function settle(ms = 30): Promise<void> {
+  flush()
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+  flush()
+}
+
+function resetSettings() {
+  useSettingsStore.setState({ ...initialSettingsStoreState })
+}
+
+describe('resolveEffectiveLanguage priority order', () => {
+  test('respects manual choice first, then priority between client and browser, then English fallback', () => {
+    expect(
+      resolveEffectiveLanguage({
+        browserLanguage: 'es',
+        clientLanguage: 'es',
+        manualLanguage: 'en',
+        priority: 'client-first',
+      }),
+    ).toBe('en')
+
+    expect(
+      resolveEffectiveLanguage({
+        browserLanguage: 'en',
+        clientLanguage: 'es',
+        manualLanguage: null,
+        priority: 'client-first',
+      }),
+    ).toBe('es')
+
+    expect(
+      resolveEffectiveLanguage({
+        browserLanguage: 'en',
+        clientLanguage: 'es',
+        manualLanguage: null,
+        priority: 'browser-first',
+      }),
+    ).toBe('en')
+
+    // Unsupported browser falls back to client even in browser-first mode
+    expect(
+      resolveEffectiveLanguage({
+        browserLanguage: null,
+        clientLanguage: 'es',
+        manualLanguage: null,
+        priority: 'browser-first',
+      }),
+    ).toBe('es')
+
+    expect(
+      resolveEffectiveLanguage({
+        browserLanguage: null,
+        clientLanguage: null,
+        manualLanguage: null,
+        priority: 'client-first',
+      }),
+    ).toBe('en')
+  })
+})
+
+describe('ClientLanguageSync', () => {
+  beforeEach(async () => {
+    resetSettings()
+    await i18n.changeLanguage('en')
+    vi.stubGlobal('navigator', { language: 'en-US', languages: ['en-US'] })
+  })
+
+  afterEach(async () => {
+    resetSettings()
+    await i18n.changeLanguage('en')
+    vi.unstubAllGlobals()
+  })
+
+  test('automatically adopts the League client language in default Automatic (client-first) mode without a toast', async () => {
+    transport = createMockLcuTransport({
+      [LcuPaths.gameflow.phase]: 'Lobby',
+      '/riotclient/region-locale': { locale: 'es_MX', region: 'LA1', webLanguage: 'es', webRegion: 'lan' },
+    })
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const root = document.createElement('div')
+
+    document.body.append(root)
+
+    const dispose = render(() => {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider closeLabel="Close">
+            <ClientLanguageSync />
+          </ToastProvider>
+        </QueryClientProvider>
+      )
+    }, root)
+
+    try {
+      await settle(60)
+      expect(i18n.resolvedLanguage).toBe('es')
+      expect(document.body.textContent).not.toContain('Tu cliente de LoL')
+      expect(document.body.textContent).not.toContain('Your League client')
+    } finally {
+      dispose()
+      root.remove()
+      queryClient.clear()
+    }
+  })
+
+  test('shows a discreet mismatch toast when manual language differs, and persists "Don\'t show again"', async () => {
+    useSettingsStore.getState().setLanguage('en')
+    transport = createMockLcuTransport({
+      [LcuPaths.gameflow.phase]: 'Lobby',
+      '/riotclient/region-locale': { locale: 'es_MX', region: 'LA1', webLanguage: 'es', webRegion: 'lan' },
+    })
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const root = document.createElement('div')
+
+    document.body.append(root)
+
+    const dispose = render(() => {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider closeLabel="Close">
+            <ClientLanguageSync />
+          </ToastProvider>
+        </QueryClientProvider>
+      )
+    }, root)
+
+    try {
+      await settle(60)
+      expect(i18n.resolvedLanguage).toBe('en')
+      expect(document.body.textContent).toContain('Your League client is in Spanish')
+
+      const dontShowButton = [...document.body.querySelectorAll('button')].find((button) => {
+        return button.textContent?.includes("Don't show again")
+      })
+
+      expect(dontShowButton).toBeDefined()
+      dontShowButton?.click()
+      await settle(40)
+      expect(useSettingsStore.getState().suppressClientLanguagePrompt).toBe(true)
+    } finally {
+      dispose()
+      root.remove()
+      queryClient.clear()
+    }
+  })
+
+  test('switches language from the mismatch toast action and hides the toast during ChampSelect', async () => {
+    useSettingsStore.getState().setLanguage('en')
+    transport = createMockLcuTransport({
+      [LcuPaths.gameflow.phase]: 'ChampSelect',
+      '/riotclient/region-locale': { locale: 'es_MX', region: 'LA1', webLanguage: 'es', webRegion: 'lan' },
+    })
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const root = document.createElement('div')
+
+    document.body.append(root)
+
+    const dispose = render(() => {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider closeLabel="Close">
+            <ClientLanguageSync />
+          </ToastProvider>
+        </QueryClientProvider>
+      )
+    }, root)
+
+    try {
+      await settle(60)
+      // Must stay silent during ChampSelect
+      expect(document.body.textContent).not.toContain('Your League client is in Spanish')
+
+      // Transition to Lobby -> toast now appears
+      queryClient.setQueryData(gameflowPhaseDescriptor.queryKey, 'Lobby')
+      await settle(60)
+      expect(document.body.textContent).toContain('Your League client is in Spanish')
+
+      const switchButton = [...document.body.querySelectorAll('button')].find((button) => {
+        return button.textContent?.trim() === 'Switch'
+      })
+
+      expect(switchButton).toBeDefined()
+      switchButton?.click()
+      await settle(60)
+      expect(i18n.resolvedLanguage).toBe('es')
+      expect(useSettingsStore.getState().language).toBe('es')
+    } finally {
+      dispose()
+      root.remove()
+      queryClient.clear()
+    }
+  })
+
+  test('SettingsSheet exposes Automatic mode with priority options and fixed language overrides', async () => {
+    transport = createMockLcuTransport({
+      '/riotclient/region-locale': { locale: 'es_MX', region: 'LA1', webLanguage: 'es', webRegion: 'lan' },
+    })
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const root = document.createElement('div')
+
+    document.body.append(root)
+
+    const dispose = render(() => {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <SettingsSheet open onOpenChange={() => {}} />
+        </QueryClientProvider>
+      )
+    }, root)
+
+    try {
+      await settle(60)
+      expect(document.body.textContent).toContain('Automatic (English)')
+      expect(document.body.textContent).toContain('League client first')
+      expect(document.body.textContent).toContain('Browser first')
+
+      const browserFirstRadio = [...document.body.querySelectorAll('input[type="radio"]')].find((input) => {
+        return input.getAttribute('value') === 'browser-first'
+      })
+
+      expect(browserFirstRadio).toBeDefined()
+      browserFirstRadio?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await settle(40)
+      expect(useSettingsStore.getState().languagePriority).toBe('browser-first')
+    } finally {
+      dispose()
+      root.remove()
+      queryClient.clear()
+    }
+  })
+})
