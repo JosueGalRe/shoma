@@ -211,8 +211,8 @@ catalogs:
       specifier: ^1.5.0
       version: 1.5.0
     effect:
-      specifier: ^4.2.2
-      version: 4.2.2
+      specifier: ^4.2.3
+      version: 4.2.3
     eslint-plugin-solid:
       specifier: ^0.20.1
       version: 0.20.1
@@ -252,7 +252,7 @@ importers:
         version: 1.5.0
       effect:
         specifier: 'catalog:'
-        version: 4.2.2
+        version: 4.2.3
       effect-solutions:
         specifier: ^0.5.3
         version: 0.5.3
@@ -327,7 +327,7 @@ importers:
         version: link:../packages/protocol-contract
       effect:
         specifier: 'catalog:'
-        version: 4.2.2
+        version: 4.2.3
       elysia:
         specifier: 2.0.0-rc.13
         version: 2.0.0-rc.13(@types/bun@1.5.0)(exact-mirror@1.2.8(typebox@1.4.5))(openapi-types@12.1.3)(typebox@1.4.5)(typescript@6.0.3)
@@ -455,7 +455,7 @@ importers:
         version: 16.21.1
       effect:
         specifier: 'catalog:'
-        version: 4.2.2
+        version: 4.2.3
     devDependencies:
       tsrs:
         specifier: 'catalog:'
@@ -2615,8 +2615,8 @@ packages:
   effect@4.0.0-beta.59:
     resolution: {integrity: sha512-xyUDLeHSe8d6lWGOvR6Fgn2HL6gYeTZ/S4Jzk9uc4ZUxMPPsNZlNXrvk0C7/utQFzeX7uAWcVnG2BjbA0SRoAA==}
 
-  effect@4.2.2:
-    resolution: {integrity: sha512-iYBilUlMJY+NaRfUTB9XmljxG4Dm/q7NDTo6CP5qocYvB91+3XzcFtJnVxKHqU09HZ509TxPtQegXad6Uqnrpg==}
+  effect@4.2.3:
+    resolution: {integrity: sha512-2PnV/2Esh4NoB315HaDO9XCQDoSOkIXjfcUXbdLfM+or8GG0qfKZD34Kk15t10nbotUvYfj1dbz2RgvWFs/XiA==}
 
   ejs@3.1.10:
     resolution: {integrity: sha512-UeJmFfOrAQS8OJWPZ4qtgHyWExa088/MtK5UEyoJGFH67cDEXkZSviOiKRCZ4Xij0zxI3JECgYs3oKx+AizQBA==}
@@ -6190,7 +6190,7 @@ snapshots:
       uuid: 13.0.2
       yaml: 2.9.1
 
-  effect@4.2.2: {}
+  effect@4.2.3: {}
 
   ejs@3.1.10:
     dependencies:
