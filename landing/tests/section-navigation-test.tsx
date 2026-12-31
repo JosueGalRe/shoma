@@ -1,14 +1,12 @@
 import { flush } from 'solid-js'
 
-import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { LandingPage } from '../src/landing-page'
+import { renderLandingPage } from './render-localized'
 
 function page() {
-  render(() => {
-    return <LandingPage />
-  })
+  renderLandingPage()
 
   return within(screen.getByRole('banner'))
 }

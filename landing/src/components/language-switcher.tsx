@@ -1,10 +1,11 @@
 import { For } from '@solidjs/web'
+import { useContext } from 'solid-js'
 
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
 import { SUPPORTED_LOCALES } from '../i18n/i18n-types'
-import { setLocale, useLocale } from '../i18n/locale'
+import { LocaleContext } from '../i18n/locale'
 import { landingActions } from '../landing-styles'
 
 interface LanguageSwitcherProps {
@@ -12,7 +13,7 @@ interface LanguageSwitcherProps {
 }
 
 export function LanguageSwitcher(props: LanguageSwitcherProps) {
-  const locale = useLocale()
+  const { locale, setLocale } = useContext(LocaleContext)
 
   return (
     <div aria-label={props.label} role="group" {...attrs(styles.group)}>

@@ -3,8 +3,9 @@ import { createSignal } from 'solid-js'
 import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { LandingPage } from '../src/landing-page'
 import { viewTransition } from '../src/view-transition'
+
+import { renderLandingPage } from './render-localized'
 
 const root = document.documentElement
 
@@ -117,9 +118,7 @@ it('scopes phone actions, chapter keys and desktop panels to their own previews'
     return { finished: Promise.resolve(), ready: Promise.resolve() }
   })
 
-  render(() => {
-    return <LandingPage />
-  })
+  renderLandingPage()
 
   const walkthrough = within(screen.getByRole('tabpanel'))
 

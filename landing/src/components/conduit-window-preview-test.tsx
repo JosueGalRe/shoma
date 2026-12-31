@@ -1,7 +1,9 @@
 import { flush } from 'solid-js'
 
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { renderLocalized } from '../../tests/render-localized'
 
 import { ConduitWindowPreview } from './conduit-window-preview'
 
@@ -20,7 +22,7 @@ afterEach(() => {
 })
 
 function preview() {
-  return render(() => {
+  return renderLocalized(() => {
     return <ConduitWindowPreview />
   })
 }

@@ -1,12 +1,12 @@
 import { flush } from 'solid-js'
 
-import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { en } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
-import { resolveInitialLocale, setLocale } from '../src/i18n/locale'
-import { LandingPage } from '../src/landing-page'
+
+import { renderLandingPage } from './render-localized'
 
 const storageKey = 'shoma.landing.locale'
 
@@ -23,12 +23,7 @@ afterEach(() => {
   expect(console.error).not.toHaveBeenCalled()
   vi.restoreAllMocks()
   history.replaceState(null, '', '/')
-  setLocale('en')
-  flush()
   localStorage.removeItem(storageKey)
-  document.head.querySelector('meta[name="description"]')?.remove()
-  document.title = ''
-  document.documentElement.lang = 'en'
 })
 
 function shape(value: unknown): unknown {
@@ -53,40 +48,9 @@ it('has matching keys, array lengths and non-empty copy in every dictionary', ()
   expect(shape(es)).toStrictEqual(shape(en))
 })
 
-it.each([
-  { expected: 'es', languages: ['en-US'], saved: 'en', search: '?lang=es' },
-  { expected: 'en', languages: ['es-ES'], saved: 'es', search: '?lang=en' },
-  { expected: 'es', languages: ['en'], saved: 'es', search: '?lang=fr' },
-  { expected: 'en', languages: ['es-MX'], saved: 'en', search: '' },
-  { expected: 'es', languages: ['fr', 'ES-419'], saved: 'invalid', search: '' },
-  { expected: 'es', languages: [], saved: null, search: '' },
-  { expected: 'en', languages: ['esu'], saved: null, search: '' },
-  { expected: 'en', languages: ['fr-CA', 'it'], saved: null, search: '' },
-])('resolves $search, saved $saved and $languages to $expected', ({ expected, languages, saved, search }) => {
-  history.replaceState(null, '', `/${search}`)
-  vi.spyOn(navigator, 'languages', 'get').mockReturnValue(languages)
-  vi.spyOn(navigator, 'language', 'get').mockReturnValue(languages[0] ?? 'es-CR')
-
-  if (saved) {
-    localStorage.setItem(storageKey, saved)
-  }
-
-  expect(resolveInitialLocale()).toBe(expected)
-})
-
 function page() {
-  const description = document.createElement('meta')
-
-  description.name = 'description'
-  document.head.append(description)
-
-  render(() => {
-    return <LandingPage />
-  })
-
+  renderLandingPage()
   flush()
-
-  return description
 }
 
 function press(name: string) {
@@ -94,34 +58,71 @@ function press(name: string) {
   flush()
 }
 
-it('uses browser preferences and still switches when storage is blocked', () => {
-  vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['en-US'])
-  vi.spyOn(navigator, 'language', 'get').mockReturnValue('es-AR')
+it.each([
+  { copy: en, path: '/', saved: 'es' },
+  { copy: es, path: '/es', saved: 'en' },
+  { copy: es, path: '/es/', saved: 'en' },
+  { copy: en, path: '/?lang=fr', saved: 'es' },
+])('uses the route at $path even when preferences differ', ({ path, saved, copy }) => {
+  history.replaceState(null, '', path)
+  localStorage.setItem(storageKey, saved)
+  vi.spyOn(navigator, 'languages', 'get').mockReturnValue([saved])
+  page()
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(copy.hero.title)
+})
 
+it.each([
+  { copy: es, path: '/?lang=es&ref=test#faq', target: '/es/?ref=test#faq' },
+  { copy: en, path: '/es/?lang=en&ref=test#faq', target: '/?ref=test#faq' },
+])('replaces the legacy language link $path once settled', ({ path, target, copy }) => {
+  history.replaceState(null, '', path)
+
+  const { length } = history
+
+  page()
+  expect(location.pathname + location.search + location.hash).toBe(target)
+  expect(history.length).toBe(length)
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(copy.hero.title)
+})
+
+it('follows browser history without pushing another entry', () => {
+  page()
+  press('ES')
+
+  const { length } = history
+
+  for (const [path, copy] of [
+    ['/', en],
+    ['/es/', es],
+  ] as const) {
+    history.replaceState(null, '', path)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    flush()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(copy.hero.title)
+    expect(history.length).toBe(length)
+  }
+})
+
+it('still switches when storage is blocked', () => {
   vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
     throw new DOMException('Blocked', 'SecurityError')
   })
 
-  expect(resolveInitialLocale()).toBe('es')
   page()
   press('ES')
-  expect(document.documentElement.lang).toBe('es')
+  expect(location.pathname).toBe('/es/')
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(es.hero.title)
 })
 
-it('sets initial metadata and switches every section in both directions', () => {
-  const description = page()
-
-  expect(document.title).toBe(en.meta.title)
-  expect(description.content).toBe(en.meta.description)
+it('switches every section in both directions', () => {
+  page()
 
   for (const [locale, copy] of [
     ['es', es],
     ['en', en],
   ] as const) {
     press(locale.toUpperCase())
-    expect(document.documentElement.lang).toBe(locale)
-    expect(document.title).toBe(copy.meta.title)
-    expect(description.content).toBe(copy.meta.description)
+    expect(location.pathname).toBe(locale === 'es' ? '/es/' : '/')
     expect(localStorage.getItem(storageKey)).toBe(locale)
 
     const group = within(screen.getByRole('group', { name: copy.header.language }))
@@ -151,7 +152,8 @@ it('retains the pinned section, open FAQ and query parameters through a language
   fireEvent.click(screen.getByRole('link', { name: en.header.faq }))
   press(en.faq.entries[3].question)
   press('ES')
-  expect(location.search).toBe('?lang=es&ref=test')
+  expect(location.pathname).toBe('/es/')
+  expect(location.search).toBe('?ref=test')
   expect(location.hash).toBe('#faq')
   expect(screen.getByRole('link', { current: 'location', name: es.header.faq })).toBeDefined()
   expect(screen.getByRole('button', { expanded: true, name: es.faq.entries[3].question })).toBeDefined()

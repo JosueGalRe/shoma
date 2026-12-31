@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, onSettled } from 'solid-js'
+import { getRequestEvent, isServer } from '@solidjs/web'
+import { createContext, createMemo, createSignal, onSettled, useContext } from 'solid-js'
 
 import { en } from './en'
 import { es } from './es'
@@ -6,95 +7,71 @@ import { SUPPORTED_LOCALES } from './i18n-types'
 
 import type { LandingMessages, Locale } from './i18n-types'
 
-const storageKey = 'shoma.landing.locale'
+const dictionaries = { en, es } satisfies { [L in Locale]: LandingMessages<L> }
 
-// Keep the initial pair synchronous. Further loaders can return import('./pt').then(...).
-const loaders: { [L in Locale]: () => LandingMessages<L> | Promise<LandingMessages<L>> } = {
-  en: () => {
-    return en
-  },
-  es: () => {
-    return es
-  },
+export const paths = { en: '/', es: '/es/' } as const
+export const LocaleContext = createContext<ReturnType<typeof createLocale>>()
+
+function routeLocale(pathname: string): Locale {
+  return pathname === '/es' || pathname === paths.es ? 'es' : 'en'
 }
 
-function supported(value: string | null) {
-  return SUPPORTED_LOCALES.find((language) => {
-    return language === value
+export function createLocale() {
+  const pathname = isServer ? new URL(getRequestEvent()?.request.url ?? 'https://shoma.lol/').pathname : location.pathname
+  const [locale, updateLocale] = createSignal(routeLocale(pathname))
+  const messages = createMemo<LandingMessages>(() => {
+    return dictionaries[locale()]
   })
-}
 
-export function resolveInitialLocale(): Locale {
-  const override = supported(new URLSearchParams(location.search).get('lang'))
+  function setLocale(language: Locale, replace = false) {
+    const url = new URL(location.href)
 
-  if (override) {
-    return override
-  }
+    url.pathname = paths[language]
+    url.searchParams.delete('lang')
 
-  try {
-    const saved = supported(localStorage.getItem(storageKey))
-
-    if (saved) {
-      return saved
+    if (replace) {
+      history.replaceState(history.state, '', url)
+    } else if (url.href !== location.href) {
+      history.pushState(history.state, '', url)
     }
-  } catch {
-    // Storage can be unavailable in privacy-restricted browsers.
+
+    updateLocale(language)
+
+    try {
+      localStorage.setItem('shoma.landing.locale', language)
+    } catch (error) {
+      // Privacy settings and storage quotas must not block navigation.
+      if (!(error instanceof DOMException)) {
+        throw error
+      }
+    }
   }
 
-  const languages = [...(navigator.languages ?? []), navigator.language]
+  function sync() {
+    const query = new URLSearchParams(location.search).get('lang')
+    const override = SUPPORTED_LOCALES.find((language) => {
+      return language === query
+    })
 
-  return languages.some((tag) => {
-    return /^es(?:-|$)/i.test(tag)
+    if (override) {
+      setLocale(override, true)
+    } else {
+      updateLocale(routeLocale(location.pathname))
+    }
+  }
+
+  onSettled(() => {
+    sync()
+    globalThis.addEventListener('popstate', sync)
+
+    return () => {
+      globalThis.removeEventListener('popstate', sync)
+    }
   })
-    ? 'es'
-    : 'en'
-}
 
-const [locale, updateLocale] = createSignal(resolveInitialLocale())
-
-export function useLocale() {
-  return locale
+  return { locale, messages, setLocale }
 }
 
 export function useMessages() {
-  return createMemo<LandingMessages>(() => {
-    return loaders[locale()]()
-  })
-}
-
-export function setLocale(language: Locale) {
-  updateLocale(language)
-
-  const url = new URL(location.href)
-
-  if (url.searchParams.has('lang')) {
-    url.searchParams.set('lang', language)
-    history.replaceState(history.state, '', url)
-  }
-
-  try {
-    localStorage.setItem(storageKey, language)
-  } catch {
-    // The in-memory selection still applies for this visit.
-  }
-}
-
-export function useDocumentLocale() {
-  const messages = useMessages()
-
-  createEffect(messages, ({ locale: language, meta }) => {
-    onSettled(() => {
-      document.documentElement.lang = language
-      document.title = meta.title
-
-      for (const [key, value] of Object.entries(meta)) {
-        const name = key === 'image' ? 'image:alt' : key
-        const selector = `meta[name="${name}"], meta[property="og:${name}"], meta[name="twitter:${name}"]`
-
-        for (const tag of document.querySelectorAll<HTMLMetaElement>(selector)) {
-          tag.content = value
-        }
-      }
-    })
-  })
+  return useContext(LocaleContext).messages
 }

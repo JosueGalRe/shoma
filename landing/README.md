@@ -10,10 +10,11 @@ SolidJS 2, StyleX and `@shoma/ui`, built with Vite+ and checked with `tsrs`.
 
 - `src/components/` — Page sections and interactive previews. See [DESIGN.md](DESIGN.md) for the responsive layout.
 - `src/landing-data.ts` — Release version, links and sample champions. When updating Conduit, verify both installer filenames against the published release.
-- `src/i18n/` — Page and preview copy. `?lang=en` or `?lang=es` overrides the saved choice (`shoma.landing.locale`), then browser preferences apply. Add locales to `SUPPORTED_LOCALES` and the loader registry; `LandingMessages` checks their keys and tuple lengths against English.
+- `src/document.tsx` — Shared Solid document for prerendering and hydration, including localized social metadata.
+- `src/i18n/` — Page and preview copy. The path selects English (`/`) or Spanish (`/es/`) even if the browser or a saved preference differs. The switcher updates the path and saves `shoma.landing.locale`. After hydration, legacy `?lang=en` and `?lang=es` links switch to the corresponding path while keeping other parameters and the fragment.
 - `tests/` — Vitest component tests using `@solidjs/testing-library`.
 
 ## Development Commands
 
 Run `pnpm run dev:landing` from the repository root and open [localhost:5177](http://localhost:5177).
-From `landing/`, use `pnpm test`, `pnpm lint`, `pnpm typecheck` and `pnpm fmt` to check changes. `pnpm build` writes the production site to `dist/`, and `pnpm deploy` publishes it to Cloudflare Workers Static Assets via `cf` (`cloudflare.config.ts`).
+From `landing/`, use `pnpm test`, `pnpm lint`, `pnpm typecheck` and `pnpm fmt` to check changes. Both `pnpm test` and `pnpm build` prerender the two routes using the generated `dist/server/server.js` handler. `pnpm preview` serves the static site from `dist/client/`. `pnpm deploy` builds and publishes only that directory to Cloudflare Workers Static Assets via `cf` (`cloudflare.config.ts`).

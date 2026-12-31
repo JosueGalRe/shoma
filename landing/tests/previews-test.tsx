@@ -1,9 +1,11 @@
 import { createSignal, flush } from 'solid-js'
 
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { LoomPhonePreview } from '../src/components/loom-phone-preview'
+
+import { renderLocalized } from './render-localized'
 
 import type { PhoneScene } from '../src/components/loom-phone-preview'
 
@@ -21,7 +23,7 @@ afterEach(() => {
 })
 
 function phone(initial: PhoneScene) {
-  return render(() => {
+  return renderLocalized(() => {
     const [scene, setScene] = createSignal<PhoneScene>(initial)
 
     return <LoomPhonePreview scene={scene()} onSceneChange={setScene} />

@@ -5,13 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
-    "build": "tsrs -p tsconfig.build.json --noEmit --fast --pretty false && vp build",
+    "build": "tsrs -p tsconfig.build.json --noEmit --fast --pretty false && pnpm run prerender",
+    "prerender": "vp build && node scripts/prerender.mjs",
     "typecheck": "tsrs -p tsconfig.json --noEmit --fast --pretty false",
     "fmt": "vp fmt --check",
     "lint": "vp lint --max-warnings=0",
     "preview": "vp preview",
-    "deploy": "pnpm run build && cf deploy ./dist",
-    "test": "vitest run"
+    "deploy": "pnpm run build && cf deploy ./dist/client",
+    "test": "pnpm run prerender && vitest run"
   },
   "dependencies": {
     "@shoma/ui": "workspace:*",
