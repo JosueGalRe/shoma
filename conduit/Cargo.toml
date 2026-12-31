@@ -40,10 +40,10 @@ auto-launch = "0.6"
 irelia = { version = "0.11.2", features = ["rest", "ws"] }
 minisign-verify = "0.3"
 notify-rust = "4"
-nsh-core = "0.10.1"
-nsh-engine = { version = "0.10.1", default-features = false }
+nsh-core = "0.11.0"
+nsh-engine = { version = "0.11.0", default-features = false }
 # Only for `nsh-fixtures`
-nsh-testing = { version = "0.10.1", default-features = false, optional = true }
+nsh-testing = { version = "0.11.0", default-features = false, optional = true }
 qrcodegen = "1.8"
 semver = { version = "1", features = ["serde"] }
 tao = { version = "0.38", default-features = false }
@@ -55,14 +55,14 @@ tray-icon = { version = "0.27", default-features = false }
 block2 = "0.6"
 flate2 = "1"
 libc = "0.2"
-nsh-platform-macos = { version = "0.10.1", default-features = false }
+nsh-platform-macos = { version = "0.11.0", default-features = false }
 osakit = { version = "0.3", features = ["full"] }
 plist = "1"
 png = "0.18"
 tar = "0.4"
 
 [target.'cfg(windows)'.dependencies]
-nsh-platform-windows = { version = "0.10.1", default-features = false }
+nsh-platform-windows = { version = "0.11.0", default-features = false }
 windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
