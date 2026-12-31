@@ -30,10 +30,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function mockTransitions() {
+function mockTransitions(defer = false) {
   const start = vi.fn((commit: () => void) => {
     expect(document.documentElement.dataset.vt).toBe('section-crossfade')
-    commit()
+
+    if (!defer) {
+      commit()
+    }
 
     return { finished: Promise.resolve(), ready: Promise.resolve() }
   })
@@ -139,11 +142,21 @@ function tallPage(jumpY = 1880) {
   faq.scrollIntoView = jump
   download.scrollIntoView = jump
 
-  return { disconnect, faq, footer, header, observe, security, sync, walkthrough }
+  function current() {
+    flush()
+
+    return header.queryByRole('link', { current: 'location' })?.textContent
+  }
+
+  return { current, disconnect, faq, footer, header, observe, security, sync, walkthrough }
 }
 
 it('tracks the section under the header on native scroll and disconnects on disposal', () => {
+  const listen = vi.spyOn(globalThis, 'addEventListener')
+  const documentListen = vi.spyOn(document, 'addEventListener')
   const { header, sync, observe, disconnect, security, walkthrough } = tallPage()
+  const disposed = expect.objectContaining({ signal: expect.objectContaining({ aborted: true }) })
+  const events = ['scroll', 'wheel', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'keydown', 'pointerdown', 'popstate']
 
   expect(observe).toHaveBeenCalledWith(walkthrough)
   expect(observe).toHaveBeenCalledWith(security)
@@ -154,27 +167,44 @@ it('tracks the section under the header on native scroll and disconnects on disp
   expect(location.hash).toBe('')
   cleanup()
   expect(disconnect).toHaveBeenCalledOnce()
+  expect(documentListen).toHaveBeenCalledWith('click', expect.any(Function), disposed)
+
+  for (const type of events) {
+    expect(listen).toHaveBeenCalledWith(type, expect.any(Function), disposed)
+  }
 })
 
-it.each(['FAQ', 'Download'])('keeps %s active when Security still crosses the header after a jump', (name) => {
-  const { header, sync } = tallPage()
+it.each(['FAQ', 'Download'])('keeps %s active across scroll clamps and observer updates', (name) => {
+  const jumpY = 1740
+  const { current, faq, header, sync } = tallPage(jumpY)
 
   mockTransitions()
   fireEvent.click(header.getByRole('link', { name }))
-  sync()
-  flush()
+  fireEvent.click(within(faq).getByRole('button', { expanded: true }))
 
-  expect(header.getByRole('link', { current: 'location' }).textContent).toBe(name)
+  for (const y of [jumpY, jumpY + 140, jumpY - 200, 1900]) {
+    vi.stubGlobal('scrollY', y)
+    fireEvent.scroll(window)
+    sync()
+    expect(current()).toBe(name)
+  }
 })
 
-it('keeps Download active even when its jump reaches the end of the page', () => {
-  const { header, sync } = tallPage(1900)
+it('locks tracking before the transition commits and pins again on commit', () => {
+  const { current, header, sync } = tallPage()
+  const start = mockTransitions(true)
 
-  fireEvent.click(header.getByRole('link', { name: 'Download' }))
+  fireEvent.click(header.getByRole('link', { name: 'FAQ' }))
+  vi.stubGlobal('scrollY', 1800)
   sync()
-  flush()
+  expect(current()).toBeUndefined()
+  fireEvent.wheel(window, { deltaY: 1 })
 
-  expect(header.getByRole('link', { current: 'location' }).textContent).toBe('Download')
+  const [[commit]] = start.mock.calls
+
+  commit()
+  sync()
+  expect(current()).toBe('FAQ')
 })
 
 it('skips a second FAQ crossfade while restoring the hash and keyboard focus', () => {
@@ -183,61 +213,103 @@ it('skips a second FAQ crossfade while restoring the hash and keyboard focus', (
   const link = header.getByRole('link', { name: 'FAQ' })
 
   fireEvent.click(link, { detail: 1 })
+  vi.stubGlobal('scrollY', 1680)
+  fireEvent.scroll(window)
   history.replaceState(null, '', '/')
   fireEvent.click(link, { detail: 0 })
 
   expect(start).toHaveBeenCalledOnce()
+  expect(window.scrollY).toBe(1880)
   expect(location.hash).toBe('#faq')
   expect(document.activeElement).toBe(faq)
 })
 
-it('resumes tracking immediately once scrolling exceeds eight pixels from the jump', () => {
-  const { header, sync } = tallPage()
+function pinnedFaq() {
+  const { current, header, faq } = tallPage()
 
   fireEvent.click(header.getByRole('link', { name: 'FAQ' }))
-  vi.stubGlobal('scrollY', 1872)
-  fireEvent.scroll(window)
-  sync()
-  flush()
-  expect(header.getByRole('link', { current: 'location' }).textContent).toBe('FAQ')
 
-  vi.stubGlobal('scrollY', 1871)
-  fireEvent.scroll(window)
-  flush()
-  expect(header.getByRole('link', { current: 'location' }).textContent).toBe('Security')
+  function scroll() {
+    vi.stubGlobal('scrollY', window.scrollY - 1)
+    fireEvent.scroll(window)
+
+    return current()
+  }
+
+  return { current, faq, scroll }
+}
+
+it('ignores tap jitter until a single finger travels more than ten pixels', () => {
+  const { scroll } = pinnedFaq()
+
+  fireEvent.touchStart(window, { touches: [{ clientY: 100 }] })
+  fireEvent.touchMove(window, { touches: [{ clientY: 90 }] })
+  expect(scroll()).toBe('FAQ')
+  fireEvent.touchMove(window, { touches: [{ clientY: 89 }] })
+  expect(scroll()).toBe('Security')
+})
+
+it.each([{ deltaY: 1 }, { deltaX: -1 }])('waits for scrolling after wheel %o', (delta) => {
+  const { current, scroll } = pinnedFaq()
+
+  fireEvent.wheel(window, delta)
+  expect(current()).toBe('FAQ')
+  expect(scroll()).toBe('Security')
+})
+
+it.each(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])('tracks scrolling after %j', (key) => {
+  const { scroll } = pinnedFaq()
+
+  fireEvent.keyDown(document.body, { key })
+  expect(scroll()).toBe('Security')
+})
+
+it('ignores control keys, modified shortcuts and zero-delta wheel events', () => {
+  const { faq, scroll } = pinnedFaq()
+  const input = faq.appendChild(document.createElement('input'))
+
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  fireEvent.keyDown(within(faq).getByRole('button', { expanded: true }), { key: ' ' })
+  fireEvent.keyDown(document.body, { ctrlKey: true, key: 'Home' })
+  fireEvent.wheel(window, { deltaX: 0, deltaY: 0 })
+  expect(scroll()).toBe('FAQ')
+})
+
+it('only releases a mouse press at the scrollbar edge', () => {
+  const { scroll } = pinnedFaq()
+
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(980)
+  fireEvent.pointerDown(document.body, { clientX: 979, pointerType: 'mouse' })
+  fireEvent.pointerDown(document.body, { clientX: 980, pointerType: 'touch' })
+  expect(scroll()).toBe('FAQ')
+  fireEvent.pointerDown(document.body, { clientX: 980, pointerType: 'mouse' })
+  expect(scroll()).toBe('Security')
 })
 
 it('releases the clicked section on history traversal without a scroll', () => {
-  const { header } = tallPage()
+  const { current } = pinnedFaq()
 
-  fireEvent.click(header.getByRole('link', { name: 'FAQ' }))
   window.dispatchEvent(new PopStateEvent('popstate'))
-  flush()
-
-  expect(header.getByRole('link', { current: 'location' }).textContent).toBe('Security')
+  expect(current()).toBe('Security')
 })
 
 it.each([
   { bottom: 2200, height: 4000, reason: 'document end' },
   { bottom: 2108, height: 4100, reason: 'footer' },
 ])('uses the taller viewport within eight pixels of the $reason on manual scroll', ({ bottom, height }) => {
-  const { footer, header } = tallPage()
+  const { current, footer } = tallPage()
 
   vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(height)
   vi.spyOn(footer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, bottom - 200, 980, 200))
   vi.stubGlobal('scrollY', 1892)
   fireEvent.scroll(window)
-  flush()
-
-  expect(header.getByRole('link', { current: 'location' }).textContent).toBe('FAQ')
+  expect(current()).toBe('FAQ')
 })
 
 it('leaves the top unselected even when the entire page fits', () => {
-  const { header, sync } = tallPage()
+  const { current, sync } = tallPage()
 
   vi.stubGlobal('innerHeight', 4000)
   sync()
-  flush()
-
-  expect(header.queryByRole('link', { current: 'location' })).toBeNull()
+  expect(current()).toBeUndefined()
 })

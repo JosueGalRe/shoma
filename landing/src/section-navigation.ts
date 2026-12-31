@@ -3,13 +3,14 @@ import { createSignal, onSettled } from 'solid-js'
 import { viewTransition } from './view-transition'
 
 const sections = ['top', 'how-it-works', 'security', 'download', 'faq'] as const
+const scrollKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 const scrollTolerance = 8
 
 type Section = (typeof sections)[number]
 
 export function useSectionNavigation() {
   const [activeSection, setActiveSection] = createSignal<Exclude<Section, 'top'> | null>(null)
-  let pinnedScrollY: number | undefined
+  let pinned = false
 
   function navigate(event: MouseEvent) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -34,7 +35,14 @@ export function useSectionNavigation() {
     event.preventDefault()
 
     const section = id === 'top' ? null : id
+    const repeat = pinned && activeSection() === section
+
+    // Browser chrome and layout changes can shift the scroll position without user input.
+    pinned = true
+
     const jump = () => {
+      pinned = true
+
       if (location.hash !== link.hash) {
         history.pushState(null, '', link.hash)
       }
@@ -45,9 +53,6 @@ export function useSectionNavigation() {
         target.scrollIntoView({ behavior: 'instant', block: 'start' })
       }
 
-      // Several targets can share the same scroll position on a tall viewport.
-      pinnedScrollY = window.scrollY
-
       if (event.detail === 0) {
         target.tabIndex = -1
         target.focus({ preventScroll: true })
@@ -56,10 +61,41 @@ export function useSectionNavigation() {
       setActiveSection(section)
     }
 
-    if (activeSection() === section && window.scrollY === pinnedScrollY) {
+    if (repeat) {
       jump()
     } else {
       viewTransition('section-crossfade', jump)
+    }
+  }
+
+  function onWheel(event: WheelEvent) {
+    if (pinned && (event.deltaY !== 0 || event.deltaX !== 0)) {
+      pinned = false
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (!pinned || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || !scrollKeys.has(event.key)) {
+      return
+    }
+
+    const { target } = event
+
+    if (
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        target.matches('input, textarea, select') ||
+        (event.key === ' ' && target.matches('button, a')))
+    ) {
+      return
+    }
+
+    pinned = false
+  }
+
+  function onPointerDown(event: PointerEvent) {
+    if (pinned && event.pointerType === 'mouse' && event.clientX >= document.documentElement.clientWidth) {
+      pinned = false
     }
   }
 
@@ -69,15 +105,14 @@ export function useSectionNavigation() {
     })
     const line = 160
     const footer = document.querySelector('footer')
+    let touchStartY: number | undefined
 
     function sync() {
-      const { scrollY } = globalThis
-
-      if (pinnedScrollY !== undefined && Math.abs(scrollY - pinnedScrollY) <= scrollTolerance) {
+      if (pinned) {
         return
       }
 
-      pinnedScrollY = undefined
+      const { scrollY } = globalThis
 
       if (scrollY <= 0) {
         setActiveSection(null)
@@ -105,14 +140,45 @@ export function useSectionNavigation() {
       setActiveSection(current && current.id !== 'top' ? current.id : null)
     }
 
+    function onTouchStart(event: TouchEvent) {
+      touchStartY = event.touches.length === 1 ? event.touches[0].clientY : undefined
+    }
+
+    function clearTouch() {
+      touchStartY = undefined
+    }
+
+    function onTouchMove(event: TouchEvent) {
+      if (
+        pinned &&
+        touchStartY !== undefined &&
+        event.touches.length === 1 &&
+        Math.abs(event.touches[0].clientY - touchStartY) > 10
+      ) {
+        pinned = false
+        clearTouch()
+      }
+    }
+
     function onPopState() {
-      pinnedScrollY = undefined
+      pinned = false
       sync()
     }
 
-    document.addEventListener('click', navigate)
-    globalThis.addEventListener('scroll', sync, { passive: true })
-    globalThis.addEventListener('popstate', onPopState)
+    const controller = new AbortController()
+    const { signal } = controller
+    const passive = { passive: true, signal }
+
+    document.addEventListener('click', navigate, { signal })
+    globalThis.addEventListener('scroll', sync, passive)
+    globalThis.addEventListener('wheel', onWheel, passive)
+    globalThis.addEventListener('touchstart', onTouchStart, passive)
+    globalThis.addEventListener('touchmove', onTouchMove, passive)
+    globalThis.addEventListener('touchend', clearTouch, passive)
+    globalThis.addEventListener('touchcancel', clearTouch, passive)
+    globalThis.addEventListener('keydown', onKeyDown, { signal })
+    globalThis.addEventListener('pointerdown', onPointerDown, { signal })
+    globalThis.addEventListener('popstate', onPopState, { signal })
 
     let observer: IntersectionObserver | undefined
 
@@ -133,10 +199,8 @@ export function useSectionNavigation() {
     }
 
     return () => {
-      document.removeEventListener('click', navigate)
+      controller.abort()
       observer?.disconnect()
-      globalThis.removeEventListener('scroll', sync)
-      globalThis.removeEventListener('popstate', onPopState)
     }
   })
 
