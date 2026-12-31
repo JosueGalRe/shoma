@@ -428,11 +428,17 @@ describe('installer.nsi', () => {
   })
 
   test('says how to quit Conduit with the words of its tray', () => {
-    const tray = readFileSync(join(import.meta.dir, '../conduit/src/tray.rs'), 'utf8')
-    const [spanish, english] = [...tray.matchAll(/"tray\.quit"\) => "(?<text>\w+)"/g)].map(({ groups }) => {
-      return groups?.text
-    })
+    const readTrayQuit = (locale: 'en' | 'es') => {
+      const catalog = readFileSync(join(import.meta.dir, `../conduit/locales/${locale}/main.ftl`), 'utf8')
+      const match = /^tray-quit\s*=\s*(?<text>.+)$/m.exec(catalog)
 
+      return match?.groups?.text?.trim()
+    }
+    const english = readTrayQuit('en')
+    const spanish = readTrayQuit('es')
+
+    expect(english).toBeTruthy()
+    expect(spanish).toBeTruthy()
     expect(source).toContain(`right-click its icon next to the clock and choose ${english} (${spanish} in Spanish)"`)
     // For whoever can answer, and for `/S`
     expect(block('!macro WaitUntilClosed', '!macroend').match(/\$\{HOW_TO_QUIT\}/g)).toHaveLength(2)
