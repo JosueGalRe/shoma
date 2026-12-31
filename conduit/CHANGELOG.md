@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.3] — 2026-12-31
+
+- macOS 14 or later is required. If you use macOS 13 or earlier, stay on Conduit 0.3.0.
+
+### Maintenance
+
+- chore(conduit-deps): bump tray-icon from 0.27.0 to 0.29.0 in /conduit (#23) (bd12825)
+- chore(conduit-deps): bump rqrr from 0.9.3 to 0.11.0 in /conduit (#24) (af746de)
+- chore(conduit): upgrade nsh crates from 0.10.1 to 0.12.0 (7b58a8c)
+- chore(conduit-deps): bump the cargo-updates group (#14) (53037b3)
+- chore(ci): bump the github-actions group with 3 updates (#13) (fd0a6ed)
+
 ## [0.4.2] — 2026-12-31
 
 - macOS 14 or later is required. If you use macOS 13 or earlier, stay on Conduit 0.3.0.
