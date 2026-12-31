@@ -43,7 +43,7 @@ notify-rust = "4"
 nsh-core = "0.10.1"
 nsh-engine = { version = "0.10.1", default-features = false }
 # Only for `nsh-fixtures`
-nsh-testing = { version = "0.10.1", default-features = false, optional = true }
+nsh-testing = { version = "0.11.0", default-features = false, optional = true }
 qrcodegen = "1.8"
 semver = { version = "1", features = ["serde"] }
 tao = { version = "0.38", default-features = false }

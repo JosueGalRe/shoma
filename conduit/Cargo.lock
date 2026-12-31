@@ -551,8 +551,8 @@ dependencies = [
  "minisign-verify",
  "native-tls",
  "notify-rust",
- "nsh-core",
- "nsh-engine",
+ "nsh-core 0.10.1",
+ "nsh-engine 0.10.1",
  "nsh-platform-macos",
  "nsh-platform-windows",
  "nsh-testing",
@@ -2717,7 +2717,7 @@ dependencies = [
  "log",
  "markdown",
  "markup5ever_rcdom",
- "nsh-core",
+ "nsh-core 0.10.1",
  "regex",
  "rustc-hash 2.1.4",
  "serde",
@@ -2734,16 +2734,46 @@ checksum = "d1899531bfae6353441adb749ea2a1bb1029ee33cb54e84652b4591d70692af3"
 dependencies = [
  "cap-std",
  "crc32fast",
- "flate2",
- "futures-util",
- "gif",
  "httpdate",
  "image",
  "imagesize",
  "libc",
  "log",
+ "nsh-macros 0.10.1",
+ "ordered-float",
+ "percent-encoding",
+ "rust-i18n",
+ "rustc-hash 2.1.4",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "skrifa",
+ "taffy 0.16.1",
+ "tokio",
+ "unicode-linebreak",
+ "unicode-properties",
+ "url",
+ "windows-sys 0.61.2",
+ "wuff",
+]
+
+[[package]]
+name = "nsh-core"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b98c4d93718f23d64b8c4a3908b897fb934ea8ed2e8dc61f51c6f325888b0e0a"
+dependencies = [
+ "cap-std",
+ "crc32fast",
+ "flate2",
+ "futures-util",
+ "gif",
+ "httpdate",
+ "imagesize",
+ "libc",
+ "log",
  "naga",
- "nsh-macros",
+ "nsh-macros 0.11.0",
  "ordered-float",
  "percent-encoding",
  "resvg",
@@ -2756,7 +2786,7 @@ dependencies = [
  "sha2 0.11.3",
  "simplecss",
  "skrifa",
- "taffy",
+ "taffy 0.17.0",
  "tokio",
  "tokio-tungstenite 0.28.0",
  "unicode-linebreak",
@@ -2777,7 +2807,26 @@ dependencies = [
  "env_filter",
  "libc",
  "log",
- "nsh-core",
+ "nsh-core 0.10.1",
+ "objc2",
+ "objc2-io-surface",
+ "rustc-hash 2.1.4",
+ "serde_json",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "nsh-engine"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50b6c77c3a652b644850ad3fb2565e4ef26c53bd9e6ad09b88c35aa53c513d47"
+dependencies = [
+ "crossbeam-channel",
+ "env_filter",
+ "libc",
+ "log",
+ "nsh-core 0.11.0",
  "objc2",
  "objc2-io-surface",
  "rustc-hash 2.1.4",
@@ -2802,6 +2851,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nsh-macros"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "99bdc0b86122c4fdbed6ccf294fe56adbd49051c89b998c1e1c34ce6ad6dacef"
+dependencies = [
+ "imagesize",
+ "proc-macro2",
+ "quote",
+ "skrifa",
+ "syn 2.0.119",
+ "wuff",
+]
+
+[[package]]
 name = "nsh-platform-apple"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2812,8 +2875,8 @@ dependencies = [
  "dispatch2",
  "libc",
  "log",
- "nsh-core",
- "nsh-engine",
+ "nsh-core 0.10.1",
+ "nsh-engine 0.10.1",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
@@ -2840,8 +2903,8 @@ dependencies = [
  "libc",
  "log",
  "nsh-base",
- "nsh-core",
- "nsh-engine",
+ "nsh-core 0.10.1",
+ "nsh-engine 0.10.1",
  "nsh-platform-apple",
  "objc2",
  "objc2-app-kit",
@@ -2868,8 +2931,8 @@ dependencies = [
  "image",
  "log",
  "nsh-base",
- "nsh-core",
- "nsh-engine",
+ "nsh-core 0.10.1",
+ "nsh-engine 0.10.1",
  "rustc-hash 2.1.4",
  "serde_json",
  "skrifa",
@@ -2881,14 +2944,14 @@ dependencies = [
 
 [[package]]
 name = "nsh-testing"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f6363f108ea0fb2abb88b6df0860a246abaecb516da0930a50cab57df84cd7d"
+checksum = "384dc7bf27292aa2688b28701a0c270db7f4ad39f0f34ccc497f140ca9f61355"
 dependencies = [
  "crossbeam-channel",
  "log",
- "nsh-core",
- "nsh-engine",
+ "nsh-core 0.11.0",
+ "nsh-engine 0.11.0",
  "regex",
  "url",
 ]
@@ -4692,6 +4755,17 @@ name = "taffy"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
+dependencies = [
+ "serde",
+ "slotmap",
+ "smallvec",
+]
+
+[[package]]
+name = "taffy"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53d148f24fdaab91dc43a46c92c0f7e5723ed36d5a6b1f3c7bda93203420a574"
 dependencies = [
  "serde",
  "slotmap",
