@@ -5,6 +5,18 @@ import solid from '@solidjs/vite-plugin'
 import stylex from '@stylexjs/unplugin/vite'
 import { defineConfig } from 'vite-plus'
 
+import { DEFAULT_LOCALE, PRERENDER_ROUTES } from './src/i18n/locale-config'
+
+const nonDefaultLocalePaths = new Map(
+  PRERENDER_ROUTES.filter((route) => {
+    return route.code !== DEFAULT_LOCALE
+  }).map((route) => {
+    const trimmed = route.path.endsWith('/') ? route.path.slice(0, -1) : route.path
+
+    return [trimmed, route.path]
+  }),
+)
+
 function readConduitVersion(): string {
   const cargoTomlPath = path.resolve(import.meta.dirname, '../conduit/Cargo.toml')
   const cargoToml = readFileSync(cargoTomlPath, 'utf8')
@@ -48,8 +60,10 @@ export default defineConfig(({ isPreview }) => {
             server.middlewares.use((request, response, next) => {
               const url = new URL(request.url ?? '/', 'http://localhost')
 
-              if (url.pathname === '/es') {
-                response.writeHead(308, { Location: `/es/${url.search}` }).end()
+              const redirectTarget = nonDefaultLocalePaths.get(url.pathname.toLowerCase())
+
+              if (redirectTarget) {
+                response.writeHead(308, { Location: `${redirectTarget}${url.search}` }).end()
               } else {
                 next()
               }

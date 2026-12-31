@@ -10,13 +10,9 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create, keyframes } from '@stylexjs/stylex'
 
 import { useSettingsStore } from '@/core/state/settings-store'
-import { useTranslation } from '@/i18n'
+import { SETTINGS_LANGUAGES, useTranslation } from '@/i18n'
 
 import type { SettingsSheetProps } from './lobby-screen-types'
-import type { LanguageCode } from '@/i18n/i18n-types'
-
-// The Figma lists Spanish first
-const languages: LanguageCode[] = ['es', 'en']
 
 // Figma "Settings" (458:39801): a full-height sheet from the dashboard's gear, with the app's language under a section
 // That folds as the lobby's invite folders do. Picking one keeps it over the browser's from then on
@@ -56,7 +52,7 @@ export function SettingsSheet(props: SettingsSheetProps) {
 
         <Collapsible.Content {...attrs(styles.panel)}>
           <div {...attrs(styles.options)}>
-            <For each={languages}>
+            <For each={SETTINGS_LANGUAGES}>
               {(language) => {
                 return (
                   <Checkbox

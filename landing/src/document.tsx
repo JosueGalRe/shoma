@@ -1,10 +1,11 @@
-import { HydrationScript } from '@solidjs/web'
+import { For, HydrationScript } from '@solidjs/web'
 
 // eslint-disable-next-line import/no-unassigned-import -- Vite collects this stylesheet for both generated entries.
 import './styles.css'
 import type { JSX } from '@solidjs/web'
 
-import { createLocale, LocaleContext, paths } from './i18n/locale'
+import { createLocale, LocaleContext } from './i18n/locale'
+import { DEFAULT_LOCALE, getAlternateLocales, LOCALE_METADATA, PRERENDER_ROUTES } from './i18n/locale-config'
 
 interface DocumentProps {
   readonly children: JSX.Element
@@ -16,12 +17,15 @@ const image = `${origin}/og-image.png`
 export default function Document(props: DocumentProps) {
   const language = createLocale()
   const { locale, messages } = language
+  const meta = () => {
+    return LOCALE_METADATA[locale()]
+  }
   const canonical = () => {
-    return origin + paths[locale()]
+    return origin + meta().path
   }
 
   return (
-    <html lang={locale()}>
+    <html dir={meta().direction} lang={meta().hreflang}>
       <head>
         <meta charset="utf-8" />
 
@@ -41,11 +45,13 @@ export default function Document(props: DocumentProps) {
 
         <link rel="canonical" href={canonical()} />
 
-        <link rel="alternate" hreflang="en" href={origin + paths.en} />
+        <For each={PRERENDER_ROUTES}>
+          {(route) => {
+            return <link rel="alternate" hreflang={route.hreflang} href={origin + route.path} />
+          }}
+        </For>
 
-        <link rel="alternate" hreflang="es" href={origin + paths.es} />
-
-        <link rel="alternate" hreflang="x-default" href={origin + paths.en} />
+        <link rel="alternate" hreflang="x-default" href={origin + LOCALE_METADATA[DEFAULT_LOCALE].path} />
 
         <meta property="og:type" content="website" />
 
@@ -53,9 +59,13 @@ export default function Document(props: DocumentProps) {
 
         <meta property="og:url" content={canonical()} />
 
-        <meta property="og:locale" content={locale() === 'es' ? 'es_ES' : 'en_US'} />
+        <meta property="og:locale" content={meta().ogLocale} />
 
-        <meta property="og:locale:alternate" content={locale() === 'es' ? 'en_US' : 'es_ES'} />
+        <For each={getAlternateLocales(locale())}>
+          {(alternate) => {
+            return <meta property="og:locale:alternate" content={alternate.ogLocale} />
+          }}
+        </For>
 
         <meta property="og:title" content={messages().meta.title} />
 

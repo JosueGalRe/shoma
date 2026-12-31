@@ -32,6 +32,9 @@ const SELECT: Frame = Frame {
     w: 188.0,
     h: 48.0,
 };
+/// Keeps the dropdown inside the settings panel (bottom 341px - select bottom 185px - 8px margin)
+/// while showing a peeking row when more than 3 languages are available.
+const LIST_MAX_HEIGHT: f32 = PANEL.y + PANEL.h - (SELECT.y + SELECT.h) - 8.0;
 /// From the panel's left margin to what is at its right
 const COLUMN: f32 = 230.0;
 pub const VERSION_CHARS: usize = 14;
@@ -567,48 +570,60 @@ fn options(settings: Settings, list: ElementRef, language: Memo<Language>) -> im
                     .left(px(SELECT.x))
                     .top(px(SELECT.y + SELECT.h))
                     .w(px(SELECT.w))
+                    .h(px(
+                        ((Language::ALL.len() as f32) * SELECT.h).min(LIST_MAX_HEIGHT)
+                    ))
                     .rounded(px(4.0))
                     .overflow_hidden()
                     .bg(rgb(0x121e27))
                     .opacity(move || if selecting.get() { 1.0_f32 } else { 0.0 })
                     .transition_opacity()
                     .duration(150.0)
-                    .children(options.map(|(option, handle)| {
-                        let is_chosen = move || language.get() == option;
-                        let choice = pressable(
-                            move || SharedString::from(language.get().name_of(option)),
-                            move || {
-                                if !selecting.get_untracked() {
-                                    return;
-                                }
-                                if language.get_untracked() != option {
-                                    host_post(host::SET_LANGUAGE, option.tag().into());
-                                }
-                                selecting.set(false);
-                            },
-                        );
-                        yields_focus(choice, handle)
-                            .role(AccessibilityRole::Option)
-                            .accessibility_state(move || AccessibilityState {
-                                selected: is_chosen(),
-                                ..AccessibilityState::default()
-                            })
-                            .focus_visible(|style| style.outline_offset(px(-2.0)))
+                    .child(
+                        scroll()
                             .w(px(SELECT.w))
-                            .h(px(SELECT.h))
-                            .child(
-                                // Over the hover color, which this one doesn't take
-                                view()
-                                    .test_id(&format!("chosen-{}", option.tag()))
-                                    .absolute()
-                                    .inset_0()
-                                    .bg(rgb(0x2d515c))
-                                    .opacity(move || if is_chosen() { 1.0_f32 } else { 0.0 })
-                                    .transition_opacity()
-                                    .duration(150.0),
-                            )
-                            .child(option_text(move || language.get().name_of(option)))
-                    })),
+                            .h(px(
+                                ((Language::ALL.len() as f32) * SELECT.h).min(LIST_MAX_HEIGHT)
+                            ))
+                            .child(view().children(options.map(|(option, handle)| {
+                                let is_chosen = move || language.get() == option;
+                                let choice = pressable(
+                                    move || SharedString::from(language.get().name_of(option)),
+                                    move || {
+                                        if !selecting.get_untracked() {
+                                            return;
+                                        }
+                                        if language.get_untracked() != option {
+                                            host_post(host::SET_LANGUAGE, option.tag().into());
+                                        }
+                                        selecting.set(false);
+                                    },
+                                );
+                                yields_focus(choice, handle)
+                                    .role(AccessibilityRole::Option)
+                                    .accessibility_state(move || AccessibilityState {
+                                        selected: is_chosen(),
+                                        ..AccessibilityState::default()
+                                    })
+                                    .focus_visible(|style| style.outline_offset(px(-2.0)))
+                                    .w(px(SELECT.w))
+                                    .h(px(SELECT.h))
+                                    .child(
+                                        // Over the hover color, which this one doesn't take
+                                        view()
+                                            .test_id(&format!("chosen-{}", option.tag()))
+                                            .absolute()
+                                            .inset_0()
+                                            .bg(rgb(0x2d515c))
+                                            .opacity(
+                                                move || if is_chosen() { 1.0_f32 } else { 0.0 },
+                                            )
+                                            .transition_opacity()
+                                            .duration(150.0),
+                                    )
+                                    .child(option_text(move || language.get().name_of(option)))
+                            }))),
+                    ),
             ),
         )
 }

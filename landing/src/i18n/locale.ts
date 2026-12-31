@@ -3,22 +3,18 @@ import { createContext, createMemo, createSignal, onSettled, useContext } from '
 
 import { en } from './en'
 import { es } from './es'
-import { SUPPORTED_LOCALES } from './i18n-types'
+import { LOCALE_METADATA, LOCALE_PATHS, resolveLocaleFromPathname, resolveLocaleTag } from './locale-config'
 
 import type { LandingMessages, Locale } from './i18n-types'
 
 const dictionaries = { en, es } satisfies { [L in Locale]: LandingMessages<L> }
 
-export const paths = { en: '/', es: '/es/' } as const
+export const paths = LOCALE_PATHS
 export const LocaleContext = createContext<ReturnType<typeof createLocale>>()
-
-function routeLocale(pathname: string): Locale {
-  return pathname === '/es' || pathname === paths.es ? 'es' : 'en'
-}
 
 export function createLocale() {
   const pathname = isServer ? new URL(getRequestEvent()?.request.url ?? 'https://shoma.lol/').pathname : location.pathname
-  const [locale, updateLocale] = createSignal(routeLocale(pathname))
+  const [locale, updateLocale] = createSignal(resolveLocaleFromPathname(pathname))
   const messages = createMemo<LandingMessages>(() => {
     return dictionaries[locale()]
   })
@@ -26,7 +22,7 @@ export function createLocale() {
   function setLocale(language: Locale, replace = false) {
     const url = new URL(location.href)
 
-    url.pathname = paths[language]
+    url.pathname = LOCALE_METADATA[language].path
     url.searchParams.delete('lang')
 
     if (replace) {
@@ -49,14 +45,12 @@ export function createLocale() {
 
   function sync() {
     const query = new URLSearchParams(location.search).get('lang')
-    const override = SUPPORTED_LOCALES.find((language) => {
-      return language === query
-    })
+    const override = resolveLocaleTag(query)
 
     if (override) {
       setLocale(override, true)
     } else {
-      updateLocale(routeLocale(location.pathname))
+      updateLocale(resolveLocaleFromPathname(location.pathname))
     }
   }
 

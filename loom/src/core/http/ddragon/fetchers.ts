@@ -1,6 +1,8 @@
 import ky, { HTTPError } from 'ky'
 import { array, type GenericSchema, type InferOutput, safeParse, string } from 'valibot'
 
+import { resolveDdragonLocale } from '@/i18n/locales'
+
 import { parseChampionList, parseChampionPayloadEntry, parseRuneTree } from './parsers'
 
 import type { CachedVersionEntry, ChampionIdType, DdragonLanguage } from './ddragon-types'
@@ -160,19 +162,7 @@ async function getLatestDdragonVersion(): Promise<string> {
 }
 
 function resolveLocale(language: DdragonLanguage): string {
-  if (typeof language !== 'string' || language.length === 0) {
-    return 'en_US'
-  }
-
-  if (language === 'en') {
-    return 'en_US'
-  }
-
-  if (language === 'es') {
-    return 'es_MX'
-  }
-
-  return language
+  return resolveDdragonLocale(language)
 }
 
 function championListCacheKey(version: string, language: DdragonLanguage): string {

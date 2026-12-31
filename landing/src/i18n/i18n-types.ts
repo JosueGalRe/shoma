@@ -1,7 +1,10 @@
-import type { en } from './en'
+import { SUPPORTED_LOCALES } from './locale-config'
 
-export const SUPPORTED_LOCALES = ['en', 'es'] as const
-export type Locale = (typeof SUPPORTED_LOCALES)[number]
+import type { en } from './en'
+import type { Locale } from './locale-config'
+
+export { SUPPORTED_LOCALES }
+export type { Locale }
 
 // Widen the copy but preserve every key and tuple length.
 type Translation<T> = T extends string ? string : { readonly [K in keyof T]: Translation<T[K]> }

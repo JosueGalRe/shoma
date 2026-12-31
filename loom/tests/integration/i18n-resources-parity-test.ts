@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import en from '../../src/i18n/translations/en'
-import es from '../../src/i18n/translations/es'
+import { DEFAULT_LANGUAGE, LANGUAGE_METADATA, SUPPORTED_LANGUAGES } from '@/i18n/locales'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -20,10 +19,21 @@ function collectLeafPaths(node: unknown, prefix = ''): string[] {
 }
 
 describe('i18n resources parity', () => {
-  it('keeps English and Spanish translation key shapes aligned', () => {
-    const enLeafPaths = collectLeafPaths(en).toSorted()
-    const esLeafPaths = collectLeafPaths(es).toSorted()
+  it('keeps every supported language translation key shape aligned with English', async () => {
+    const enCatalog = await LANGUAGE_METADATA[DEFAULT_LANGUAGE].load()
+    const enLeafPaths = collectLeafPaths(enCatalog).toSorted()
 
-    expect(esLeafPaths).toEqual(enLeafPaths)
+    for (const code of SUPPORTED_LANGUAGES) {
+      if (code !== DEFAULT_LANGUAGE) {
+        const catalog = await LANGUAGE_METADATA[code].load()
+        const leafPaths = collectLeafPaths(catalog)
+          .filter((path) => {
+            return !/_(?:zero|two|few|many)$/u.test(path)
+          })
+          .toSorted()
+
+        expect(leafPaths, `locale ${code}`).toEqual(enLeafPaths)
+      }
+    }
   })
 })

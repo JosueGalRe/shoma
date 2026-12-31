@@ -1,0 +1,127 @@
+import en from './translations/en'
+
+import type { TranslationCatalog } from './i18n-types'
+
+export const DEFAULT_LANGUAGE = 'en' as const
+
+export const SUPPORTED_LANGUAGES = ['en', 'es'] as const
+export type LanguageCode = (typeof SUPPORTED_LANGUAGES)[number]
+
+export interface LanguageMetadata {
+  readonly code: LanguageCode
+  readonly ddragonLocale: string
+  readonly direction: 'ltr' | 'rtl'
+  readonly load: () => Promise<TranslationCatalog<typeof en>>
+  readonly nativeName: string
+  readonly settingsOrder: number
+}
+
+export const LANGUAGE_METADATA: Readonly<Record<LanguageCode, LanguageMetadata>> = {
+  en: {
+    code: 'en',
+    ddragonLocale: 'en_US',
+    direction: 'ltr',
+    load: () => {
+      return Promise.resolve(en)
+    },
+    nativeName: 'English',
+    settingsOrder: 1,
+  },
+  es: {
+    code: 'es',
+    ddragonLocale: 'es_MX',
+    direction: 'ltr',
+    load: async () => {
+      const module = await import('./translations/es')
+
+      return module.default
+    },
+    nativeName: 'Español',
+    settingsOrder: 0,
+  },
+}
+
+// The Figma lists Spanish first; new languages append by settingsOrder.
+export const SETTINGS_LANGUAGES: readonly LanguageCode[] = [...SUPPORTED_LANGUAGES].toSorted((left, right) => {
+  return LANGUAGE_METADATA[left].settingsOrder - LANGUAGE_METADATA[right].settingsOrder
+})
+
+function normalizeTag(tag: string): string {
+  return tag.trim().replaceAll('_', '-').toLowerCase()
+}
+
+export function isSupportedLanguage(value: unknown): value is LanguageCode {
+  return (
+    typeof value === 'string' &&
+    SUPPORTED_LANGUAGES.some((code) => {
+      return code === value
+    })
+  )
+}
+
+export function matchSupportedLanguage(tag: unknown): LanguageCode | null {
+  if (typeof tag !== 'string' || !tag.trim()) {
+    return null
+  }
+
+  const normalized = normalizeTag(tag)
+  const exact = SUPPORTED_LANGUAGES.find((code) => {
+    return normalizeTag(code) === normalized
+  })
+
+  if (exact) {
+    return exact
+  }
+
+  const [primary] = normalized.split('-')
+
+  if (!primary) {
+    return null
+  }
+
+  return (
+    SUPPORTED_LANGUAGES.find((code) => {
+      const [candidatePrimary] = normalizeTag(code).split('-')
+
+      return candidatePrimary === primary
+    }) ?? null
+  )
+}
+
+export function resolveLanguage(): LanguageCode {
+  if (typeof navigator === 'undefined' || !navigator) {
+    return DEFAULT_LANGUAGE
+  }
+
+  const preferences: readonly unknown[] =
+    Array.isArray(navigator.languages) && navigator.languages.length > 0 ? navigator.languages : [navigator.language]
+
+  for (const locale of preferences) {
+    const matched = matchSupportedLanguage(locale)
+
+    if (matched) {
+      return matched
+    }
+  }
+
+  return DEFAULT_LANGUAGE
+}
+
+export function resolveDdragonLocale(language: string): string {
+  if (typeof language !== 'string' || language.trim().length === 0) {
+    return LANGUAGE_METADATA[DEFAULT_LANGUAGE].ddragonLocale
+  }
+
+  // Pass through already-qualified Riot Data Dragon tags (e.g. "ko_KR", "pt_BR") verbatim.
+  if (/^[a-z]{2,3}_[A-Z]{2}$/u.test(language)) {
+    return language
+  }
+
+  const matched = matchSupportedLanguage(language)
+
+  if (matched) {
+    return LANGUAGE_METADATA[matched].ddragonLocale
+  }
+
+  return language
+}

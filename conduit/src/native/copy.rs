@@ -167,9 +167,10 @@ impl Language {
     fn time(self, at: OffsetDateTime) -> String {
         let hour = at.hour();
         let id = if hour < 12 { "time-am" } else { "time-pm" };
-        let hour = match self {
-            Self::En => ((hour + 11) % 12 + 1).to_string(),
-            Self::Es => format!("{hour:02}"),
+        let hour = if self.uses_12_hour_clock() {
+            ((hour + 11) % 12 + 1).to_string()
+        } else {
+            format!("{hour:02}")
         };
         format(
             self,

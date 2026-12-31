@@ -1,22 +1,7 @@
-import type { LanguageCode } from './i18n-types'
+import { resolveLanguage, SUPPORTED_LANGUAGES } from './locales'
 
-export const supportedLanguages: LanguageCode[] = ['en', 'es']
+import type { LanguageCode } from './locales'
 
-export function resolveLanguage(): LanguageCode {
-  if (typeof navigator === 'undefined' || !navigator) {
-    return 'en'
-  }
+export const supportedLanguages: LanguageCode[] = [...SUPPORTED_LANGUAGES]
 
-  const preferences: readonly string[] =
-    Array.isArray(navigator.languages) && navigator.languages.length ? navigator.languages : [navigator.language]
-
-  for (const locale of preferences) {
-    const [language] = typeof locale === 'string' ? locale.toLowerCase().split('-') : []
-
-    if (language === 'en' || language === 'es') {
-      return language
-    }
-  }
-
-  return 'en'
-}
+export { resolveLanguage }

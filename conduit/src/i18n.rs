@@ -14,21 +14,41 @@ pub enum Language {
 }
 
 impl Language {
+    pub const DEFAULT: Self = Self::En;
+
     /// In the order shown in Settings.
     pub const ALL: [Self; 2] = [Self::Es, Self::En];
 
     pub fn from_tag(tag: &str) -> Self {
-        let primary = tag.split(['-', '_']).next().unwrap_or_default();
+        let normalized = tag.trim().replace('_', "-");
+        if let Some(exact) = Self::ALL
+            .into_iter()
+            .find(|language| normalized.eq_ignore_ascii_case(language.tag()))
+        {
+            return exact;
+        }
+
+        let primary = normalized.split('-').next().unwrap_or_default();
         Self::ALL
             .into_iter()
-            .find(|language| primary.eq_ignore_ascii_case(language.tag()))
-            .unwrap_or(Self::En)
+            .find(|language| {
+                let candidate_primary = language.tag().split('-').next().unwrap_or_default();
+                !primary.is_empty() && primary.eq_ignore_ascii_case(candidate_primary)
+            })
+            .unwrap_or(Self::DEFAULT)
     }
 
     pub const fn tag(self) -> &'static str {
         match self {
             Self::En => "en",
             Self::Es => "es",
+        }
+    }
+
+    pub const fn uses_12_hour_clock(self) -> bool {
+        match self {
+            Self::En => true,
+            Self::Es => false,
         }
     }
 
@@ -136,6 +156,23 @@ mod tests {
         for language in Language::ALL {
             assert_eq!(messages(language), english, "{language:?}");
         }
+    }
+
+    #[test]
+    fn resolves_exact_and_regional_bcp47_tags() {
+        assert_eq!(Language::from_tag("en"), Language::En);
+        assert_eq!(Language::from_tag("es"), Language::Es);
+        assert_eq!(Language::from_tag("es-MX"), Language::Es);
+        assert_eq!(Language::from_tag(" ES_419 "), Language::Es);
+        assert_eq!(Language::from_tag("en-GB"), Language::En);
+        assert_eq!(Language::from_tag("pt-BR"), Language::DEFAULT);
+        assert_eq!(Language::from_tag(""), Language::DEFAULT);
+    }
+
+    #[test]
+    fn clock_format_matches_locale_metadata() {
+        assert!(Language::En.uses_12_hour_clock());
+        assert!(!Language::Es.uses_12_hour_clock());
     }
 
     #[test]

@@ -4,10 +4,18 @@ import i18next from 'i18next'
 import { afterEach, describe, expect, expectTypeOf, test, vi } from 'vitest'
 
 import { resolveLanguage } from '@/i18n/config-utils'
+import {
+  DEFAULT_LANGUAGE,
+  LANGUAGE_METADATA,
+  matchSupportedLanguage,
+  resolveDdragonLocale,
+  SUPPORTED_LANGUAGES,
+} from '@/i18n/locales'
 import en from '@/i18n/translations/en'
-import es from '@/i18n/translations/es'
 
-import type { TranslationKey, TranslationNode } from '@/i18n/i18n-types'
+import type { ExtraPluralSuffix, TranslationKey, TranslationNode } from '@/i18n/i18n-types'
+
+const EXTRA_PLURAL_PATTERN = /^(?<base>.+)_(?<suffix>zero|two|few|many)$/u
 
 function leaves(node: TranslationNode, path = ''): [string, string][] {
   if (typeof node === 'string') {
@@ -20,7 +28,19 @@ function leaves(node: TranslationNode, path = ''): [string, string][] {
 }
 
 function placeholders(value: string) {
-  return (value.match(/\{\{[^}]+\}\}/gu) ?? []).sort()
+  return (value.match(/\{\{[^}]+\}\}/gu) ?? []).toSorted()
+}
+
+function isExtraPluralKey(key: string): { base: string; suffix: ExtraPluralSuffix } | null {
+  const match = EXTRA_PLURAL_PATTERN.exec(key)
+  const base = match?.groups?.base
+  const suffix = match?.groups?.suffix
+
+  if (!base || (suffix !== 'zero' && suffix !== 'two' && suffix !== 'few' && suffix !== 'many')) {
+    return null
+  }
+
+  return { base, suffix }
 }
 
 describe('translation catalogs', () => {
@@ -30,19 +50,76 @@ describe('translation catalogs', () => {
     expectTypeOf<'social.missing'>().not.toExtend<TranslationKey>()
   })
 
-  test('matches every nonempty leaf and interpolation placeholder in both languages', () => {
+  test('matches every nonempty leaf, allowed CLDR plural form, and placeholder across all supported languages', async () => {
     const english = new Map(leaves(en))
-    const spanish = new Map(leaves(es))
-
-    expect([...spanish.keys()].sort()).toEqual([...english.keys()].sort())
+    const englishPluralBases = new Set(
+      [...english.keys()]
+        .filter((key) => {
+          return key.endsWith('_one') || key.endsWith('_other')
+        })
+        .map((key) => {
+          return key.replace(/_(?:one|other)$/u, '')
+        }),
+    )
 
     for (const [key, value] of english) {
-      const translation = spanish.get(key) ?? ''
-
-      expect(value.trim(), `en: ${key}`).not.toBe('')
-      expect(translation.trim(), `es: ${key}`).not.toBe('')
-      expect(placeholders(translation), key).toEqual(placeholders(value))
+      expect(value.trim(), `${DEFAULT_LANGUAGE}: ${key}`).not.toBe('')
     }
+
+    for (const code of SUPPORTED_LANGUAGES) {
+      if (code === DEFAULT_LANGUAGE) {
+        // Already checked as the baseline catalog.
+        expect(LANGUAGE_METADATA[code].ddragonLocale).toMatch(/^[a-z]{2,3}_[A-Z]{2}$/u)
+      } else {
+        const catalog = await LANGUAGE_METADATA[code].load()
+        const localized = new Map(leaves(catalog))
+
+        expect(LANGUAGE_METADATA[code].ddragonLocale).toMatch(/^[a-z]{2,3}_[A-Z]{2}$/u)
+
+        for (const [key, englishValue] of english) {
+          const translated = localized.get(key)
+
+          expect(translated, `${code}: missing ${key}`).toBeDefined()
+          expect((translated ?? '').trim(), `${code}: empty ${key}`).not.toBe('')
+          expect(placeholders(translated ?? ''), `${code}: ${key}`).toEqual(placeholders(englishValue))
+        }
+
+        for (const [key, translated] of localized) {
+          if (!english.has(key)) {
+            const extraPlural = isExtraPluralKey(key)
+
+            expect(extraPlural, `${code}: unexpected extra key ${key}`).not.toBeNull()
+            expect(englishPluralBases.has(extraPlural?.base ?? ''), `${code}: non-plural base for ${key}`).toBe(true)
+            expect(translated.trim(), `${code}: empty ${key}`).not.toBe('')
+
+            const reference = english.get(`${extraPlural?.base}_other`) ?? ''
+
+            expect(placeholders(translated), `${code}: ${key}`).toEqual(placeholders(reference))
+          }
+        }
+      }
+    }
+  })
+})
+
+describe('locale registry helpers', () => {
+  test('matches exact BCP-47 tags and primary subtags case-insensitively', () => {
+    expect(matchSupportedLanguage('en')).toBe('en')
+    expect(matchSupportedLanguage('es')).toBe('es')
+    expect(matchSupportedLanguage('ES_mx')).toBe('es')
+    expect(matchSupportedLanguage('es-419')).toBe('es')
+    expect(matchSupportedLanguage('en-GB')).toBe('en')
+    expect(matchSupportedLanguage('pt-BR')).toBeNull()
+    expect(matchSupportedLanguage('')).toBeNull()
+    expect(matchSupportedLanguage(null)).toBeNull()
+  })
+
+  test('maps registered languages to Riot Data Dragon locales and preserves qualified tags', () => {
+    expect(resolveDdragonLocale('en')).toBe('en_US')
+    expect(resolveDdragonLocale('es')).toBe('es_MX')
+    expect(resolveDdragonLocale('es-419')).toBe('es_MX')
+    expect(resolveDdragonLocale('ko_KR')).toBe('ko_KR')
+    expect(resolveDdragonLocale('')).toBe('en_US')
   })
 })
 
@@ -66,6 +143,7 @@ describe('language preference', () => {
 
   test('sets the document language before the first event and updates reactive plural copy', async () => {
     const initialLang = document.documentElement.lang
+    const initialDir = document.documentElement.dir
     const onBoot = vi.fn(() => {
       return document.documentElement.lang
     })
@@ -88,6 +166,7 @@ describe('language preference', () => {
         flush()
         expect(onBoot).toHaveReturnedWith('es')
         expect(document.documentElement.lang).toBe('es')
+        expect(document.documentElement.dir).toBe('ltr')
         expect(t('social.unread', { count: 1 })).toBe('1 mensaje sin leer')
         expect(label()).toBe('2 mensajes sin leer')
 
@@ -101,6 +180,7 @@ describe('language preference', () => {
     } finally {
       i18next.off('languageChanged', onBoot)
       document.documentElement.lang = initialLang
+      document.documentElement.dir = initialDir
     }
   })
 })

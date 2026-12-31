@@ -1,3 +1,4 @@
+import { isSupportedLanguage } from '@/i18n/locales'
 import { isRecord } from '@/lib/type-guards'
 
 import { createPersistedStore } from './create-persisted-store'
@@ -29,7 +30,7 @@ function migrateSettingsStore(persistedState: unknown): Partial<SettingsStoreSta
   const state = isRecord(persistedState) ? persistedState : undefined
 
   return {
-    language: state?.language === 'en' || state?.language === 'es' ? state.language : null,
+    language: isSupportedLanguage(state?.language) ? state.language : null,
     theme:
       state?.theme === 'light' || state?.theme === 'dark' || state?.theme === 'system'
         ? state.theme
