@@ -82,7 +82,10 @@ export default defineConfig(({ mode }) => {
       }),
       VitePWA({
         filename: 'pwa-sw.ts',
-        injectManifest: { globPatterns: ['**/*.{js,css,html,woff2,svg,png,webmanifest,webp,mp3}'] },
+        injectManifest: {
+          globIgnores: ['og-image.*'],
+          globPatterns: ['**/*.{js,css,html,woff2,svg,png,webmanifest,webp,mp3}'],
+        },
         injectRegister: null,
         manifest: false,
         srcDir: 'src',
