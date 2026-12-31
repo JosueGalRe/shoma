@@ -66,7 +66,13 @@ updates:
     labels:
       - dependencies
       - rust
+    ignore:
+      # Exact-pinned dev-dependency (=0.10.0) used only by release_sign and its tests
+      - dependency-name: minisign
     groups:
+      nsh:
+        patterns:
+          - 'nsh-*'
       cargo-updates:
         patterns:
           - '*'
