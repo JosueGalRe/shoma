@@ -206,7 +206,7 @@ export function getModeRules(mode: GameMode): ModeRules {
   return modeRules[mode]
 }
 
-export function getModeNameKey(mode: GameMode): `modes.${string}` {
+export function getModeNameKey(mode: GameMode) {
   switch (mode) {
     case 'ranked-solo-duo': {
       return 'modes.rankedSoloDuo'

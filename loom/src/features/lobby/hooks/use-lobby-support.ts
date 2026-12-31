@@ -7,6 +7,7 @@ import { SummonerId, type SummonerId as SummonerIdType } from '@/core/types/bran
 
 import type { LobbyMember, LobbyRole, LobbyRolePreferences } from '../lobby-store'
 import type { CurrentSummonerPayload, LobbyViewModel } from '../view-model/lobby-view-model'
+import type { TranslationKey } from '@/i18n'
 
 export interface LobbyActions {
   changeRole: (slot: keyof LobbyRolePreferences, role: LobbyRole) => Promise<void>
@@ -34,7 +35,7 @@ export interface LobbyGoal {
 
 interface AskedAction {
   // Set once it fails
-  errorKey: string | null
+  errorKey: TranslationKey | null
   goal: LobbyGoal
   id: symbol
   lobbyKey: string
@@ -44,10 +45,10 @@ export interface LobbyActionErrors {
   ask: (goal: LobbyGoal) => symbol
   // It went through
   done: (id: symbol) => void
-  errorKey: string | null
-  fail: (id: symbol, errorKey: string) => void
+  errorKey: TranslationKey | null
+  fail: (id: symbol, errorKey: TranslationKey) => void
   // For what isn't even sent
-  report: (errorKey: string) => void
+  report: (errorKey: TranslationKey) => void
 }
 
 // Solid Query 6 suspends or throws when reading `.data` before a query settles; read it only once settled
@@ -129,7 +130,7 @@ export interface UseLobbyResult {
   isConnected: boolean
   isActionPending: boolean
   isSettingPartyType: boolean
-  actionError: string | null
+  actionError: TranslationKey | null
 }
 
 const GRACE_PERIOD_DURATION_MS = 3000
@@ -146,9 +147,9 @@ export const CurrentSummonerPayloadSchema = object({
 })
 
 export class LobbyActionError extends Error {
-  readonly errorKey: string
+  readonly errorKey: TranslationKey
 
-  constructor(errorKey: string) {
+  constructor(errorKey: TranslationKey) {
     super(errorKey)
     this.name = 'LobbyActionError'
     this.errorKey = errorKey

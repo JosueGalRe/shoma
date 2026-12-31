@@ -14,6 +14,7 @@ import { readQueryData } from '@/core/query-utils'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { useSharedRelayClient } from '@/core/relay/use-relay-client'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { t } from '@/i18n'
 
 import type { Friend } from '../social-types'
 
@@ -27,7 +28,7 @@ export interface UseSocialLCUResult {
 const EMPTY_GROUPS: LcuFriendGroup[] = []
 
 function formatSocialError(error: Error | null): string | null {
-  return error ? `Unable to load League friends: ${error.message}` : null
+  return error ? t('social.loadFriendsFailed', { message: error.message }) : null
 }
 
 export function useSocialLCU(): UseSocialLCUResult {
@@ -61,7 +62,11 @@ export function useSocialLCU(): UseSocialLCUResult {
   })
 
   const friends = createMemo(() => {
-    return isConnected() ? (readQueryData(friendsQuery) ?? []) : []
+    const data = isConnected() ? readQueryData(friendsQuery) : null
+
+    return (data ?? []).map((friend) => {
+      return friend.name ? friend : { ...friend, name: t('social.unknownFriend') }
+    })
   })
   const groups = createMemo(() => {
     return isConnected()

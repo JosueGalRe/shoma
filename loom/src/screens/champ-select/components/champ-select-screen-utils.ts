@@ -1,6 +1,7 @@
 import { readCurrentTurn, readSubteam } from '@/features/champ-select/champ-select-actions'
 
 import type { ChampSelectAction, ChampSelectMember, ChampSelectSession } from '@/features/champ-select/champ-select-actions'
+import type { TranslationKey } from '@/i18n'
 
 export function readChampion(member: ChampSelectMember) {
   return member.championId || member.championPickIntent || 0
@@ -20,7 +21,7 @@ export type ChampSelectStage =
   | 'picks-enemies'
   | 'planning'
 
-export const STAGE_TITLES: Record<ChampSelectStage, string> = {
+export const STAGE_TITLES: Record<ChampSelectStage, TranslationKey> = {
   ban: 'champSelect.banAChampion',
   'bans-allies': 'champSelect.waitingForPlayers',
   'bans-enemies': 'champSelect.waitingOnEnemyTeam',

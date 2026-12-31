@@ -590,6 +590,17 @@ describe('received lobby invitations', () => {
     expect(writes).toEqual([])
   }
 
+  test('localizes missing invitation details when switching language with a toast open', async () => {
+    transport.setState(path, [{ gameConfig: { mapId: 11 }, invitationId: 'first' }])
+    await openAt('/connected/lobby', { phase: 'Lobby' })
+    expect(document.body.textContent).toContain('Unknown player invited you to Map 11')
+
+    await i18n.changeLanguage('es')
+    await settle(260)
+    expect(document.body.textContent).toContain('Un jugador desconocido te invitó a Mapa 11')
+    expect(document.querySelector('button[aria-label="Aceptar"]')).not.toBeNull()
+  })
+
   test('a failed answer shows an error, then restores the invite for a retry', async () => {
     await openAt('/connected/lobby', { phase: 'Lobby' })
 

@@ -9,6 +9,7 @@ import { attrs, create } from '@stylexjs/stylex'
 import { Logo } from '@/components/logo'
 import { useTranslation } from '@/i18n'
 
+import { CONNECTION_ERROR_KEYS } from '../connect-types'
 import { CONNECT_CODE_LENGTH, isCompleteConnectCode } from '../connect-utils'
 import { focusOnMount } from '../focus-utils'
 
@@ -35,7 +36,15 @@ export function PairingForm(props: PairingFormProps) {
       return t('connection.errors.invalidFormat')
     }
 
-    return props.error ? t(props.error) : undefined
+    if (!props.error) {
+      return undefined
+    }
+
+    const key = CONNECTION_ERROR_KEYS.find((candidate) => {
+      return candidate === props.error
+    })
+
+    return t(key ?? 'connection.errors.unknown')
   })
 
   // The last session may have been removed there

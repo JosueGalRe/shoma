@@ -3,7 +3,7 @@ import { Show } from '@solidjs/web'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
-import { ROLE_ICONS } from '@/features/lobby/role-icons'
+import { ROLE_ICONS, ROLE_LABELS } from '@/features/lobby/role-icons'
 import { useTranslation } from '@/i18n'
 
 import { LobbySlot } from './lobby-slot'
@@ -15,9 +15,7 @@ import type { LobbyRoleTileProps } from './lobby-screen-types'
 export function LobbyRoleTile(props: LobbyRoleTileProps) {
   const { t } = useTranslation()
   const label = () => {
-    return `${t(props.priority === 'primary' ? 'lobby.primaryRole' : 'lobby.secondaryRole')}: ${t(
-      `lobby.roles.${props.role.toLowerCase()}`,
-    )}`
+    return `${t(props.priority === 'primary' ? 'lobby.primaryRole' : 'lobby.secondaryRole')}: ${t(ROLE_LABELS[props.role])}`
   }
 
   return (

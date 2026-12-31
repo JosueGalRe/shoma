@@ -2,6 +2,7 @@ import { createSignal, runWithOwner } from 'solid-js'
 
 import { i18n } from './config'
 
+import type { TranslationKey } from './i18n-types'
 import type { TOptions } from 'i18next'
 
 const [language, setLanguage] = runWithOwner(null, () => {
@@ -12,7 +13,7 @@ i18n.on('languageChanged', (nextLanguage) => {
   setLanguage(nextLanguage)
 })
 
-export function t(key: string, options?: TOptions): string {
+export function t(key: TranslationKey, options?: TOptions): string {
   // Subscribe the calling reactive scope so every translated string updates on language switch.
   language()
 

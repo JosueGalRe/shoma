@@ -4,6 +4,7 @@ import { array, fallback, object, optional, picklist, pipe, regex, safeParse, st
 import { RelayClientState } from '@/core/relay/relay-client'
 
 import type { ConnectionErrorKey, ConnectionState } from './connect-types'
+import type { TranslationKey } from '@/i18n'
 
 export const CONNECT_CODE_LENGTH = 6
 
@@ -39,7 +40,7 @@ export function isConnectionPending({ clientState, status }: Pick<ConnectionStat
   )
 }
 
-export function getConnectionStatusMessage(state: ConnectionState, translate: (key: string) => string): string {
+export function getConnectionStatusMessage(state: ConnectionState, translate: (key: TranslationKey) => string): string {
   if (state.error) {
     return translate('connection.status.failed')
   }

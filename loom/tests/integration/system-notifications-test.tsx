@@ -795,6 +795,8 @@ describe('system notifications on Chrome for Android', () => {
   })
 
   test('a match found is told once, and leaves the tray with the ready check', async () => {
+    using warn = vi.spyOn(console, 'warn')
+
     await findMatch()
 
     expect(shown).toEqual(['match-found'])
@@ -806,9 +808,12 @@ describe('system notifications on Chrome for Android', () => {
 
     await emit(LcuPaths.gameflow.phase, 'ReadyCheck')
     expect(shown).toEqual(['match-found', 'match-found'])
+    expect(warn).not.toHaveBeenCalled()
   })
 
   test('the turn and its last seconds, only while they last', async () => {
+    using warn = vi.spyOn(console, 'warn')
+
     await emit(LcuPaths.champSelect.session, createSession('ban'))
     expect(readTray()).toEqual(['your-turn-ban'])
 
@@ -821,6 +826,7 @@ describe('system notifications on Chrome for Android', () => {
     await emit(LcuPaths.champSelect.session, createSession(null))
     expect(readTray()).toEqual([])
     expect(shown).toEqual(['your-turn-ban', 'low-timer', 'your-turn-pick'])
+    expect(warn).not.toHaveBeenCalled()
   })
 
   test.each([

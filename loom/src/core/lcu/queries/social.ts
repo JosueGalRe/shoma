@@ -136,7 +136,7 @@ export function parseLcuFriend(friend: unknown, groups: readonly LcuFriendGroup[
 
   const gameName = value.gameName ?? ''
   const gameTag = value.gameTag ?? ''
-  const fallbackName = value.name && value.name.length > 0 ? value.name : 'Unknown Friend'
+  const fallbackName = value.name || gameName
   const name = gameName.length > 0 && gameTag.length > 0 ? `${gameName}#${gameTag}` : fallbackName
   const group = parseLcuFriendGroup(value.groupId, groups)
 

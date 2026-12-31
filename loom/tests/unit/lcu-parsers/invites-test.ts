@@ -13,11 +13,11 @@ describe('lcu invites parser', () => {
         { id: 'five', mapId: 11 },
       ]),
     ).toEqual([
-      { gameMode: 'RANKED', id: 'one', inviterName: 'Primary', queueId: null },
-      { gameMode: 'ARAM', id: 'two', inviterName: 'Summoner', queueId: null },
-      { gameMode: 'Queue 420', id: 'three', inviterName: 'Display', queueId: 420 },
-      { gameMode: 'Map 12', id: 'four', inviterName: 'FromName', queueId: null },
-      { gameMode: 'Map 11', id: 'five', inviterName: 'Unknown player', queueId: null },
+      { gameMode: 'RANKED', id: 'one', inviterName: 'Primary', mapId: null, queueId: null },
+      { gameMode: 'ARAM', id: 'two', inviterName: 'Summoner', mapId: null, queueId: null },
+      { gameMode: null, id: 'three', inviterName: 'Display', mapId: null, queueId: 420 },
+      { gameMode: null, id: 'four', inviterName: 'FromName', mapId: 12, queueId: null },
+      { gameMode: null, id: 'five', inviterName: null, mapId: 11, queueId: null },
     ])
   })
 
@@ -29,12 +29,12 @@ describe('lcu invites parser', () => {
         { invitationId: '   ', inviterName: 'Nobody' },
         null,
       ]),
-    ).toEqual([{ gameMode: 'SWIFTPLAY', id: 'kept', inviterName: 'Friend', queueId: null }])
+    ).toEqual([{ gameMode: 'SWIFTPLAY', id: 'kept', inviterName: 'Friend', mapId: null, queueId: null }])
   })
 
-  test('falls back to unknown mode and unknown player for sparse valid invites', () => {
+  test('leaves missing labels for the UI to localize', () => {
     expect(parseInvites([{ id: 'sparse' }])).toEqual([
-      { gameMode: 'Unknown mode', id: 'sparse', inviterName: 'Unknown player', queueId: null },
+      { gameMode: null, id: 'sparse', inviterName: null, mapId: null, queueId: null },
     ])
   })
 

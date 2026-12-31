@@ -9,7 +9,7 @@ import { attrs, create } from '@stylexjs/stylex'
 
 import { ScreenEdges } from '@/components/layout/screen-edges'
 import { readRole } from '@/core/lcu/parsers/lobby'
-import { ROLE_ICONS } from '@/features/lobby/role-icons'
+import { ROLE_ICONS, ROLE_LABELS } from '@/features/lobby/role-icons'
 import { useTranslation } from '@/i18n'
 
 import type { AssignedPositionsProps } from './champ-select-screen-types'
@@ -34,7 +34,7 @@ export function AssignedPositions(props: AssignedPositionsProps) {
       <div {...attrs(styles.title)}>
         <h2 {...attrs(text.heading2, styles.assigned)}>{t('champSelect.youWereAssigned')}</h2>
 
-        <p {...attrs(text.heading1Bold, styles.role)}>{t(`lobby.roles.${localRole().toLowerCase()}`)}</p>
+        <p {...attrs(text.heading1Bold, styles.role)}>{t(ROLE_LABELS[localRole()])}</p>
       </div>
 
       <ul {...attrs(styles.members)}>
@@ -50,7 +50,7 @@ export function AssignedPositions(props: AssignedPositionsProps) {
                   <Icon name={ROLE_ICONS[role()]} size={32} />
                 </span>
 
-                <span {...attrs(text.body1, styles.position)}>{t(`lobby.roles.${role().toLowerCase()}`)}</span>
+                <span {...attrs(text.body1, styles.position)}>{t(ROLE_LABELS[role()])}</span>
 
                 <span {...attrs(text.body3, styles.name)}>{member.gameName || t('champSelect.hiddenSummoner')}</span>
               </li>

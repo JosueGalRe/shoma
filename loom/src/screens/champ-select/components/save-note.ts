@@ -1,3 +1,5 @@
+import { t } from '@/i18n'
+
 import type { SaveProblem } from '@/features/champ-select/account-save'
 
 // What to say over the buttons of what's saved to the account, the most pressing first
@@ -16,26 +18,26 @@ export function readSaveNote({
   isOpen: boolean
   isSaving: boolean
   problem: SaveProblem | null
-}): { isError: boolean; key: string } | null {
+}): { isError: boolean; text: string } | undefined {
   if (isSaving) {
-    return { isError: false, key: 'champSelect.account.saving' }
+    return { isError: false, text: t('champSelect.account.saving') }
   }
 
   if (problem) {
-    return { isError: true, key: `champSelect.account.problems.${problem}` }
+    return { isError: true, text: t(`champSelect.account.problems.${problem}`) }
   }
 
   if (isBlocked) {
-    return { isError: true, key: 'champSelect.companions.blocked' }
+    return { isError: true, text: t('champSelect.companions.blocked') }
   }
 
   if (!isModeClear) {
-    return { isError: true, key: 'champSelect.account.unclearMode' }
+    return { isError: true, text: t('champSelect.account.unclearMode') }
   }
 
   if (!isOpen) {
-    return { isError: false, key: 'champSelect.account.notYet' }
+    return { isError: false, text: t('champSelect.account.notYet') }
   }
 
-  return isKnown ? null : { isError: false, key: 'champSelect.account.identifying' }
+  return isKnown ? undefined : { isError: false, text: t('champSelect.account.identifying') }
 }

@@ -3,7 +3,7 @@ import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
-import { ROLE_ICONS } from '@/features/lobby/role-icons'
+import { ROLE_ICONS, ROLE_LABELS } from '@/features/lobby/role-icons'
 import { useTranslation } from '@/i18n'
 
 import type { PositionOptionProps } from './position-option-types'
@@ -39,7 +39,7 @@ export function PositionOption(props: PositionOptionProps) {
         </span>
       </span>
 
-      <span {...attrs(text.body1, styles.label)}>{t(`lobby.roles.${props.role.toLowerCase()}`)}</span>
+      <span {...attrs(text.body1, styles.label)}>{t(ROLE_LABELS[props.role])}</span>
 
       <span
         aria-hidden={isCaptionHidden() ? 'true' : undefined}

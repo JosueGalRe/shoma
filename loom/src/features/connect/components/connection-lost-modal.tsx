@@ -19,7 +19,7 @@ import { BlockBehind } from './block-behind'
 
 import type { RelayLostReason } from '@/core/state/relay-store'
 
-function getMessageKey(isOnline: boolean, reason: RelayLostReason | null): string {
+function getMessageKey(isOnline: boolean, reason: RelayLostReason | null) {
   if (!isOnline) {
     return 'connection.lost.offline'
   }

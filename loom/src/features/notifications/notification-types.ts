@@ -1,3 +1,5 @@
+import type { TranslationKey } from '@/i18n'
+
 export type NotificationEvent =
   | 'invite-received'
   | 'match-found'
@@ -8,8 +10,8 @@ export type NotificationEvent =
   | 'queue-cancelled'
 
 export interface NotificationTemplate {
-  bodyKey: string
-  titleKey: string
+  bodyKey: TranslationKey
+  titleKey: TranslationKey
   vibrate?: number | number[]
 }
 

@@ -11,7 +11,7 @@ import { createLcuQueryOptions, summonerSpellsDescriptor } from '@/core/lcu/quer
 import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
-import { ROLE_ICONS } from '@/features/lobby/role-icons'
+import { ROLE_ICONS, ROLE_LABELS } from '@/features/lobby/role-icons'
 import { useTranslation } from '@/i18n'
 import { getChampionName, getPerkName, getSpellName, resolvePerkIcon, resolveSpellIcon } from '@/lib/asset-resolver'
 
@@ -204,7 +204,7 @@ export function LobbyQuickPlaySlots(props: LobbyQuickPlaySlotsProps) {
                   const none = t('lobby.quickPlay.none')
 
                   return `${t('lobby.quickPlay.position')}: ${
-                    currentRole === 'UNSELECTED' ? none : t(`lobby.roles.${currentRole.toLowerCase()}`)
+                    currentRole === 'UNSELECTED' ? none : t(ROLE_LABELS[currentRole])
                   }`
                 },
                 option,

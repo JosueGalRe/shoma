@@ -31,13 +31,13 @@ describe('custom lobby parser', () => {
       teams: [
         [
           { botChampionId: null, botKey: null, name: 'Bryan', position: 'MIDDLE', summonerId: 7 },
-          { botChampionId: 16, botKey: null, name: 'Unknown summoner', position: 'UTILITY', summonerId: null },
+          { botChampionId: 16, botKey: null, name: '', position: 'UTILITY', summonerId: null },
         ],
         [
           {
             botChampionId: 1,
             botKey: { id: 'Bot_1', uuid: 'uuid-1' },
-            name: 'Unknown summoner',
+            name: '',
             position: 'UNSELECTED',
             summonerId: null,
           },

@@ -9,7 +9,8 @@ import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { useRelayStore } from '@/core/state/relay-store'
 
-import type { Invite, UseInvitesResult } from './invites-types'
+import type { UseInvitesResult } from './invites-types'
+import type { Invite } from '@/core/lcu/parsers/invites'
 import type { InvitationId } from '@/core/types/branded'
 
 export type { UseInvitesResult } from './invites-types'

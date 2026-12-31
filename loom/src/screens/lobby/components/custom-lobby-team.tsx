@@ -12,7 +12,7 @@ import { attrs, create } from '@stylexjs/stylex'
 
 import { useChampions } from '@/core/http/ddragon'
 import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
-import { ROLE_ICONS } from '@/features/lobby/role-icons'
+import { ROLE_ICONS, ROLE_LABELS } from '@/features/lobby/role-icons'
 import { useTranslation } from '@/i18n'
 import { resolveChampionIcon } from '@/lib/asset-resolver'
 
@@ -31,7 +31,7 @@ export function CustomLobbyTeam(props: CustomLobbyTeamProps) {
   })
   const laneOptions = createMemo(() => {
     return LANES.map((lane) => {
-      return { icon: ROLE_ICONS[lane], label: t(`lobby.roles.${lane.toLowerCase()}`), value: lane }
+      return { icon: ROLE_ICONS[lane], label: t(ROLE_LABELS[lane]), value: lane }
     })
   })
   const seatIndices = createMemo(() => {
@@ -87,7 +87,7 @@ export function CustomLobbyTeam(props: CustomLobbyTeamProps) {
     }
     // As in the lobby, the game name without the #tag
     const name = () => {
-      return (member()?.displayName ?? seat().name).split('#', 1)[0] ?? ''
+      return (member()?.displayName ?? seat().name).split('#', 1)[0] || t('lobby.unknownSummoner')
     }
     const lane = () => {
       const { position } = seat()

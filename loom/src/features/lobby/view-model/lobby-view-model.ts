@@ -1,5 +1,6 @@
 import { type QueueRestriction, readDisplayName } from '@/core/lcu/parsers/lobby'
 import { type GameMode, getModeRules } from '@/features/modes/mode-engine'
+import { t } from '@/i18n'
 
 import { canInviteOthers, isPartyFull } from '../utils/lobby-invites'
 import { resolveLobbySelectors } from '../utils/lobby-selectors'
@@ -116,7 +117,7 @@ export function createLobbyViewModel(inputs: LobbyViewModelInputs): LobbyViewMod
   const membersForDisplay = getMembersForDisplay(inputs)
 
   const membersWithCurrentSummoner = membersForDisplay.map((member) => {
-    if (member.displayName === 'Unknown summoner' && member.isLocalMember && inputs.currentSummoner) {
+    if (!member.displayName && member.isLocalMember && inputs.currentSummoner) {
       return { ...member, displayName: readDisplayName(inputs.currentSummoner) }
     }
 
@@ -130,7 +131,7 @@ export function createLobbyViewModel(inputs: LobbyViewModelInputs): LobbyViewMod
 
     return {
       ...member,
-      displayName: member.displayName === 'Unknown summoner' ? enrichedName : member.displayName,
+      displayName: member.displayName || enrichedName || t('lobby.unknownSummoner'),
       profileIconId: member.profileIconId ?? enrichedIconId,
     }
   })

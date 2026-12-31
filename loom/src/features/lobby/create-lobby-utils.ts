@@ -11,6 +11,7 @@ import type {
 } from './create-lobby-types'
 import type { GameQueue } from '@/core/lcu/parsers/game-queues'
 import type { GameMap } from '@/core/lcu/parsers/maps'
+import type { TranslationKey } from '@/i18n'
 import type { LcuLobbyCustomBody, LcuLobbyQueueBody } from '@shoma/protocol-contract'
 
 // The body the live client accepted (2026-11); without queueId 3140 and mutator 19 it answers 500 INVALID_LOBBY
@@ -223,7 +224,7 @@ export function groupCustomQueuesByMode(queues: GameQueue[]): GameMode[] {
   })
 }
 
-const GAME_TYPE_KEYS = new Map([
+const GAME_TYPE_KEYS = new Map<number, TranslationKey>([
   [6, 'createLobby.gameTypes.tournament'],
   [18, 'createLobby.gameTypes.draft'],
   [19, 'createLobby.gameTypes.blind'],
@@ -231,7 +232,7 @@ const GAME_TYPE_KEYS = new Map([
 ])
 
 // The client names custom queues "<map> (<pick strategy>)"; a mode of its own, like ARAM: Mayhem, keeps its name
-export function getGameTypeKey(queue: GameQueue): string | undefined {
+export function getGameTypeKey(queue: GameQueue) {
   const isMapsOwnMode = queue.gameMode === 'CLASSIC' || queue.gameMode === 'ARAM' || queue.gameMode === 'JADE'
 
   return isMapsOwnMode && queue.gameTypeConfig ? GAME_TYPE_KEYS.get(queue.gameTypeConfig.id) : undefined

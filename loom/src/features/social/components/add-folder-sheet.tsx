@@ -31,6 +31,12 @@ export function AddFolderSheet(props: SheetProps) {
   const [name, setName] = createSignal('')
   const [error, setError] = createSignal<FolderNameError | null>(null)
 
+  function errorMessage() {
+    const problem = error()
+
+    return problem ? t(`social.addFolder.errors.${problem}`) : undefined
+  }
+
   async function submit() {
     const folders = readQueryData(foldersQuery) ?? []
     const problem = validateFolderName(name(), {
@@ -92,7 +98,7 @@ export function AddFolderSheet(props: SheetProps) {
         <TextField
           autocomplete="off"
           clearLabel={t('common.clear')}
-          error={error() ? t(`social.addFolder.errors.${error()}`) : undefined}
+          error={errorMessage()}
           label={t('social.addFolder.name')}
           placeholder={t('social.addFolder.namePlaceholder')}
           value={name()}

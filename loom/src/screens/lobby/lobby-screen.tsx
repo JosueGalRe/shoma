@@ -160,7 +160,7 @@ export function LobbyScreen() {
       messages.push({
         id: 'action-error',
         role: 'alert',
-        text: t(translatedError?.messageKey ?? actionError, { defaultValue: actionError }),
+        text: t(translatedError?.messageKey ?? actionError),
       })
     }
 

@@ -22,7 +22,7 @@ import {
 import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { BRAVERY_CHAMPION_ID, BRAVERY_TILE_URL } from '@/features/champ-select/arena'
-import { ROLE_ICONS } from '@/features/lobby/role-icons'
+import { ROLE_ICONS, ROLE_LABELS } from '@/features/lobby/role-icons'
 import { useTranslation } from '@/i18n'
 
 import { readQueryData } from '../query-utils'
@@ -44,6 +44,11 @@ export function ChampionGrid(props: ChampionGridProps) {
   const transport = useSharedLCUTransport()
   const [search, setSearch] = createSignal('')
   const [sort, setSort] = createSignal<ChampionSort>('name')
+  const sortLabel = () => {
+    const current = sort()
+
+    return t(current === 'name' ? 'lobby.quickPlay.sortBy' : `lobby.quickPlay.sortedBy.${current}`)
+  }
   const [isSearchOpen, setIsSearchOpen] = createSignal(false)
   const [isSortOpen, setIsSortOpen] = createSignal(false)
   const [position, setPosition] = createSignal<(typeof POSITIONS)[number] | null>(null)
@@ -77,7 +82,7 @@ export function ChampionGrid(props: ChampionGridProps) {
     return [
       { icon: ROLE_ICONS.FILL, label: t('lobby.quickPlay.allPositions'), value: ANY_POSITION },
       ...POSITIONS.map((lane) => {
-        return { icon: ROLE_ICONS[lane], label: t(`lobby.roles.${lane.toLowerCase()}`), value: lane }
+        return { icon: ROLE_ICONS[lane], label: t(ROLE_LABELS[lane]), value: lane }
       }),
     ]
   })
@@ -145,7 +150,7 @@ export function ChampionGrid(props: ChampionGridProps) {
         />
 
         <IconButton
-          aria-label={t(sort() === 'name' ? 'lobby.quickPlay.sortBy' : `lobby.quickPlay.sortedBy.${sort()}`)}
+          aria-label={sortLabel()}
           style={styles.sort}
           onClick={() => {
             setIsSortOpen(true)

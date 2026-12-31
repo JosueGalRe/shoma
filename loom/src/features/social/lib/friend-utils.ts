@@ -5,6 +5,7 @@ import { MOBILE_GROUP, OFFLINE_GROUP, PRODUCT_GROUP_PREFIX } from './group-frien
 
 import type { Friend, RecentPlayer } from '../social-types'
 import type { LobbyMember, LobbySentInvite } from '@/core/lcu/parsers/lobby'
+import type { TranslationKey } from '@/i18n'
 
 export function isFriendInvitable(friend: Pick<Friend, 'activity' | 'isOnMobile' | 'product' | 'status'>): boolean {
   if (friend.status === 'offline' || friend.isOnMobile) {
@@ -80,7 +81,7 @@ export function matchesPuuid(friendId: string, participantId: string): boolean {
   return friendNormalized === participantNormalized || friendId === participantId
 }
 
-export function translateGroupName(group: string, t: (key: string) => string): string {
+export function translateGroupName(group: string, t: (key: TranslationKey) => string): string {
   if (group === OFFLINE_GROUP) {
     return t('social.group.offline')
   }

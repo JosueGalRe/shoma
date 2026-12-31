@@ -58,6 +58,7 @@ import {
 
 import type { GameQueue } from '@/core/lcu/parsers/game-queues'
 import type { SummonerId as SummonerIdType } from '@/core/types/branded'
+import type { TranslationKey } from '@/i18n'
 
 export type { LobbyActions, UseLobbyResult } from './use-lobby-support'
 
@@ -382,7 +383,7 @@ export function useLobby(): UseLobbyResult {
     return createLobbyViewModel(viewModelInputs())
   })
 
-  async function sendAction(errorKey: string, action: () => Promise<unknown>, goal: LobbyGoal = {}): Promise<boolean> {
+  async function sendAction(errorKey: TranslationKey, action: () => Promise<unknown>, goal: LobbyGoal = {}): Promise<boolean> {
     if (!transport() || !isConnected()) {
       actionErrors.report('lobby.errors.clientNotConnected')
 

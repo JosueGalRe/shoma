@@ -14,6 +14,7 @@ import { useTranslation } from '@/i18n'
 
 import { useInvites } from '../use-invites'
 
+import type { Invite } from '@/core/lcu/parsers/invites'
 import type { InvitationId } from '@/core/types/branded'
 
 // Figma "Invitation received" (440:28790): each pending invite as the snackbar, with the mode's icon and ✓ / ✕, over
@@ -31,6 +32,18 @@ export function ReceivedInvites() {
   })
   // What each shown invite's snackbar says, to add it again only when that changes (the queues load late)
   const shown = new Map<InvitationId, string>()
+
+  function matchLabel(invite: Invite) {
+    if (invite.gameMode) {
+      return invite.gameMode
+    }
+
+    if (invite.queueId !== null) {
+      return t('invites.queue', { id: invite.queueId })
+    }
+
+    return invite.mapId === null ? t('invites.unknownMode') : t('invites.map', { id: invite.mapId })
+  }
 
   async function answer(id: InvitationId, call: 'accept' | 'decline') {
     const ok = await (call === 'accept' ? invitesState.acceptInvite(id) : invitesState.declineInvite(id))
@@ -53,8 +66,8 @@ export function ReceivedInvites() {
         const icon = queue ? findQueueMap(queue, maps)?.assets['game-select-icon-active'] : undefined
         const image = icon ? communityDragonGameDataUrl(icon) : undefined
         const title = t('invites.received', {
-          inviterName: invite.inviterName,
-          match: queue?.description ?? invite.gameMode,
+          inviterName: invite.inviterName ?? t('invites.unknownPlayer'),
+          match: queue?.description || matchLabel(invite),
         })
 
         return {

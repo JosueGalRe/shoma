@@ -7,6 +7,7 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create } from '@stylexjs/stylex'
 
 import { readRole } from '@/core/lcu/parsers/lobby'
+import { ROLE_LABELS } from '@/features/lobby/role-icons'
 import { useTranslation } from '@/i18n'
 
 import { readChampion } from './champ-select-screen-utils'
@@ -40,7 +41,7 @@ export function MemberRow(props: MemberRowProps) {
   const label = () => {
     const currentRole = role()
 
-    return currentRole === 'UNSELECTED' ? champion() : t(`lobby.roles.${currentRole.toLowerCase()}`)
+    return currentRole === 'UNSELECTED' ? champion() : t(ROLE_LABELS[currentRole])
   }
   const trade = () => {
     return props.champSelect.trades.find(({ cellId, state }) => {

@@ -373,7 +373,7 @@ export function CompanionsPanel(props: CompanionsPanelProps) {
         <ChampSelectAction
           disabled={isBlocked() ? props.editor.isLoading : !canSave()}
           label={t(isBlocked() ? 'common.retry' : 'createLobby.confirm')}
-          note={note() ? { isError: note()?.isError, text: t(note()?.key ?? '') } : undefined}
+          note={note()}
           secondary={{
             disabled: !props.editor.isChanged || props.editor.isSaving,
             label: t('common.cancel'),

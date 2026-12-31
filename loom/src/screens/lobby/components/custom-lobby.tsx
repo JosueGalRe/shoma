@@ -31,6 +31,7 @@ import {
 } from '@/core/lcu/queries'
 import { useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { PRACTICE_TOOL_LOBBY } from '@/features/lobby/create-lobby-utils'
 import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
 import { useTranslation } from '@/i18n'
 
@@ -84,6 +85,13 @@ export function CustomLobby(props: CustomLobbyProps) {
   }
   const background = () => {
     return map()?.assets['gameflow-background']
+  }
+  const title = () => {
+    const practice = PRACTICE_TOOL_LOBBY.customGameLobby
+
+    return props.lobby.gameMode === practice.configuration.gameMode && props.lobby.name === practice.lobbyName
+      ? t('createLobby.practiceTool')
+      : props.lobby.name
   }
   const details = createMemo(() => {
     const gameTypeKey = getCustomGameTypeKey(props.lobby.mutatorName)
@@ -144,7 +152,7 @@ export function CustomLobby(props: CustomLobbyProps) {
         </Show>
 
         <div {...attrs(styles.titleText)}>
-          <h1 {...attrs(text.heading1, styles.name)}>{props.lobby.name}</h1>
+          <h1 {...attrs(text.heading1, styles.name)}>{title()}</h1>
 
           <p {...attrs(text.body2, styles.details)}>
             <For each={details()}>

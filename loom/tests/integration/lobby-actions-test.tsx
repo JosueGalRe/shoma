@@ -1017,6 +1017,17 @@ describe('roles are asked for where the client asks', () => {
 })
 
 describe("a custom game's owner", () => {
+  test('shows the localized practice tool title when the client echoes the default name', async () => {
+    const lobby = createCustomLobby()
+
+    await i18n.changeLanguage('es')
+    await openLobby({
+      ...lobby,
+      gameConfig: { ...lobby.gameConfig, customLobbyName: 'Practice Tool', gameMode: 'PRACTICETOOL', queueId: 3140 },
+    })
+    expect(document.body.textContent).toContain('Herramienta de práctica')
+  })
+
   test('leaves it only after confirming, even alone, and hears why it failed', async () => {
     await openLobby(createCustomLobby())
     await click('Leave lobby')

@@ -314,7 +314,7 @@ export function EmotesPanel(props: EmotesPanelProps) {
       <ChampSelectAction
         disabled={!canSave()}
         label={t('createLobby.confirm')}
-        note={note() ? { isError: note()?.isError, text: t(note()?.key ?? '') } : undefined}
+        note={note()}
         secondary={{
           disabled: !props.editor.isChanged || props.editor.isSaving,
           label: t('common.cancel'),

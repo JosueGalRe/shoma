@@ -316,10 +316,10 @@ export function readDisplayName(candidate: unknown): string {
     readNonEmptyString(parsed?.gameName) ??
     readNonEmptyString(parsed?.name) ??
     readNonEmptyString(parsed?.summonerName) ??
-    'Unknown summoner'
+    ''
   const tagLine = readNonEmptyString(parsed?.tagLine)
 
-  return tagLine && !baseName.includes('#') ? `${baseName}#${tagLine}` : baseName
+  return baseName && tagLine && !baseName.includes('#') ? `${baseName}#${tagLine}` : baseName
 }
 
 export function parseLobbyMembers(
@@ -341,7 +341,7 @@ export function parseLobbyMembers(
       const isLocalMember = (member.isLocalMember ?? false) || member.summonerId === localSummonerId
       let displayName = readDisplayName(entry)
 
-      if (displayName === 'Unknown summoner' && isLocalMember && currentSummoner) {
+      if (!displayName && isLocalMember && currentSummoner) {
         displayName = readDisplayName(currentSummoner)
       }
 
@@ -521,7 +521,7 @@ export function parseLobbyInvites(content: unknown): LobbyInvite[] {
     return [
       {
         fromSummonerId: invite.fromSummonerId == null ? null : SummonerId(invite.fromSummonerId),
-        fromSummonerName: invite.fromSummonerName ?? invite.fromSummonerDisplayName ?? 'Unknown summoner',
+        fromSummonerName: invite.fromSummonerName ?? invite.fromSummonerDisplayName ?? '',
         id: InvitationId(id),
         state: invite.state ?? null,
       },
@@ -550,7 +550,7 @@ export function parseLobbySentInvites(content: unknown): LobbySentInvite[] {
         id: InvitationId(id),
         state: invite.state ?? null,
         toSummonerId: invite.toSummonerId == null ? null : SummonerId(invite.toSummonerId),
-        toSummonerName: invite.toSummonerName ?? invite.toSummonerDisplayName ?? 'Unknown summoner',
+        toSummonerName: invite.toSummonerName ?? invite.toSummonerDisplayName ?? '',
       },
     ]
   })

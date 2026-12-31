@@ -17,6 +17,7 @@ import {
   PRACTICE_TOOL_LOBBY,
 } from './create-lobby-utils'
 
+import type { GameMode } from './create-lobby-types'
 import type { GameQueue } from '@/core/lcu/parsers/game-queues'
 
 function createQueue(
@@ -303,7 +304,7 @@ describe('create-lobby-utils', () => {
   })
 
   test('splits the modes by create-lobby category', () => {
-    const modes = [
+    const modes: GameMode[] = [
       { id: 'sr', nameKey: 'createLobby.modes.sr', queues: [queues[0], queues[1]] },
       { id: 'aram', nameKey: 'createLobby.modes.aram', queues: [queues[2]] },
       { id: 'coop', nameKey: 'createLobby.modes.coopVsAi', queues: [queues[3]] },
@@ -325,11 +326,11 @@ describe('create-lobby-utils', () => {
   })
 
   test("finds the steps that lead to the lobby's queue", () => {
-    const modes = [
+    const modes: GameMode[] = [
       { id: 'sr', nameKey: 'createLobby.modes.sr', queues: [queues[0], queues[1]] },
       { id: 'coop', nameKey: 'createLobby.modes.coopVsAi', queues: [queues[3]] },
     ]
-    const customModes = [{ id: 'custom-aram', nameKey: 'createLobby.modes.randomMap', queues: [queues[2]] }]
+    const customModes: GameMode[] = [{ id: 'custom-aram', nameKey: 'createLobby.modes.randomMap', queues: [queues[2]] }]
 
     expect(findQueueSelection(modes, customModes, 2)).toEqual({ category: 'pvp', modeId: 'sr', option: 2 })
     expect(findQueueSelection(modes, customModes, 4)).toEqual({ category: 'coop', modeId: 'coop', option: 4 })

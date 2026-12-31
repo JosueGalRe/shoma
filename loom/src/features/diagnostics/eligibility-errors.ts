@@ -105,10 +105,10 @@ export function translateLcuError(lcuError: unknown): EligibilityError | null {
   return null
 }
 
-export function getErrorMessageKey(error: EligibilityError): string {
+export function getErrorMessageKey(error: EligibilityError) {
   return error.messageKey
 }
 
-export function getErrorActionKey(error: EligibilityError): string {
+export function getErrorActionKey(error: EligibilityError) {
   return error.actionKey
 }

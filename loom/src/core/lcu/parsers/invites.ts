@@ -50,9 +50,10 @@ const InviteRecordSchema = object({
 })
 
 const InviteSchema = object({
-  gameMode: string(),
+  gameMode: nullable(string()),
   id: InvitationIdSchema,
-  inviterName: string(),
+  inviterName: nullable(string()),
+  mapId: nullable(finiteNumber),
   queueId: nullable(finiteNumber),
 })
 
@@ -66,41 +67,12 @@ function readTrimmedString(value: string | undefined): string | null {
   return trimmed || null
 }
 
-function readGameMode(record: InviteRecord): string {
-  const directMode = readTrimmedString(record.gameMode)
-
-  if (directMode) {
-    return directMode
-  }
-
-  const nestedMode = readTrimmedString(record.gameConfig?.gameMode)
-
-  if (nestedMode) {
-    return nestedMode
-  }
-
-  const queueId = record.gameConfig?.queueId ?? record.queueId
-
-  if (queueId !== undefined) {
-    return `Queue ${queueId}`
-  }
-
-  const mapId = record.gameConfig?.mapId ?? record.mapId
-
-  if (mapId !== undefined) {
-    return `Map ${mapId}`
-  }
-
-  return 'Unknown mode'
-}
-
-function readInviterName(record: InviteRecord): string {
+function readInviterName(record: InviteRecord): string | null {
   return (
     readTrimmedString(record.inviterName) ??
     readTrimmedString(record.fromSummonerName) ??
     readTrimmedString(record.fromDisplayName) ??
-    readTrimmedString(record.fromName) ??
-    'Unknown player'
+    readTrimmedString(record.fromName)
   )
 }
 
@@ -122,9 +94,10 @@ function toInvite(value: unknown): Invite | null {
   }
 
   return {
-    gameMode: readGameMode(record),
+    gameMode: readTrimmedString(record.gameMode) ?? readTrimmedString(record.gameConfig?.gameMode),
     id: InvitationId(id),
     inviterName: readInviterName(record),
+    mapId: record.gameConfig?.mapId ?? record.mapId ?? null,
     queueId: record.gameConfig?.queueId ?? record.queueId ?? null,
   }
 }

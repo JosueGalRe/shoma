@@ -1,11 +1,12 @@
-import type { TranslationNode } from '../i18n-types'
+import type { TranslationCatalog } from '../i18n-types'
+import type en from './en'
 
 const es = {
   actions: {
     adjustParty: 'Ajusta tu grupo.',
     buyChampions: 'Compra más campeones.',
     checkRanks: 'Revisa los rangos del grupo.',
-    configureSwiftplay: 'Completa la configuración de Swiftplay.',
+    configureSwiftplay: 'Completa la configuración de Partida casual.',
     levelUp: 'Sigue jugando para desbloquearlo.',
     restartClient: 'Reinicia el cliente de League.',
     selectMode: 'Selecciona un modo diferente.',
@@ -185,7 +186,7 @@ const es = {
     invite: 'Invitar',
     leave: 'Salir',
     loading: 'Cargando...',
-    ok: 'OK',
+    ok: 'Aceptar',
     retry: 'Reintentar',
     save: 'Guardar',
   },
@@ -194,7 +195,7 @@ const es = {
     codeValidation: 'El código debe tener exactamente 6 dígitos',
     connect: 'Conectar',
     connecting: 'Conectando...',
-    connectingToRelay: 'Conectando con Relay...',
+    connectingToRelay: 'Conectando con el servidor...',
     enterCode: 'Ingresa el código de 6 dígitos',
     errors: {
       denied: 'La app de escritorio denegó la conexión.',
@@ -203,7 +204,7 @@ const es = {
       invalidToken: 'Token de conexión inválido.',
       malformedMessage: 'Se recibió un mensaje malformado del servidor.',
       missingPubkey: 'Falta la clave pública para la conexión segura.',
-      relayUnreachable: 'No se pudo conectar a Relay. ¿Está ejecutándose la app de escritorio?',
+      relayUnreachable: 'No se pudo conectar al servidor. ¿Está ejecutándose la app de escritorio?',
       serverError: 'Ocurrió un error interno en el servidor.',
       sessionExpired: 'Tu sesión ha expirado. Por favor, conéctate de nuevo.',
       unknown: 'Ocurrió un error desconocido.',
@@ -255,7 +256,7 @@ const es = {
       training: 'Entrenamiento',
     },
     confirm: 'Confirmar',
-    createError: 'No se pudo crear el lobby. Inténtalo de nuevo.',
+    createError: 'No se pudo crear la sala. Inténtalo de nuevo.',
     custom: {
       addDelay: 'Con retraso',
       allowSpectators: 'Permitir espectadores',
@@ -271,7 +272,7 @@ const es = {
       spectators: {
         all: 'Todos',
         friends: 'Solo lista de amigos',
-        lobby: 'Solo el lobby',
+        lobby: 'Solo la sala',
         none: 'Nadie',
       },
       teamSize: 'Tamaño del equipo',
@@ -305,7 +306,7 @@ const es = {
       mode: 'Elige el modo',
       option: 'Elige el submodo',
     },
-    title: 'Crear lobby',
+    title: 'Crear sala',
   },
   custom: {
     addBot: 'Agregar bot',
@@ -317,7 +318,7 @@ const es = {
     team: 'Equipo {{number}}',
   },
   dashboard: {
-    createLobby: 'Crear nuevo lobby',
+    createLobby: 'Crear nueva sala',
     ready: '¿Listo para jugar?',
     welcome: 'Bienvenido a Sho’ma',
   },
@@ -327,7 +328,7 @@ const es = {
     generic: 'Algo salió mal.',
     insufficientChampions: 'No hay suficientes campeones disponibles para clasificatoria.',
     invalidPartySize: 'El tamaño del grupo no es válido para este modo.',
-    invalidSwiftplayConfig: 'Falta la configuración de Swiftplay.',
+    invalidSwiftplayConfig: 'Falta la configuración de Partida casual.',
     leaverPenalty: 'Un jugador tiene una penalización de cola.',
     lowLevel: 'Este modo se desbloquea más adelante.',
     missingRoles: 'Falta seleccionar roles.',
@@ -341,7 +342,7 @@ const es = {
   gameflow: {
     transition: {
       champSelect: 'Entrando a selección...',
-      lobby: 'Sincronizando lobby...',
+      lobby: 'Sincronizando la sala...',
       queue: 'Entrando a cola...',
       updating: 'Actualizando...',
     },
@@ -349,7 +350,11 @@ const es = {
   invites: {
     accept: 'Aceptar',
     decline: 'Rechazar',
+    map: 'Mapa {{id}}',
+    queue: 'Cola {{id}}',
     received: '{{inviterName}} te invitó a {{match}}',
+    unknownMode: 'Modo desconocido',
+    unknownPlayer: 'Un jugador desconocido',
   },
   layout: {
     rotateDeviceBody: 'Gira tu dispositivo a modo vertical',
@@ -357,12 +362,12 @@ const es = {
   },
   lobby: {
     changeMode: 'Cambiar modo',
-    closedParty: 'Party cerrada',
+    closedParty: 'Grupo cerrado',
     errors: {
-      cancelReadyFailed: 'No se pudo cancelar el listo.',
+      cancelReadyFailed: 'No se pudo cancelar la confirmación.',
       changeRoleFailed: 'No se pudieron actualizar las preferencias de rol.',
       clientNotConnected: 'El cliente de League todavía no está conectado.',
-      deleteLobbyFailed: 'No se pudo salir del lobby.',
+      deleteLobbyFailed: 'No se pudo salir de la sala.',
       enterSummonerName: 'Ingresa un nombre de invocador para invitar.',
       invitePlayerFailed: 'No se pudo invitar al jugador.',
       invitePrivilegeFailed: 'No se pudo cambiar el permiso de invitar.',
@@ -371,10 +376,11 @@ const es = {
       leaveMatchFailed: 'No se pudo salir del fin de la partida.',
       leaveQueueFailed: 'No se pudo salir de la cola.',
       noInvitePermission: 'No tienes permiso para invitar jugadores.',
-      onlyOwnerCanKick: 'Solo el dueño del lobby puede expulsar jugadores.',
-      onlyOwnerCanPromote: 'Solo el dueño del lobby puede promover jugadores.',
+      onlyOwnerCanKick: 'Solo el dueño de la sala puede expulsar jugadores.',
+      onlyOwnerCanPromote: 'Solo el dueño de la sala puede promover jugadores.',
       promotePlayerFailed: 'No se pudo promover al jugador.',
       readyFailed: 'No se pudo marcar que estás listo.',
+      setPartyTypeFailed: 'No se pudo cambiar la privacidad del grupo.',
       summonerNotFound: 'No se pudo encontrar al invocador.',
     },
     invitePlayer: 'Invitar jugador',
@@ -386,8 +392,8 @@ const es = {
       title: 'Invitar',
     },
     kicked: 'Lo sentimos, te expulsaron del grupo',
-    leaveConfirm: '¿Salir del lobby?',
-    leaveLobby: 'Salir del lobby',
+    leaveConfirm: '¿Salir de la sala?',
+    leaveLobby: 'Salir de la sala',
     matchEnded: 'Fin de la partida',
     matchInProgress: 'La partida sigue en curso...',
     member: 'Miembro',
@@ -402,7 +408,7 @@ const es = {
     members: 'Miembros',
     moveToSlot: 'Moverme al equipo {{team}}',
     noAvailablePlayers: 'No hay jugadores disponibles para invitar.',
-    openParty: 'Party abierta',
+    openParty: 'Grupo abierto',
     owner: 'Dueño',
     primaryRole: 'Rol principal',
     quickPlay: {
@@ -410,7 +416,7 @@ const es = {
       aboutSpell: 'Acerca de {{name}}',
       allPositions: 'Todas las posiciones',
       apply: 'Aplicar',
-      cancelReady: 'Cancelar listo',
+      cancelReady: 'Cancelar confirmación',
       champion: 'Campeón',
       championFirstRunes: 'Elige un campeón antes de elegir runas',
       championFirstSpells: 'Elige un campeón antes de elegir hechizos',
@@ -481,7 +487,7 @@ const es = {
       scarcePositionCoverage: 'Cada jugador debe elegir al menos una posición prioritaria',
       scarcePositionCoverageSelf: 'Debes elegir al menos una posición prioritaria',
       scarcePositionsNotAvailable:
-        'Perdiste conexión a nuestros servicios de Partida Casual. Por favor, cierra la sala y crea una nueva. Si el problema persiste, reinicia tu cliente.',
+        'Perdiste la conexión con nuestros servicios de Partida casual. Cierra la sala y crea una nueva. Si el problema persiste, reinicia el cliente.',
     },
     roles: {
       bottom: 'Inferior',
@@ -494,19 +500,20 @@ const es = {
     },
     secondaryRole: 'Rol secundario',
     selectPosition: 'Elige tu posición',
-    title: 'Lobby',
+    title: 'Sala',
+    unknownSummoner: 'Invocador desconocido',
   },
   modes: {
     aram: 'ARAM',
     arena: 'Arena',
     clash: 'Clash',
-    classic: 'Classic',
+    classic: 'Clásico',
     coopVsAi: 'Cooperativo vs. IA',
     custom: 'Personalizada',
-    normalDraft: 'Normal Draft',
+    normalDraft: 'Normal (reclutamiento)',
     rankedFlex: 'Clasificatoria Flexible',
     rankedSoloDuo: 'Clasificatoria Solo/Dúo',
-    swiftplay: 'Swiftplay',
+    swiftplay: 'Partida casual',
   },
   notifications: {
     inviteReceived: {
@@ -518,7 +525,7 @@ const es = {
       title: 'Tiempo bajo',
     },
     matchFound: {
-      body: 'El ready check está activo. Acepta o rechaza la partida.',
+      body: 'Acepta o rechaza la partida.',
       title: 'Partida encontrada',
     },
     queueCancelled: {
@@ -527,7 +534,7 @@ const es = {
     },
     readyCheck: {
       body: 'Acepta o rechaza antes de que se acabe el tiempo.',
-      title: 'Ready check',
+      title: '¿Estás listo?',
     },
     yourTurnBan: {
       body: 'Elige un campeón para bloquear y confirma.',
@@ -580,7 +587,7 @@ const es = {
     activity: {
       champSelect: 'Selección de campeón',
       inGame: 'En partida',
-      inLobby: 'En lobby',
+      inLobby: 'En la sala',
       inQueue: 'En cola',
     },
     addFolder: {
@@ -607,15 +614,16 @@ const es = {
       sent: 'Solicitud de amistad enviada',
       sentRequests: 'Solicitudes enviadas',
       submit: 'Agregar amigo',
-      tagLine: 'Tag line',
+      tagLine: 'Etiqueta',
       title: 'Agregar amigo',
     },
     chat: {
       empty: 'Aún no hay mensajes',
       failed: 'No se pudo enviar el mensaje',
-      invite: 'Invitar al lobby',
-      inviteSent: 'Invitaste a {{name}} al lobby',
+      invite: 'Invitar a la sala',
+      inviteSent: 'Invitaste a {{name}} a la sala',
       invited: 'Invitación enviada',
+      loadFailed: 'No se pudo cargar el chat de League: {{message}}',
       message: 'Mensaje',
       messagePlaceholder: 'Escribe un mensaje',
       send: 'Enviar',
@@ -633,6 +641,7 @@ const es = {
       offline: 'Desconectado',
       otherServers: 'Otros servidores',
     },
+    loadFriendsFailed: 'No se pudo cargar la lista de amigos de League: {{message}}',
     loading: 'Cargando amigos',
     open: 'Abrir social',
     openUnread_one: 'Abrir social, {{count}} mensaje sin leer',
@@ -655,6 +664,7 @@ const es = {
       riotMobile: 'Riot Mobile',
     },
     title: 'Social',
+    unknownFriend: 'Amigo desconocido',
     unread_one: '{{count}} mensaje sin leer',
     unread_other: '{{count}} mensajes sin leer',
   },
@@ -669,6 +679,6 @@ const es = {
     updateNow: 'Actualizar ahora',
     updating: 'Actualizando…',
   },
-} satisfies TranslationNode
+} satisfies TranslationCatalog<typeof en>
 
 export default es

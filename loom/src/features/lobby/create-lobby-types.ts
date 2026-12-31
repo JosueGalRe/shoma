@@ -1,10 +1,11 @@
 import type { GameQueue } from '@/core/lcu/parsers/game-queues'
+import type { TranslationKey } from '@/i18n'
 import type { LcuLobbyCustomBody } from '@shoma/protocol-contract'
 
 export interface GameMode {
   icon?: ModeIcon
   id: string
-  nameKey: string
+  nameKey: TranslationKey
   queues: GameQueue[]
 }
 

@@ -34,7 +34,7 @@ const remoteMember: LobbyMember = {
 
 const unknownLocalMember: LobbyMember = {
   ...localMember,
-  displayName: 'Unknown summoner',
+  displayName: '',
 }
 
 const roleRequiredMember: LobbyMember = {

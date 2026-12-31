@@ -6,16 +6,22 @@ import { resolveLanguage, supportedLanguages } from './config-utils'
 import en from './translations/en'
 import es from './translations/es'
 
-i18next.on('languageChanged', (language) => {
+const language = useSettingsStore.getState().language ?? resolveLanguage()
+
+if (typeof document !== 'undefined') {
   document.documentElement.lang = language
-})
+
+  i18next.on('languageChanged', (nextLanguage) => {
+    document.documentElement.lang = nextLanguage
+  })
+}
 
 void init({
   fallbackLng: 'en',
   interpolation: {
     escapeValue: false,
   },
-  lng: useSettingsStore.getState().language ?? resolveLanguage(),
+  lng: language,
   load: 'languageOnly',
   resources: {
     en: {

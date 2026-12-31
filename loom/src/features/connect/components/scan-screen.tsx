@@ -7,7 +7,7 @@ import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create, keyframes } from '@stylexjs/stylex'
 
 import { Logo } from '@/components/logo'
-import { useTranslation } from '@/i18n'
+import { type TranslationKey, useTranslation } from '@/i18n'
 
 import { useQrScanner } from '../scan/use-qr-scanner'
 
@@ -17,7 +17,7 @@ import { ConnectLink } from './connect-link'
 import type { QrScannerStatus } from '../scan/use-qr-scanner-types'
 import type { ScanScreenProps } from './scan-screen-types'
 
-const MESSAGE_KEYS: Record<QrScannerStatus, string> = {
+const MESSAGE_KEYS: Record<QrScannerStatus, TranslationKey> = {
   denied: 'connection.scan.denied',
   failed: 'connection.scan.failed',
   paused: 'connection.scan.paused',

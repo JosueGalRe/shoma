@@ -1,10 +1,11 @@
 import type { AvailableBot, CustomLobbySeat } from '@/core/lcu/parsers/custom-lobby'
 import type { LobbyRole } from '@/core/lcu/parsers/lobby'
+import type { TranslationKey } from '@/i18n'
 
 const BOT_POSITIONS: LobbyRole[] = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
 
 // The client's names for a custom game's pick strategy (rcp-fe-lol-parties CUSTOM_GAME_MUTATOR_NAMES)
-const GAME_TYPE_KEYS: Record<string, string> = {
+const GAME_TYPE_KEYS: Record<string, TranslationKey> = {
   GAME_CFG_DRAFT_STD: 'createLobby.gameTypes.draft',
   GAME_CFG_DRAFT_TOURNAMENT: 'createLobby.gameTypes.tournament',
   GAME_CFG_PICK_BLIND: 'createLobby.gameTypes.blind',
@@ -14,8 +15,8 @@ const GAME_TYPE_KEYS: Record<string, string> = {
   GAME_CFG_TEAM_BUILDER_RANDOM: 'createLobby.gameTypes.allRandom',
 }
 
-export function getCustomGameTypeKey(mutatorName: string | null): string | undefined {
-  return mutatorName ? GAME_TYPE_KEYS[mutatorName] : undefined
+export function getCustomGameTypeKey(mutatorName: string | null) {
+  return mutatorName && Object.hasOwn(GAME_TYPE_KEYS, mutatorName) ? GAME_TYPE_KEYS[mutatorName] : undefined
 }
 
 export interface CustomBotPickInputs {

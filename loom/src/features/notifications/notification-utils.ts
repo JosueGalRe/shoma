@@ -2,6 +2,7 @@ import { i18n } from '@/i18n'
 import { isRecord } from '@/lib/type-guards'
 
 import type { NotificationEvent, NotificationTemplate, SystemNotificationOptions } from './notification-types'
+import type { TranslationKey } from '@/i18n'
 
 export const notificationTemplates: Record<NotificationEvent, NotificationTemplate> = {
   'invite-received': {
@@ -251,6 +252,11 @@ export function vibrate(pattern: number | number[] = 80): void {
   }
 }
 
+// System notifications snapshot the language at dispatch, including inside Solid effect callbacks.
+function notificationText(key: TranslationKey, data: Record<string, string> = {}): string {
+  return i18n.t(key, data)
+}
+
 export function translateNotification(
   event: NotificationEvent,
   data: Record<string, string> = {},
@@ -258,8 +264,8 @@ export function translateNotification(
   const template = notificationTemplates[event]
 
   return {
-    body: i18n.t(template.bodyKey, data),
-    title: i18n.t(template.titleKey, data),
+    body: notificationText(template.bodyKey, data),
+    title: notificationText(template.titleKey, data),
   }
 }
 
@@ -268,8 +274,8 @@ export function showEventNotification(event: NotificationEvent, data: Record<str
   const readyCheck = event === 'match-found' || event === 'ready-check'
   const actions = readyCheck
     ? [
-        { action: 'ready-check-accept', title: i18n.t('readyCheck.accept') },
-        { action: 'ready-check-decline', title: i18n.t('readyCheck.decline') },
+        { action: 'ready-check-accept', title: notificationText('readyCheck.accept') },
+        { action: 'ready-check-decline', title: notificationText('readyCheck.decline') },
       ]
     : undefined
 

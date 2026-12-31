@@ -10,6 +10,7 @@ import { readQueryData } from '@/core/query-utils'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { useSharedRelayClient } from '@/core/relay/use-relay-client'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
+import { t } from '@/i18n'
 
 import { matchesPuuid } from '../lib/friend-utils'
 
@@ -47,7 +48,7 @@ export function findConversationForFriend(conversations: LcuConversation[], frie
 }
 
 function formatChatError(error: Error | null): string | null {
-  return error ? `Unable to load League chat: ${error.message}` : null
+  return error ? t('social.chat.loadFailed', { message: error.message }) : null
 }
 
 function resolveSelectedConversation(

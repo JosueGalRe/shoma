@@ -1,3 +1,5 @@
+import type { TranslationKey } from '@/i18n'
+
 export type EligibilityErrorCode =
   | 'low-level'
   | 'insufficient-champions'
@@ -14,8 +16,8 @@ export type EligibilityErrorCode =
 
 export interface EligibilityError {
   code: EligibilityErrorCode
-  messageKey: string
-  actionKey: string
+  messageKey: TranslationKey
+  actionKey: TranslationKey
   affectedSummoner?: string
 }
 
