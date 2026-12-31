@@ -1,6 +1,7 @@
 import { LcuPaths } from '@shoma/protocol-contract'
 
 import {
+  bannerSkinsDescriptor,
   companionInventoryDescriptor,
   companionLastAcquiredDescriptor,
   companionPickerDescriptor,
@@ -136,6 +137,10 @@ function emoteSlot(itemId: number) {
 // Under the captures: a loadout captured from an account goes before this one
 export const SIM_COSMETICS: SimCaptures = Object.fromEntries(
   [
+    {
+      content: [{ assetPath: '/lol-game-data/assets/ASSETS/Regalia/BannerSkins/default.png', id: '1', regaliaType: 'kBanner' }],
+      path: bannerSkinsDescriptor.path,
+    },
     { content: true, path: emoteButtonDescriptor.path },
     { content: true, path: emotePanelDescriptor.path },
     { content: true, path: companionPickerDescriptor.path },

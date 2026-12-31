@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import {
   accountLoadoutDescriptor,
+  bannerSkinsDescriptor,
   championAbilitiesDescriptor,
   COMPANION_SELECTION_PATH,
   companionInventoryDescriptor,
@@ -10,6 +11,7 @@ import {
   emoteCatalogDescriptor,
 } from '@/core/lcu/queries'
 import { readSelectedCompanionId } from '@/features/champ-select/account-save'
+import { getMemberRegalia } from '@/screens/lobby/components/lobby-party-utils'
 
 import { SIM_COSMETICS } from './sim-cosmetics'
 import { SimWorld } from './sim-world'
@@ -30,6 +32,13 @@ describe('the made-up cosmetics', () => {
 
     return inventory && readSelectedCompanionId(inventory)
   }
+
+  it('provide a lobby banner without a captured player summary', () => {
+    const { content } = world.request('GET', bannerSkinsDescriptor.path)
+    const regalia = getMemberRegalia(null, bannerSkinsDescriptor.parse(content))
+
+    expect(regalia.bannerUrl).toMatch(/\/bannerskins\/default\.png$/u)
+  })
 
   it('are what loom reads of the client', () => {
     const { content } = world.request('GET', emoteCatalogDescriptor.path)
