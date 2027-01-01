@@ -5,11 +5,7 @@ Updated: 2027-01-01.
 
 ## Product / Next Milestones
 
-### 1. Non-Latin multi-language catalogs & font fallbacks (`packages/ui/`, `landing/`, `loom/`, `conduit/`)
-
-All Latin-script Europe & Brazil catalogs (`en`, `es`, `pt-BR`, `fr`, `de`, `it`, `pl`, `tr`) are complete across all three apps (`docs/i18n.md`). Next wave: add matching CJK/Cyrillic font fallbacks in `@shoma/ui`, `landing`, and `conduit` (and verify uppercase/letter-spacing), then add `ko`, `ja`, `zh-TW`/`zh-CN`, and `ru`.
-
-### 2. Lobby avatar frames (`loom/`)
+### 1. Lobby avatar frames (`loom/`)
 
 Re-evaluate how to display prestige and ranked frames (`prestigeCrestBorderLevel` / regalia) in `loom/src/screens/lobby/components/lobby-party.tsx` without overlapping neighboring carousel avatars or pushing summoner names down.
 
