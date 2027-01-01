@@ -26,13 +26,13 @@ export async function swapBenchChampion(transport: LcuTransport, championId: Cha
 
 export type SwapCommand =
   | { readonly kind: 'champion'; readonly id: number; readonly call: 'accept' | 'cancel' | 'decline' | 'request' }
-  | { readonly kind: 'position'; readonly id: number; readonly call: 'accept' | 'decline' }
+  | { readonly kind: 'pickOrder' | 'position'; readonly id: number; readonly call: 'accept' | 'decline' }
 
 export async function postSwap(transport: LcuTransport, command: SwapCommand): Promise<boolean> {
   const path =
-    command.kind === 'position'
-      ? LcuPaths.champSelect.positionSwap(command.id, command.call)
-      : LcuPaths.champSelect.championSwap(command.id, command.call)
+    command.kind === 'champion'
+      ? LcuPaths.champSelect.championSwap(command.id, command.call)
+      : LcuPaths.champSelect[`${command.kind}Swap`](command.id, command.call)
   const result = await transport.request(path, LcuHttpMethod.POST)
 
   return isSuccessfulStatus(result.status)

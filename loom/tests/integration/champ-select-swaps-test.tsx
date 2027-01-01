@@ -10,6 +10,9 @@ import { i18n } from '@/i18n'
 import { ChampSelectScreen } from '@/screens/champ-select/champ-select-screen'
 import { createMockLcuTransport } from '@/testing/lcu-mock'
 
+import recordedDraft from '../fixtures/champ-select/20260803-095011-session.json'
+import pickOrderSwaps from '../fixtures/champ-select/20260803-095037-pick-order-swaps.json'
+
 const draft = {
   actions: [],
   gameId: 100,
@@ -95,6 +98,29 @@ test.each(['accept', 'decline'])('can %s an incoming position swap before anyone
   expect(dialog()?.textContent).toContain('Support')
   await answerSwap(answer)
   expect(transport.request).toHaveBeenCalledWith(path, LcuHttpMethod.POST)
+})
+
+test.each(['accept', 'decline'])('can %s a recorded pick order swap using the swap id', async (answer) => {
+  const path = `/lol-champ-select/v1/session/pick-order-swaps/18/${answer}`
+  transport.setState(path, null, 204)
+  transport.emitUpdate(session, { ...recordedDraft, pickOrderSwaps })
+  await settle()
+
+  expect(dialog()).not.toBeNull()
+  expect(dialog()?.textContent).toContain('pick #5')
+  await answerSwap(answer)
+  expect(transport.request).toHaveBeenCalledWith(path, LcuHttpMethod.POST)
+})
+
+test('a withdrawn pick order swap closes without a reply', async () => {
+  transport.emitUpdate(session, { ...recordedDraft, pickOrderSwaps })
+  await settle()
+  expect(dialog()).not.toBeNull()
+
+  transport.emitUpdate(session, recordedDraft)
+  await settle()
+  expect(dialog()).toBeNull()
+  expect(transport.request).not.toHaveBeenCalledWith(expect.anything(), LcuHttpMethod.POST)
 })
 
 test('a champion trade with the same id still goes to champion swaps', async () => {

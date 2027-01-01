@@ -16,12 +16,14 @@ export function SwapModal(props: SwapModalProps) {
   const [isSending, setIsSending] = createSignal(false)
 
   const trade = createMemo(() => {
-    const position = props.champSelect.session?.positionSwaps?.find(({ state }) => {
-      return state === 'RECEIVED'
-    })
+    for (const kind of ['position', 'pickOrder'] as const) {
+      const received = props.champSelect.session?.[`${kind}Swaps`]?.find(({ state }) => {
+        return state === 'RECEIVED'
+      })
 
-    if (position) {
-      return { ...position, kind: 'position' as const }
+      if (received) {
+        return { ...received, kind }
+      }
     }
 
     const champion =
@@ -42,9 +44,18 @@ export function SwapModal(props: SwapModalProps) {
       return prev ?? { dismiss: '', title: '' }
     }
 
-    const ally = props.champSelect.team.find(({ cellId }) => {
+    const index = props.champSelect.team.findIndex(({ cellId }) => {
       return cellId === current.cellId
     })
+
+    if (current.kind === 'pickOrder') {
+      return {
+        dismiss: t('common.decline'),
+        title: index === -1 ? t('champSelect.trade.pickOrderUnknown') : t('champSelect.trade.pickOrder', { pick: index + 1 }),
+      }
+    }
+
+    const ally = props.champSelect.team[index]
 
     if (current.kind === 'position') {
       const role = readRole(ally?.assignedPosition?.toUpperCase())

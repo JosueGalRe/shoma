@@ -23,6 +23,9 @@ export const LcuPaths = {
     mySelection: '/lol-champ-select/v1/session/my-selection',
     mySelectionReroll: '/lol-champ-select/v1/session/my-selection/reroll',
     ongoingChampionSwap: '/lol-champ-select/v1/ongoing-champion-swap',
+    pickOrderSwap(id: number, call: 'accept' | 'decline') {
+      return `/lol-champ-select/v1/session/pick-order-swaps/${id}/${call}`
+    },
     pickableChampionIds: '/lol-champ-select/v1/pickable-champion-ids',
     pickableSkinIds: '/lol-champ-select/v1/pickable-skin-ids',
     positionSwap(id: number, call: 'accept' | 'decline') {

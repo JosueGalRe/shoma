@@ -165,6 +165,8 @@ const es = {
       accept: 'Aceptar',
       ask: 'Pedir {{champion}}',
       cancel: 'Cancelar el cambio por {{champion}}',
+      pickOrder: '¿Cambiar tu turno por el #{{pick}} de tu equipo?',
+      pickOrderUnknown: '¿Intercambiar turnos de selección con tu compañero?',
       position: '¿Cambiar tu posición por {{role}}?',
       positionUnknown: '¿Intercambiar posiciones con tu compañero?',
       title: '¿Cambiar por {{champion}}?',
