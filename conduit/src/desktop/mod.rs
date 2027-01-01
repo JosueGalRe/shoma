@@ -714,7 +714,11 @@ mod tests {
             HostChannel::new(),
             PreferencesFile::new(None),
         );
-        for (tag, language) in [("ES_sv", Language::Es), ("fr-FR", Language::En)] {
+        for (tag, language) in [
+            ("ES_sv", Language::Es),
+            ("fr-FR", Language::Fr),
+            ("ja-JP", Language::En),
+        ] {
             native::speaks(&app, &Value::from(tag));
             assert_eq!(app.language(), language);
             assert!(matches!(app.next(), Some(Main::Speaks(sent)) if sent == language));

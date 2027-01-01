@@ -11,13 +11,28 @@ type Bundle = FluentBundle<FluentResource>;
 pub enum Language {
     En,
     Es,
+    PtBr,
+    Fr,
+    De,
+    It,
+    Pl,
+    Tr,
 }
 
 impl Language {
     pub const DEFAULT: Self = Self::En;
 
     /// In the order shown in Settings.
-    pub const ALL: [Self; 2] = [Self::Es, Self::En];
+    pub const ALL: [Self; 8] = [
+        Self::Es,
+        Self::En,
+        Self::PtBr,
+        Self::Fr,
+        Self::De,
+        Self::It,
+        Self::Pl,
+        Self::Tr,
+    ];
 
     pub fn from_tag(tag: &str) -> Self {
         let normalized = tag.trim().replace('_', "-");
@@ -42,13 +57,19 @@ impl Language {
         match self {
             Self::En => "en",
             Self::Es => "es",
+            Self::PtBr => "pt-BR",
+            Self::Fr => "fr",
+            Self::De => "de",
+            Self::It => "it",
+            Self::Pl => "pl",
+            Self::Tr => "tr",
         }
     }
 
     pub const fn uses_12_hour_clock(self) -> bool {
         match self {
             Self::En => true,
-            Self::Es => false,
+            Self::Es | Self::PtBr | Self::Fr | Self::De | Self::It | Self::Pl | Self::Tr => false,
         }
     }
 
@@ -56,15 +77,33 @@ impl Language {
         match self {
             Self::En => include_str!("../locales/en/main.ftl"),
             Self::Es => include_str!("../locales/es/main.ftl"),
+            Self::PtBr => include_str!("../locales/pt-BR/main.ftl"),
+            Self::Fr => include_str!("../locales/fr/main.ftl"),
+            Self::De => include_str!("../locales/de/main.ftl"),
+            Self::It => include_str!("../locales/it/main.ftl"),
+            Self::Pl => include_str!("../locales/pl/main.ftl"),
+            Self::Tr => include_str!("../locales/tr/main.ftl"),
         }
     }
 
     fn bundle(self) -> &'static Bundle {
         static EN: LazyLock<Bundle> = LazyLock::new(|| Language::En.load());
         static ES: LazyLock<Bundle> = LazyLock::new(|| Language::Es.load());
+        static PT_BR: LazyLock<Bundle> = LazyLock::new(|| Language::PtBr.load());
+        static FR: LazyLock<Bundle> = LazyLock::new(|| Language::Fr.load());
+        static DE: LazyLock<Bundle> = LazyLock::new(|| Language::De.load());
+        static IT: LazyLock<Bundle> = LazyLock::new(|| Language::It.load());
+        static PL: LazyLock<Bundle> = LazyLock::new(|| Language::Pl.load());
+        static TR: LazyLock<Bundle> = LazyLock::new(|| Language::Tr.load());
         match self {
             Self::En => &EN,
             Self::Es => &ES,
+            Self::PtBr => &PT_BR,
+            Self::Fr => &FR,
+            Self::De => &DE,
+            Self::It => &IT,
+            Self::Pl => &PL,
+            Self::Tr => &TR,
         }
     }
 
@@ -165,14 +204,31 @@ mod tests {
         assert_eq!(Language::from_tag("es-MX"), Language::Es);
         assert_eq!(Language::from_tag(" ES_419 "), Language::Es);
         assert_eq!(Language::from_tag("en-GB"), Language::En);
-        assert_eq!(Language::from_tag("pt-BR"), Language::DEFAULT);
+        assert_eq!(Language::from_tag("pt-BR"), Language::PtBr);
+        assert_eq!(Language::from_tag("pt_PT"), Language::PtBr);
+        assert_eq!(Language::from_tag("fr-CA"), Language::Fr);
+        assert_eq!(Language::from_tag("de-AT"), Language::De);
+        assert_eq!(Language::from_tag("it-IT"), Language::It);
+        assert_eq!(Language::from_tag("pl"), Language::Pl);
+        assert_eq!(Language::from_tag("tr-TR"), Language::Tr);
+        assert_eq!(Language::from_tag("ja-JP"), Language::DEFAULT);
         assert_eq!(Language::from_tag(""), Language::DEFAULT);
     }
 
     #[test]
     fn clock_format_matches_locale_metadata() {
         assert!(Language::En.uses_12_hour_clock());
-        assert!(!Language::Es.uses_12_hour_clock());
+        for language in [
+            Language::Es,
+            Language::PtBr,
+            Language::Fr,
+            Language::De,
+            Language::It,
+            Language::Pl,
+            Language::Tr,
+        ] {
+            assert!(!language.uses_12_hour_clock(), "{language:?}");
+        }
     }
 
     #[test]

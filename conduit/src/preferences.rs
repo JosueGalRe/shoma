@@ -308,7 +308,7 @@ mod tests {
     fn only_values_conduit_knows_come_in() {
         let dir = Dir::new();
         let file = dir.start();
-        for language in ["", "fr", "ES", "es-SV", "null"] {
+        for language in ["", "ja", "ES", "es-SV", "null"] {
             assert!(file.choose(Preference::Language, language).is_err());
         }
         for version in ["", "later", "v0.3.1", "0.3.1 ", "0.3.1\n"] {
@@ -342,7 +342,7 @@ mod tests {
                 Some("es"),
                 None,
             ),
-            (r#"{"language":"fr","dismissedVersion":null}"#, None, None),
+            (r#"{"language":"ja","dismissedVersion":null}"#, None, None),
         ] {
             let dir = Dir::with(contents);
             let read = dir.start().read();

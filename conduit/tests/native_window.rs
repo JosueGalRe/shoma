@@ -1368,7 +1368,7 @@ fn a_request_goes_before_the_settings_and_their_list() {
 
 #[test]
 fn the_settings_fit_their_panel_in_both_languages() {
-    for language in ["es", "en"] {
+    for language in conduit::tray::Language::ALL {
         let mut app = start("connected");
         app.send_host_event(host::VERSION, json!("0.3.0")).unwrap();
         open_settings(&mut app);
@@ -1378,27 +1378,55 @@ fn the_settings_fit_their_panel_in_both_languages() {
         app.press(CHECK).unwrap();
         let checked = json!({ "attempt": 2, "failed": false, "version": "10.10.10-beta.1" });
         app.send_host_event(host::UPDATE_CHECKED, checked).unwrap();
-        app.send_host_event(host::LANGUAGE, json!(language))
+        app.send_host_event(host::LANGUAGE, json!(language.tag()))
             .unwrap();
         app.settle();
-        for (prefix, right) in [
-            ("No se pudo cambiar", 489.0),
-            ("Couldn’t change", 489.0),
-            ("Versión 10", 298.0),
-            ("Version 10", 298.0),
-            ("Conduit 0", 298.0),
-            ("GitHub", 298.0),
-        ] {
+        let checks = [
+            (language.autostart_failed(), 489.0),
+            (language.update_available("10.10.10-beta…"), 298.0),
+            (language.settings_version("0.3.0"), 298.0),
+            (language.project_link(), 298.0),
+        ];
+        for (expected, right) in &checks {
+            let mut matched = false;
             for node in app.screen().layout_nodes() {
                 if node
                     .text
-                    .is_some_and(|text| text.text.text.starts_with(prefix))
+                    .is_some_and(|text| text.text.text.as_str() == expected.as_str())
                 {
+                    matched = true;
                     let (at, size) = (node.bounds.origin, node.bounds.size);
-                    assert!(at.x.0 + size.width.0 <= right, "{prefix} {:?}", node.bounds);
+                    assert!(
+                        at.x.0 + size.width.0 <= *right,
+                        "{language:?} {expected:?} {:?}",
+                        node.bounds
+                    );
                     assert!(
                         at.y.0 + size.height.0 <= 339.0,
-                        "{prefix} {:?}",
+                        "{language:?} {expected:?} {:?}",
+                        node.bounds
+                    );
+                }
+            }
+            assert!(
+                matched,
+                "{language:?}: missing {expected:?}; texts={:?}",
+                app.screen()
+                    .layout_nodes()
+                    .into_iter()
+                    .filter_map(|n| n.text.map(|t| t.text.text.clone()))
+                    .collect::<Vec<_>>()
+            );
+        }
+        // Footer indicators must stay inside their slots (x=24..172 and x=172..343).
+        for node in app.screen().layout_nodes() {
+            if let Some(text) = node.text {
+                let (at, size) = (node.bounds.origin, node.bounds.size);
+                if at.y.0 >= 340.0 && at.x.0 < 172.0 {
+                    assert!(
+                        at.x.0 + size.width.0 <= 172.0,
+                        "{language:?} footer relay {:?} {:?}",
+                        text.text.text,
                         node.bounds
                     );
                 }
@@ -1663,7 +1691,8 @@ fn the_app_hears_the_language_the_window_speaks() {
     for (system, tag, other) in [
         ("es-SV", "es", "en"),
         ("en-US", "en", "es"),
-        ("fr-FR", "en", "es"),
+        ("fr-FR", "fr", "es"),
+        ("ja-JP", "en", "es"),
     ] {
         let mut config = EngineConfig::new(root());
         config.environment.locale = Locale::parse(system).unwrap();
@@ -2448,38 +2477,38 @@ fn every_text_of_an_update_fits_in_both_languages() {
         if !fixture.starts_with("update-") {
             continue;
         }
-        for language in ["es", "en"] {
+        for language in conduit::tray::Language::ALL {
             let mut app = start(fixture);
             app.send_host_event(host::VERSION, json!("10.20.30-beta.12345"))
                 .unwrap();
-            app.send_host_event(host::LANGUAGE, json!(language))
+            app.send_host_event(host::LANGUAGE, json!(language.tag()))
                 .unwrap();
             app.wait_for("726 384").unwrap();
             app.settle();
             let nodes = app.screen().layout_nodes();
+            let candidates = [
+                language.update_title(),
+                language.downloading_title(),
+                language.installing_title(),
+                language.update_failed_title(),
+                language.update_version("10.20.30-beta.12345"),
+                language.installed("10.20.30-beta.12345"),
+                language.restart_needed(),
+                language.restarts_by_itself(),
+                language.release_notes(),
+                language.update_failure(Some(conduit::updates::Failure::NotInstalled)).0,
+                language.update_failure(Some(conduit::updates::Failure::NotInstalled)).1,
+                language.update_failure(Some(conduit::updates::Failure::Gone)).0,
+                language.update_failure(Some(conduit::updates::Failure::Gone)).1,
+                language.update_failure(Some(conduit::updates::Failure::Install)).0,
+                language.update_failure(Some(conduit::updates::Failure::Install)).1,
+                language.update_failure(Some(conduit::updates::Failure::Download)).0,
+            ];
             let shown = nodes.iter().filter(|node| {
                 node.text.as_ref().is_some_and(|text| {
                     let text = &*text.text.text;
-                    [
-                        "Sho’ma Conduit",
-                        "Tienes",
-                        "You have",
-                        "Para",
-                        "To update",
-                        "Publicada",
-                    ]
-                    .into_iter()
-                    .chain([
-                        "Released",
-                        "Conduit se",
-                        "Conduit will",
-                        "Actualiz",
-                        "Update",
-                    ])
-                    .chain(["No se", "It couldn", "Vuelve", "Try", "Descarg", "Download"])
-                    .chain(["Instala", "Install", "Couldn"])
-                    .chain(["Conduit no", "Conduit isn", "Ábrelo", "Open it"])
-                    .any(|start| text.starts_with(start))
+                    candidates.iter().any(|candidate| text == candidate)
+                        || text.starts_with("Sho’ma Conduit")
                 })
             });
             let mut seen: Vec<(f32, f32, f32, String)> = shown
@@ -2488,18 +2517,18 @@ fn every_text_of_an_update_fits_in_both_languages() {
                     let text = node.text.as_ref().unwrap().text.text.to_string();
                     assert!(
                         at.x.0 >= 50.0 && at.x.0 + size.width.0 <= 558.0,
-                        "{fixture} {language}: {text} {:?}",
+                        "{fixture} {language:?}: {text} {:?}",
                         node.bounds
                     );
                     (at.y.0, at.x.0, size.height.0, text)
                 })
                 .collect();
-            assert!(seen.len() >= 3, "{fixture} {language}: {seen:?}");
+            assert!(seen.len() >= 3, "{fixture} {language:?}: {seen:?}");
             seen.sort_by(|a, b| a.0.total_cmp(&b.0));
             for pair in seen.windows(2) {
                 assert!(
                     pair[0].0 + pair[0].2 <= pair[1].0 + 1.0 || pair[0].0 == pair[1].0,
-                    "{fixture} {language}: {pair:?}"
+                    "{fixture} {language:?}: {pair:?}"
                 );
             }
         }
