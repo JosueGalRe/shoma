@@ -25,6 +25,7 @@ import { createInitialRelayStoreState, useRelayStore } from '@/core/state/relay-
 import { initialUiStoreState, useUiStore } from '@/core/state/ui-store'
 import { Puuid, SummonerId } from '@/core/types/branded'
 import { useChampSelect } from '@/features/champ-select'
+import { useChampSelectFiltersStore } from '@/features/champ-select/champ-select-filters-store'
 import { ChampionGrid } from '@/features/champ-select/components/champion-grid'
 import { RuneRecommender } from '@/features/champ-select/components/rune-recommender'
 import { TurnNotifications } from '@/features/champ-select/components/turn-notifications'
@@ -876,6 +877,7 @@ beforeEach(async () => {
   })
 
   useAccountStore.setState({ puuid: undefined })
+  useChampSelectFiltersStore.getState().reset()
   useUiStore.setState(initialUiStoreState)
   useRelayStore.setState(createInitialRelayStoreState())
   useStickyLobbyStore.getState().clearStickyLobby()
@@ -4187,6 +4189,62 @@ describe('the champion grid', () => {
     await click(name)
     await clickInSheet('Clear')
     expect(findButton('Sort by')).toBeDefined()
+  })
+
+  test('remembers the last selected position and sort filters when remounting while keeping search fresh', async () => {
+    transport.setState(LcuPaths.perks.recommendedChampionPositions, {
+      1: { recommendedPositions: ['MIDDLE'] },
+      2: { recommendedPositions: ['JUNGLE'] },
+      3: { recommendedPositions: ['MIDDLE'] },
+      4: { recommendedPositions: ['MIDDLE'] },
+    })
+
+    transport.setState(LcuPaths.championMastery.localPlayer, [
+      { championId: 1, championLevel: 5, championPoints: 1000 },
+      { championId: 3, championLevel: 7, championPoints: 9000 },
+      { championId: 4, championLevel: 6, championPoints: 5000 },
+    ])
+
+    await render(Draft)
+    await typeIntoField(readSearchField(), 'ah')
+    expect(readChampionTiles()).toEqual(['Ahri'])
+    await typeIntoField(readSearchField(), '')
+
+    const positionTrigger = findButton('Position')
+
+    positionTrigger?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+    flush()
+    await settle()
+
+    const middleOption = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => {
+      return option.textContent?.trim() === 'Middle'
+    })
+
+    middleOption?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+    middleOption?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
+    middleOption?.click()
+    flush()
+    await settle()
+    expect(readChampionTiles()).toEqual(['Ahri', 'Viktor', 'Zed'])
+
+    await click('Sort by')
+    queryRadios(document.querySelector('[role="dialog"]') ?? document)
+      .find((radio) => {
+        return readRadioLabel(radio) === 'Sort by mastery'
+      })
+      ?.click()
+    flush()
+    await clickInSheet('Apply')
+    expect(readChampionTiles()).toEqual(['Viktor', 'Zed', 'Ahri'])
+
+    await typeIntoField(readSearchField(), 'vi')
+    expect(readChampionTiles()).toEqual(['Viktor'])
+
+    // Remounting ChampionGrid restores both position and sort, while search resets to empty.
+    await render(Draft)
+    expect(readSearchField()?.value).toBe('')
+    expect(findButton('Sort by, most mastery first')).toBeDefined()
+    expect(readChampionTiles()).toEqual(['Viktor', 'Zed', 'Ahri'])
   })
 })
 

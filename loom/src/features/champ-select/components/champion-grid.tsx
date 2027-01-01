@@ -25,15 +25,20 @@ import { BRAVERY_CHAMPION_ID, BRAVERY_TILE_URL } from '@/features/champ-select/a
 import { ROLE_ICONS, ROLE_LABELS } from '@/features/lobby/role-icons'
 import { useTranslation } from '@/i18n'
 
+import {
+  CHAMPION_FILTER_POSITIONS,
+  normalizeChampionFilterPosition,
+  normalizeChampionSort,
+  useChampSelectFiltersStore,
+} from '../champ-select-filters-store'
 import { readQueryData } from '../query-utils'
 
 import { ChampionSearchSheet } from './champion-search-sheet'
 import { searchChampions, sortChampions } from './picker-utils'
 import { SortSheet } from './sort-sheet'
 
-import type { ChampionGridProps, ChampionSort } from './picker-types'
+import type { ChampionGridProps } from './picker-types'
 
-const POSITIONS = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
 const ANY_POSITION = 'ANY'
 
 // Figma "Select Champion": a name search over the champions, and the client's orders beside it. A search ranks by match,
@@ -42,8 +47,11 @@ const ANY_POSITION = 'ANY'
 export function ChampionGrid(props: ChampionGridProps) {
   const { t } = useTranslation()
   const transport = useSharedLCUTransport()
+  const filters = useChampSelectFiltersStore()
   const [search, setSearch] = createSignal('')
-  const [sort, setSort] = createSignal<ChampionSort>('name')
+  const sort = () => {
+    return normalizeChampionSort(filters.sort)
+  }
   const sortLabel = () => {
     const current = sort()
 
@@ -51,7 +59,9 @@ export function ChampionGrid(props: ChampionGridProps) {
   }
   const [isSearchOpen, setIsSearchOpen] = createSignal(false)
   const [isSortOpen, setIsSortOpen] = createSignal(false)
-  const [position, setPosition] = createSignal<(typeof POSITIONS)[number] | null>(null)
+  const position = () => {
+    return normalizeChampionFilterPosition(filters.position)
+  }
   const [searchRow, setSearchRow] = createSignal<HTMLDivElement | null>(null)
 
   const masteryQuery = useQuery(() => {
@@ -81,7 +91,7 @@ export function ChampionGrid(props: ChampionGridProps) {
   const positionOptions = createMemo(() => {
     return [
       { icon: ROLE_ICONS.FILL, label: t('lobby.quickPlay.allPositions'), value: ANY_POSITION },
-      ...POSITIONS.map((lane) => {
+      ...CHAMPION_FILTER_POSITIONS.map((lane) => {
         return { icon: ROLE_ICONS[lane], label: t(ROLE_LABELS[lane]), value: lane }
       }),
     ]
@@ -141,11 +151,7 @@ export function ChampionGrid(props: ChampionGridProps) {
           options={positionOptions()}
           value={position() ?? ANY_POSITION}
           onValueChange={(picked) => {
-            setPosition(
-              POSITIONS.find((lane) => {
-                return lane === picked
-              }) ?? null,
-            )
+            filters.setPosition(normalizeChampionFilterPosition(picked))
           }}
         />
 
@@ -245,7 +251,9 @@ export function ChampionGrid(props: ChampionGridProps) {
           { label: t('lobby.quickPlay.sorts.mastery'), value: 'mastery' },
           { label: t('lobby.quickPlay.sorts.favorite'), value: 'favorite' },
         ]}
-        onApply={setSort}
+        onApply={(nextSort) => {
+          filters.setSort(nextSort)
+        }}
         onOpenChange={setIsSortOpen}
       />
     </>
