@@ -4,7 +4,7 @@ import type { TranslationCatalog } from './i18n-types'
 
 export const DEFAULT_LANGUAGE = 'en' as const
 
-export const SUPPORTED_LANGUAGES = ['en', 'es'] as const
+export const SUPPORTED_LANGUAGES = ['en', 'es', 'pt-BR', 'fr', 'de', 'it', 'pl', 'tr'] as const
 export type LanguageCode = (typeof SUPPORTED_LANGUAGES)[number]
 
 export interface LanguageMetadata {
@@ -18,6 +18,19 @@ export interface LanguageMetadata {
 }
 
 export const LANGUAGE_METADATA: Readonly<Record<LanguageCode, LanguageMetadata>> = {
+  de: {
+    cdragonLocale: 'de_de',
+    code: 'de',
+    ddragonLocale: 'de_DE',
+    direction: 'ltr',
+    load: async () => {
+      const module = await import('./translations/de')
+
+      return module.default
+    },
+    nativeName: 'Deutsch',
+    settingsOrder: 4,
+  },
   en: {
     cdragonLocale: 'default',
     code: 'en',
@@ -41,6 +54,71 @@ export const LANGUAGE_METADATA: Readonly<Record<LanguageCode, LanguageMetadata>>
     },
     nativeName: 'Español',
     settingsOrder: 0,
+  },
+  fr: {
+    cdragonLocale: 'fr_fr',
+    code: 'fr',
+    ddragonLocale: 'fr_FR',
+    direction: 'ltr',
+    load: async () => {
+      const module = await import('./translations/fr')
+
+      return module.default
+    },
+    nativeName: 'Français',
+    settingsOrder: 3,
+  },
+  it: {
+    cdragonLocale: 'it_it',
+    code: 'it',
+    ddragonLocale: 'it_IT',
+    direction: 'ltr',
+    load: async () => {
+      const module = await import('./translations/it')
+
+      return module.default
+    },
+    nativeName: 'Italiano',
+    settingsOrder: 5,
+  },
+  pl: {
+    cdragonLocale: 'pl_pl',
+    code: 'pl',
+    ddragonLocale: 'pl_PL',
+    direction: 'ltr',
+    load: async () => {
+      const module = await import('./translations/pl')
+
+      return module.default
+    },
+    nativeName: 'Polski',
+    settingsOrder: 6,
+  },
+  'pt-BR': {
+    cdragonLocale: 'pt_br',
+    code: 'pt-BR',
+    ddragonLocale: 'pt_BR',
+    direction: 'ltr',
+    load: async () => {
+      const module = await import('./translations/pt-br')
+
+      return module.default
+    },
+    nativeName: 'Português (BR)',
+    settingsOrder: 2,
+  },
+  tr: {
+    cdragonLocale: 'tr_tr',
+    code: 'tr',
+    ddragonLocale: 'tr_TR',
+    direction: 'ltr',
+    load: async () => {
+      const module = await import('./translations/tr')
+
+      return module.default
+    },
+    nativeName: 'Türkçe',
+    settingsOrder: 7,
   },
 }
 

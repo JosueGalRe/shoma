@@ -109,7 +109,14 @@ describe('locale registry helpers', () => {
     expect(matchSupportedLanguage('ES_mx')).toBe('es')
     expect(matchSupportedLanguage('es-419')).toBe('es')
     expect(matchSupportedLanguage('en-GB')).toBe('en')
-    expect(matchSupportedLanguage('pt-BR')).toBeNull()
+    expect(matchSupportedLanguage('pt-BR')).toBe('pt-BR')
+    expect(matchSupportedLanguage('pt_pt')).toBe('pt-BR')
+    expect(matchSupportedLanguage('fr-CA')).toBe('fr')
+    expect(matchSupportedLanguage('de-AT')).toBe('de')
+    expect(matchSupportedLanguage('it-IT')).toBe('it')
+    expect(matchSupportedLanguage('pl')).toBe('pl')
+    expect(matchSupportedLanguage('tr-TR')).toBe('tr')
+    expect(matchSupportedLanguage('ja-JP')).toBeNull()
     expect(matchSupportedLanguage('')).toBeNull()
     expect(matchSupportedLanguage(null)).toBeNull()
   })
@@ -118,6 +125,12 @@ describe('locale registry helpers', () => {
     expect(resolveDdragonLocale('en')).toBe('en_US')
     expect(resolveDdragonLocale('es')).toBe('es_MX')
     expect(resolveDdragonLocale('es-419')).toBe('es_MX')
+    expect(resolveDdragonLocale('pt-BR')).toBe('pt_BR')
+    expect(resolveDdragonLocale('fr')).toBe('fr_FR')
+    expect(resolveDdragonLocale('de')).toBe('de_DE')
+    expect(resolveDdragonLocale('it')).toBe('it_IT')
+    expect(resolveDdragonLocale('pl')).toBe('pl_PL')
+    expect(resolveDdragonLocale('tr')).toBe('tr_TR')
     expect(resolveDdragonLocale('ko_KR')).toBe('ko_KR')
     expect(resolveDdragonLocale('')).toBe('en_US')
   })
@@ -129,9 +142,9 @@ describe('language preference', () => {
   })
 
   test.each([
-    [{ language: 'en', languages: ['fr', 'ES-mx', 'en-US'] }, 'es'],
+    [{ language: 'en', languages: ['ja', 'ES-mx', 'en-US'] }, 'es'],
     [{ language: 'es', languages: ['en-GB', 'es'] }, 'en'],
-    [{ language: 'es', languages: ['est', 'fr-FR'] }, 'en'],
+    [{ language: 'es', languages: ['est', 'ja-JP'] }, 'en'],
     [{ language: 'es-419', languages: [] }, 'es'],
     [{ language: 'es' }, 'es'],
     [{ languages: [null, 42, 'es-ES'] }, 'es'],
@@ -149,7 +162,7 @@ describe('language preference', () => {
     })
 
     document.documentElement.lang = 'en'
-    vi.stubGlobal('navigator', { languages: ['fr-FR', 'es-MX'] })
+    vi.stubGlobal('navigator', { languages: ['ja-JP', 'es-MX'] })
     i18next.on('languageChanged', onBoot)
 
     try {
