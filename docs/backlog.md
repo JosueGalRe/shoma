@@ -5,9 +5,9 @@ Updated: 2027-01-01.
 
 ## Product / Next Milestones
 
-### 1. Expand multi-language catalogs (`landing/`, `loom/`, `conduit/`)
+### 1. Non-Latin multi-language catalogs & font fallbacks (`packages/ui/`, `landing/`, `loom/`, `conduit/`)
 
-The extensible multi-locale infrastructure is live across all three apps (`docs/i18n.md`), with English and Spanish complete and Loom game data decoupled from LCU locale. Pending: add the next wave of translations (e.g. `pt-BR`, `fr`, `de`, `ko`, `ja`) following the checklist in `docs/i18n.md`.
+All Latin-script Europe & Brazil catalogs (`en`, `es`, `pt-BR`, `fr`, `de`, `it`, `pl`, `tr`) are complete across all three apps (`docs/i18n.md`). Next wave: add matching CJK/Cyrillic font fallbacks in `@shoma/ui`, `landing`, and `conduit` (and verify uppercase/letter-spacing), then add `ko`, `ja`, `zh-TW`/`zh-CN`, and `ru`.
 
 ### 2. Lobby avatar frames (`loom/`)
 
