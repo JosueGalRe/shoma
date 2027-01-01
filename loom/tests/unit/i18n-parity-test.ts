@@ -116,7 +116,11 @@ describe('locale registry helpers', () => {
     expect(matchSupportedLanguage('it-IT')).toBe('it')
     expect(matchSupportedLanguage('pl')).toBe('pl')
     expect(matchSupportedLanguage('tr-TR')).toBe('tr')
-    expect(matchSupportedLanguage('ja-JP')).toBeNull()
+    expect(matchSupportedLanguage('ko-KR')).toBe('ko')
+    expect(matchSupportedLanguage('ja-JP')).toBe('ja')
+    expect(matchSupportedLanguage('zh-TW')).toBe('zh-TW')
+    expect(matchSupportedLanguage('ru-RU')).toBe('ru')
+    expect(matchSupportedLanguage('sv-SE')).toBeNull()
     expect(matchSupportedLanguage('')).toBeNull()
     expect(matchSupportedLanguage(null)).toBeNull()
   })
@@ -131,7 +135,11 @@ describe('locale registry helpers', () => {
     expect(resolveDdragonLocale('it')).toBe('it_IT')
     expect(resolveDdragonLocale('pl')).toBe('pl_PL')
     expect(resolveDdragonLocale('tr')).toBe('tr_TR')
-    expect(resolveDdragonLocale('ko_KR')).toBe('ko_KR')
+    expect(resolveDdragonLocale('ko')).toBe('ko_KR')
+    expect(resolveDdragonLocale('ja')).toBe('ja_JP')
+    expect(resolveDdragonLocale('zh-TW')).toBe('zh_TW')
+    expect(resolveDdragonLocale('ru')).toBe('ru_RU')
+    expect(resolveDdragonLocale('vi_VN')).toBe('vi_VN')
     expect(resolveDdragonLocale('')).toBe('en_US')
   })
 })
@@ -142,9 +150,9 @@ describe('language preference', () => {
   })
 
   test.each([
-    [{ language: 'en', languages: ['ja', 'ES-mx', 'en-US'] }, 'es'],
+    [{ language: 'en', languages: ['sv', 'ES-mx', 'en-US'] }, 'es'],
     [{ language: 'es', languages: ['en-GB', 'es'] }, 'en'],
-    [{ language: 'es', languages: ['est', 'ja-JP'] }, 'en'],
+    [{ language: 'es', languages: ['est', 'sv-SE'] }, 'en'],
     [{ language: 'es-419', languages: [] }, 'es'],
     [{ language: 'es' }, 'es'],
     [{ languages: [null, 42, 'es-ES'] }, 'es'],
@@ -162,7 +170,7 @@ describe('language preference', () => {
     })
 
     document.documentElement.lang = 'en'
-    vi.stubGlobal('navigator', { languages: ['ja-JP', 'es-MX'] })
+    vi.stubGlobal('navigator', { languages: ['sv-SE', 'es-MX'] })
     i18next.on('languageChanged', onBoot)
 
     try {

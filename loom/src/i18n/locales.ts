@@ -4,7 +4,7 @@ import type { TranslationCatalog } from './i18n-types'
 
 export const DEFAULT_LANGUAGE = 'en' as const
 
-export const SUPPORTED_LANGUAGES = ['en', 'es', 'pt-BR', 'fr', 'de', 'it', 'pl', 'tr'] as const
+export const SUPPORTED_LANGUAGES = ['en', 'es', 'pt-BR', 'fr', 'de', 'it', 'pl', 'tr', 'ko', 'ja', 'zh-TW', 'ru'] as const
 export type LanguageCode = (typeof SUPPORTED_LANGUAGES)[number]
 
 export interface LanguageMetadata {
@@ -81,6 +81,32 @@ export const LANGUAGE_METADATA: Readonly<Record<LanguageCode, LanguageMetadata>>
     nativeName: 'Italiano',
     settingsOrder: 5,
   },
+  ja: {
+    cdragonLocale: 'ja_jp',
+    code: 'ja',
+    ddragonLocale: 'ja_JP',
+    direction: 'ltr',
+    load: async () => {
+      const module = await import('./translations/ja')
+
+      return module.default
+    },
+    nativeName: '日本語',
+    settingsOrder: 9,
+  },
+  ko: {
+    cdragonLocale: 'ko_kr',
+    code: 'ko',
+    ddragonLocale: 'ko_KR',
+    direction: 'ltr',
+    load: async () => {
+      const module = await import('./translations/ko')
+
+      return module.default
+    },
+    nativeName: '한국어',
+    settingsOrder: 8,
+  },
   pl: {
     cdragonLocale: 'pl_pl',
     code: 'pl',
@@ -107,6 +133,19 @@ export const LANGUAGE_METADATA: Readonly<Record<LanguageCode, LanguageMetadata>>
     nativeName: 'Português (BR)',
     settingsOrder: 2,
   },
+  ru: {
+    cdragonLocale: 'ru_ru',
+    code: 'ru',
+    ddragonLocale: 'ru_RU',
+    direction: 'ltr',
+    load: async () => {
+      const module = await import('./translations/ru')
+
+      return module.default
+    },
+    nativeName: 'Русский',
+    settingsOrder: 11,
+  },
   tr: {
     cdragonLocale: 'tr_tr',
     code: 'tr',
@@ -119,6 +158,19 @@ export const LANGUAGE_METADATA: Readonly<Record<LanguageCode, LanguageMetadata>>
     },
     nativeName: 'Türkçe',
     settingsOrder: 7,
+  },
+  'zh-TW': {
+    cdragonLocale: 'zh_tw',
+    code: 'zh-TW',
+    ddragonLocale: 'zh_TW',
+    direction: 'ltr',
+    load: async () => {
+      const module = await import('./translations/zh-tw')
+
+      return module.default
+    },
+    nativeName: '繁體中文',
+    settingsOrder: 10,
   },
 }
 
