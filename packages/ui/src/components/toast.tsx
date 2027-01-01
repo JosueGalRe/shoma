@@ -106,7 +106,10 @@ function ToastItem(props: ToastItemProps) {
         <Show
           when={props.options().image}
           fallback={
-            <Icon name={props.options().type === 'success' ? 'success' : 'error'} style={icons[props.options().type]} />
+            <Icon
+              name={props.options().icon ?? (props.options().type === 'success' ? 'success' : 'error')}
+              style={icons[props.options().type]}
+            />
           }
         >
           {(image) => {
@@ -205,7 +208,7 @@ function renderToast(props: ToastComponentProps) {
   return useContext(ToastRenderer)?.(props)
 }
 
-// Show notices in order, then return to the oldest unanswered invite.
+// Time-sensitive requests come first, then notices and finally unanswered invites.
 export function ToastProvider(props: ToastProviderProps) {
   const container = useOverlayContainer()
   const regionId = createUniqueId()
@@ -215,10 +218,15 @@ export function ToastProvider(props: ToastProviderProps) {
   let sequence = 0
 
   function showNext() {
+    const queued = [...entries]
     const next =
-      [...entries].find(([, options]) => {
+      queued.find(([, options]) => {
+        return options.urgent
+      }) ??
+      queued.find(([, options]) => {
         return !options.buttons
-      }) ?? entries.entries().next().value
+      }) ??
+      queued[0]
 
     if (visible) {
       if (next?.[0] === visible.id) {

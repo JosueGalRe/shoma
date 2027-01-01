@@ -1,10 +1,13 @@
 import type { JSX } from '@solidjs/web'
 import { createContext, useContext } from 'solid-js'
 
+import type { IconName } from './icon-paths'
+
 export type ToastType = 'error' | 'info' | 'success'
 
 export interface ToastData {
   buttons?: () => JSX.Element
+  icon?: IconName
   image?: string
 }
 
@@ -21,6 +24,7 @@ export interface ToastOptions extends ToastData {
   timeout?: number
   title: string
   type: ToastType
+  urgent?: boolean
 }
 
 export interface ToastManager {

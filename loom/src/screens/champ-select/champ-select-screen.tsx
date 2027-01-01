@@ -21,7 +21,7 @@ import { EmotesPanel } from './components/emotes-panel'
 import { PicksPanel } from './components/picks-panel'
 import { RunesPanel } from './components/runes-panel'
 import { SpellsPanel } from './components/spells-panel'
-import { SwapModal } from './components/swap-modal'
+import { SwapRequests } from './components/swap-requests'
 import { TeamStrip } from './components/team-strip'
 import { WardsPanel } from './components/wards-panel'
 import { useChampSelectMap } from './hooks/use-champ-select-map'
@@ -242,7 +242,7 @@ export function ChampSelectScreen() {
         />
       </Show>
 
-      <SwapModal askedTradeId={askedTradeId()} champSelect={champSelect} onAskedChange={setAskedTradeId} />
+      <SwapRequests askedTradeId={askedTradeId()} champSelect={champSelect} onAskedChange={setAskedTradeId} />
     </Tabs>
   )
 }

@@ -30,7 +30,7 @@ Loom has undergone a significant structural refactor to a domain-driven architec
 - `src/components/`: The app shell (layout), logo and PWA update prompt; UI primitives come from `@shoma/ui`.
 - `src/lib/`: Shared utilities (asset-resolver, fuzzy-search, normalizers).
 
-In champ select, Loom reads incoming position, pick order and champion swaps from separate lists in the same session. Keep the swap kind with the id through the response; see `loom/AGENTS.md`.
+In champ select, Loom shows incoming position, pick order and champion swaps in a persistent snackbar so the player can keep picking. The modal confirms outgoing champion requests. Keep the swap kind with the id through the response; see `loom/AGENTS.md`.
 
 ### File Conventions
 
