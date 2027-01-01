@@ -138,7 +138,7 @@ body {
   contain: paint;
   container: app / size;
   margin: 0;
-  font-family: 'Playfair', serif;
+  font-family: 'Playfair', var(--shoma-font-body-fallback, serif);
   background-color: var(--app-background);
   color: #f0e6d2;
 }

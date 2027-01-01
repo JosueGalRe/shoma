@@ -20,7 +20,7 @@
 
   body {
     min-height: 100dvh;
-    font-family: 'Playfair', serif;
+    font-family: 'Playfair', var(--shoma-font-body-fallback, serif);
     color: #f0e6d2;
   }
 
