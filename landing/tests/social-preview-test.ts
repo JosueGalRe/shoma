@@ -7,12 +7,16 @@ import { en } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
 import { fr } from '../src/i18n/fr'
 import { it as itCopy } from '../src/i18n/it'
+import { ja } from '../src/i18n/ja'
+import { ko } from '../src/i18n/ko'
 import { getAlternateLocales, LOCALE_METADATA, PRERENDER_ROUTES } from '../src/i18n/locale-config'
 import { pl } from '../src/i18n/pl'
 import { ptBr } from '../src/i18n/pt-br'
+import { ru } from '../src/i18n/ru'
 import { tr } from '../src/i18n/tr'
+import { zhTw } from '../src/i18n/zh-tw'
 
-const copies = { de, en, es, fr, it: itCopy, pl, 'pt-BR': ptBr, tr } as const
+const copies = { de, en, es, fr, it: itCopy, ja, ko, pl, 'pt-BR': ptBr, ru, tr, 'zh-TW': zhTw } as const
 
 test.each(
   PRERENDER_ROUTES.map((route) => {

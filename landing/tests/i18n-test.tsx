@@ -8,16 +8,20 @@ import { en } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
 import { fr } from '../src/i18n/fr'
 import { it as itCopy } from '../src/i18n/it'
+import { ja } from '../src/i18n/ja'
+import { ko } from '../src/i18n/ko'
 import { LOCALE_METADATA } from '../src/i18n/locale-config'
 import { pl } from '../src/i18n/pl'
 import { ptBr } from '../src/i18n/pt-br'
+import { ru } from '../src/i18n/ru'
 import { tr } from '../src/i18n/tr'
+import { zhTw } from '../src/i18n/zh-tw'
 
 import { renderLandingPage } from './render-localized'
 
 import type { LandingMessages, Locale } from '../src/i18n/i18n-types'
 
-const allDictionaries: readonly LandingMessages[] = [de, en, es, fr, itCopy, pl, ptBr, tr]
+const allDictionaries: readonly LandingMessages[] = [de, en, es, fr, itCopy, ja, ko, pl, ptBr, ru, tr, zhTw]
 
 const storageKey = 'shoma.landing.locale'
 
@@ -99,7 +103,9 @@ it.each([
   { copy: es, path: '/es/', saved: 'en' },
   { copy: ptBr, path: '/pt-br/', saved: 'en' },
   { copy: fr, path: '/fr/', saved: 'en' },
-  { copy: en, path: '/?lang=ja', saved: 'es' },
+  { copy: ko, path: '/ko/', saved: 'en' },
+  { copy: zhTw, path: '/zh-tw/', saved: 'en' },
+  { copy: en, path: '/?lang=sv', saved: 'es' },
 ])('uses the route at $path even when preferences differ', ({ path, saved, copy }) => {
   history.replaceState(null, '', path)
   localStorage.setItem(storageKey, saved)
@@ -156,7 +162,7 @@ it('still switches when storage is blocked', () => {
 it('switches every section across locales', () => {
   page()
 
-  for (const copy of [es, ptBr, fr, de, itCopy, pl, tr, en] as const) {
+  for (const copy of [es, ptBr, fr, de, itCopy, pl, tr, ko, ja, zhTw, ru, en] as const) {
     const { locale } = copy
     const meta = LOCALE_METADATA[locale]
 

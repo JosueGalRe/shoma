@@ -1,6 +1,6 @@
 export const DEFAULT_LOCALE = 'en' as const
 
-export const SUPPORTED_LOCALES = ['en', 'es', 'pt-BR', 'fr', 'de', 'it', 'pl', 'tr'] as const
+export const SUPPORTED_LOCALES = ['en', 'es', 'pt-BR', 'fr', 'de', 'it', 'pl', 'tr', 'ko', 'ja', 'zh-TW', 'ru'] as const
 export type Locale = (typeof SUPPORTED_LOCALES)[number]
 
 export interface LocaleMeta {
@@ -59,6 +59,24 @@ export const LOCALE_METADATA: Readonly<Record<Locale, LocaleMeta>> = {
     path: '/it/',
     shortLabel: 'IT',
   },
+  ja: {
+    code: 'ja',
+    direction: 'ltr',
+    hreflang: 'ja',
+    nativeName: '日本語',
+    ogLocale: 'ja_JP',
+    path: '/ja/',
+    shortLabel: 'JA',
+  },
+  ko: {
+    code: 'ko',
+    direction: 'ltr',
+    hreflang: 'ko',
+    nativeName: '한국어',
+    ogLocale: 'ko_KR',
+    path: '/ko/',
+    shortLabel: 'KO',
+  },
   pl: {
     code: 'pl',
     direction: 'ltr',
@@ -77,6 +95,15 @@ export const LOCALE_METADATA: Readonly<Record<Locale, LocaleMeta>> = {
     path: '/pt-br/',
     shortLabel: 'PT',
   },
+  ru: {
+    code: 'ru',
+    direction: 'ltr',
+    hreflang: 'ru',
+    nativeName: 'Русский',
+    ogLocale: 'ru_RU',
+    path: '/ru/',
+    shortLabel: 'RU',
+  },
   tr: {
     code: 'tr',
     direction: 'ltr',
@@ -86,6 +113,15 @@ export const LOCALE_METADATA: Readonly<Record<Locale, LocaleMeta>> = {
     path: '/tr/',
     shortLabel: 'TR',
   },
+  'zh-TW': {
+    code: 'zh-TW',
+    direction: 'ltr',
+    hreflang: 'zh-TW',
+    nativeName: '繁體中文',
+    ogLocale: 'zh_TW',
+    path: '/zh-tw/',
+    shortLabel: 'ZH',
+  },
 }
 
 export const LOCALE_PATHS = {
@@ -94,9 +130,13 @@ export const LOCALE_PATHS = {
   es: LOCALE_METADATA.es.path,
   fr: LOCALE_METADATA.fr.path,
   it: LOCALE_METADATA.it.path,
+  ja: LOCALE_METADATA.ja.path,
+  ko: LOCALE_METADATA.ko.path,
   pl: LOCALE_METADATA.pl.path,
   'pt-BR': LOCALE_METADATA['pt-BR'].path,
+  ru: LOCALE_METADATA.ru.path,
   tr: LOCALE_METADATA.tr.path,
+  'zh-TW': LOCALE_METADATA['zh-TW'].path,
 } as const satisfies Readonly<Record<Locale, string>>
 
 export const PRERENDER_ROUTES: readonly LocaleMeta[] = SUPPORTED_LOCALES.map((code) => {

@@ -6,14 +6,20 @@ import { en } from './en'
 import { es } from './es'
 import { fr } from './fr'
 import { it } from './it'
+import { ja } from './ja'
+import { ko } from './ko'
 import { LOCALE_METADATA, LOCALE_PATHS, resolveLocaleFromPathname, resolveLocaleTag } from './locale-config'
 import { pl } from './pl'
 import { ptBr } from './pt-br'
+import { ru } from './ru'
 import { tr } from './tr'
+import { zhTw } from './zh-tw'
 
 import type { LandingMessages, Locale } from './i18n-types'
 
-const dictionaries = { de, en, es, fr, it, pl, 'pt-BR': ptBr, tr } satisfies { [L in Locale]: LandingMessages<L> }
+const dictionaries = { de, en, es, fr, it, ja, ko, pl, 'pt-BR': ptBr, ru, tr, 'zh-TW': zhTw } satisfies {
+  [L in Locale]: LandingMessages<L>
+}
 
 export const paths = LOCALE_PATHS
 export const LocaleContext = createContext<ReturnType<typeof createLocale>>()
