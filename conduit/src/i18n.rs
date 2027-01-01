@@ -17,13 +17,17 @@ pub enum Language {
     It,
     Pl,
     Tr,
+    Ko,
+    Ja,
+    ZhTw,
+    Ru,
 }
 
 impl Language {
     pub const DEFAULT: Self = Self::En;
 
     /// In the order shown in Settings.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 12] = [
         Self::Es,
         Self::En,
         Self::PtBr,
@@ -32,6 +36,10 @@ impl Language {
         Self::It,
         Self::Pl,
         Self::Tr,
+        Self::Ko,
+        Self::Ja,
+        Self::ZhTw,
+        Self::Ru,
     ];
 
     pub fn from_tag(tag: &str) -> Self {
@@ -63,13 +71,27 @@ impl Language {
             Self::It => "it",
             Self::Pl => "pl",
             Self::Tr => "tr",
+            Self::Ko => "ko",
+            Self::Ja => "ja",
+            Self::ZhTw => "zh-TW",
+            Self::Ru => "ru",
         }
     }
 
     pub const fn uses_12_hour_clock(self) -> bool {
         match self {
             Self::En => true,
-            Self::Es | Self::PtBr | Self::Fr | Self::De | Self::It | Self::Pl | Self::Tr => false,
+            Self::Es
+            | Self::PtBr
+            | Self::Fr
+            | Self::De
+            | Self::It
+            | Self::Pl
+            | Self::Tr
+            | Self::Ko
+            | Self::Ja
+            | Self::ZhTw
+            | Self::Ru => false,
         }
     }
 
@@ -83,6 +105,10 @@ impl Language {
             Self::It => include_str!("../locales/it/main.ftl"),
             Self::Pl => include_str!("../locales/pl/main.ftl"),
             Self::Tr => include_str!("../locales/tr/main.ftl"),
+            Self::Ko => include_str!("../locales/ko/main.ftl"),
+            Self::Ja => include_str!("../locales/ja/main.ftl"),
+            Self::ZhTw => include_str!("../locales/zh-TW/main.ftl"),
+            Self::Ru => include_str!("../locales/ru/main.ftl"),
         }
     }
 
@@ -95,6 +121,10 @@ impl Language {
         static IT: LazyLock<Bundle> = LazyLock::new(|| Language::It.load());
         static PL: LazyLock<Bundle> = LazyLock::new(|| Language::Pl.load());
         static TR: LazyLock<Bundle> = LazyLock::new(|| Language::Tr.load());
+        static KO: LazyLock<Bundle> = LazyLock::new(|| Language::Ko.load());
+        static JA: LazyLock<Bundle> = LazyLock::new(|| Language::Ja.load());
+        static ZH_TW: LazyLock<Bundle> = LazyLock::new(|| Language::ZhTw.load());
+        static RU: LazyLock<Bundle> = LazyLock::new(|| Language::Ru.load());
         match self {
             Self::En => &EN,
             Self::Es => &ES,
@@ -104,6 +134,10 @@ impl Language {
             Self::It => &IT,
             Self::Pl => &PL,
             Self::Tr => &TR,
+            Self::Ko => &KO,
+            Self::Ja => &JA,
+            Self::ZhTw => &ZH_TW,
+            Self::Ru => &RU,
         }
     }
 
@@ -211,7 +245,11 @@ mod tests {
         assert_eq!(Language::from_tag("it-IT"), Language::It);
         assert_eq!(Language::from_tag("pl"), Language::Pl);
         assert_eq!(Language::from_tag("tr-TR"), Language::Tr);
-        assert_eq!(Language::from_tag("ja-JP"), Language::DEFAULT);
+        assert_eq!(Language::from_tag("ko-KR"), Language::Ko);
+        assert_eq!(Language::from_tag("ja-JP"), Language::Ja);
+        assert_eq!(Language::from_tag("zh-TW"), Language::ZhTw);
+        assert_eq!(Language::from_tag("ru-RU"), Language::Ru);
+        assert_eq!(Language::from_tag("sv-SE"), Language::DEFAULT);
         assert_eq!(Language::from_tag(""), Language::DEFAULT);
     }
 
@@ -226,6 +264,10 @@ mod tests {
             Language::It,
             Language::Pl,
             Language::Tr,
+            Language::Ko,
+            Language::Ja,
+            Language::ZhTw,
+            Language::Ru,
         ] {
             assert!(!language.uses_12_hour_clock(), "{language:?}");
         }

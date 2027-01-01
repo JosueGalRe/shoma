@@ -1692,7 +1692,8 @@ fn the_app_hears_the_language_the_window_speaks() {
         ("es-SV", "es", "en"),
         ("en-US", "en", "es"),
         ("fr-FR", "fr", "es"),
-        ("ja-JP", "en", "es"),
+        ("ja-JP", "ja", "es"),
+        ("sv-SE", "en", "es"),
     ] {
         let mut config = EngineConfig::new(root());
         config.environment.locale = Locale::parse(system).unwrap();

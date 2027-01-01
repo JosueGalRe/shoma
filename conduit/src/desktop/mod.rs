@@ -717,7 +717,8 @@ mod tests {
         for (tag, language) in [
             ("ES_sv", Language::Es),
             ("fr-FR", Language::Fr),
-            ("ja-JP", Language::En),
+            ("ja-JP", Language::Ja),
+            ("sv-SE", Language::En),
         ] {
             native::speaks(&app, &Value::from(tag));
             assert_eq!(app.language(), language);

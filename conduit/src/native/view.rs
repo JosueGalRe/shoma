@@ -23,12 +23,12 @@ use super::{
 use crate::manager::ConduitState;
 
 pub const MARCELLUS: &str = "Marcellus";
-pub const PLAYFAIR: &str = "Playfair";
+pub const PLAYFAIR: &str = "Playfair 18pt";
 
 const FONTS: [&[u8]; 3] = [
-    include_bytes!("../../../packages/ui/src/fonts/marcellus-latin.woff2"),
-    include_bytes!("fonts/playfair-regular.woff2"),
-    include_bytes!("fonts/playfair-medium.woff2"),
+    include_bytes!("fonts/marcellus.ttf"),
+    include_bytes!("fonts/playfair-regular.ttf"),
+    include_bytes!("fonts/playfair-medium.ttf"),
 ];
 const COPIED_FOR: Duration = Duration::from_secs(2);
 const ATTEMPT_SHOWS_FOR: Duration = Duration::from_millis(900);
