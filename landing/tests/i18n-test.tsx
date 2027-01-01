@@ -1,12 +1,23 @@
 import { flush } from 'solid-js'
 
-import { cleanup, fireEvent, screen, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { de } from '../src/i18n/de'
 import { en } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
+import { fr } from '../src/i18n/fr'
+import { it as itCopy } from '../src/i18n/it'
+import { LOCALE_METADATA } from '../src/i18n/locale-config'
+import { pl } from '../src/i18n/pl'
+import { ptBr } from '../src/i18n/pt-br'
+import { tr } from '../src/i18n/tr'
 
 import { renderLandingPage } from './render-localized'
+
+import type { LandingMessages, Locale } from '../src/i18n/i18n-types'
+
+const allDictionaries: readonly LandingMessages[] = [de, en, es, fr, itCopy, pl, ptBr, tr]
 
 const storageKey = 'shoma.landing.locale'
 
@@ -45,7 +56,11 @@ function shape(value: unknown): unknown {
 }
 
 it('has matching keys, array lengths and non-empty copy in every dictionary', () => {
-  expect(shape(es)).toStrictEqual(shape(en))
+  const baseline = shape(en)
+
+  for (const dictionary of allDictionaries) {
+    expect(shape(dictionary), dictionary.locale).toStrictEqual(baseline)
+  }
 })
 
 function page() {
@@ -58,11 +73,33 @@ function press(name: string) {
   flush()
 }
 
+function selectLanguage(code: Locale) {
+  const trigger = document.querySelector('button[aria-haspopup="listbox"]')
+
+  if (!(trigger instanceof HTMLButtonElement)) {
+    throw new Error('Expected language dropdown trigger')
+  }
+
+  fireEvent.click(trigger)
+  flush()
+
+  const option = document.querySelector(`button[role="option"][lang="${LOCALE_METADATA[code].hreflang}"]`)
+
+  if (!(option instanceof HTMLButtonElement)) {
+    throw new Error(`Expected language option for ${code}`)
+  }
+
+  fireEvent.click(option)
+  flush()
+}
+
 it.each([
   { copy: en, path: '/', saved: 'es' },
   { copy: es, path: '/es', saved: 'en' },
   { copy: es, path: '/es/', saved: 'en' },
-  { copy: en, path: '/?lang=fr', saved: 'es' },
+  { copy: ptBr, path: '/pt-br/', saved: 'en' },
+  { copy: fr, path: '/fr/', saved: 'en' },
+  { copy: en, path: '/?lang=ja', saved: 'es' },
 ])('uses the route at $path even when preferences differ', ({ path, saved, copy }) => {
   history.replaceState(null, '', path)
   localStorage.setItem(storageKey, saved)
@@ -73,6 +110,7 @@ it.each([
 
 it.each([
   { copy: es, path: '/?lang=es&ref=test#faq', target: '/es/?ref=test#faq' },
+  { copy: ptBr, path: '/?lang=pt-BR&ref=test#faq', target: '/pt-br/?ref=test#faq' },
   { copy: en, path: '/es/?lang=en&ref=test#faq', target: '/?ref=test#faq' },
 ])('replaces the legacy language link $path once settled', ({ path, target, copy }) => {
   history.replaceState(null, '', path)
@@ -87,13 +125,14 @@ it.each([
 
 it('follows browser history without pushing another entry', () => {
   page()
-  press('ES')
+  selectLanguage('es')
 
   const { length } = history
 
   for (const [path, copy] of [
     ['/', en],
     ['/es/', es],
+    ['/pt-br/', ptBr],
   ] as const) {
     history.replaceState(null, '', path)
     window.dispatchEvent(new PopStateEvent('popstate'))
@@ -109,25 +148,25 @@ it('still switches when storage is blocked', () => {
   })
 
   page()
-  press('ES')
+  selectLanguage('es')
   expect(location.pathname).toBe('/es/')
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(es.hero.title)
 })
 
-it('switches every section in both directions', () => {
+it('switches every section across locales', () => {
   page()
 
-  for (const [locale, copy] of [
-    ['es', es],
-    ['en', en],
-  ] as const) {
-    press(locale.toUpperCase())
-    expect(location.pathname).toBe(locale === 'es' ? '/es/' : '/')
+  for (const copy of [es, ptBr, fr, de, itCopy, pl, tr, en] as const) {
+    const { locale } = copy
+    const meta = LOCALE_METADATA[locale]
+
+    selectLanguage(locale)
+    expect(location.pathname).toBe(meta.path)
     expect(localStorage.getItem(storageKey)).toBe(locale)
 
-    const group = within(screen.getByRole('group', { name: copy.header.language }))
+    const trigger = screen.getByRole('button', { name: copy.header.language })
 
-    expect(group.getByRole('button', { pressed: true }).textContent).toBe(locale.toUpperCase())
+    expect(trigger.textContent).toBe(meta.shortLabel)
     expect(screen.getByRole('link', { name: copy.header.download }).getAttribute('href')).toBe('#download')
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(copy.hero.title)
     expect(screen.getByText(copy.conduit.code)).toBeDefined()
@@ -151,7 +190,7 @@ it('retains the pinned section, open FAQ and query parameters through a language
   screen.getByRole('region', { name: en.faq.title }).scrollIntoView = vi.fn()
   fireEvent.click(screen.getByRole('link', { name: en.header.faq }))
   press(en.faq.entries[3].question)
-  press('ES')
+  selectLanguage('es')
   expect(location.pathname).toBe('/es/')
   expect(location.search).toBe('?ref=test')
   expect(location.hash).toBe('#faq')
@@ -166,7 +205,7 @@ it('translates active Conduit feedback, settings and devices without resetting t
   press('Settings')
   press('Copy code')
   await vi.advanceTimersByTimeAsync(0)
-  press('ES')
+  selectLanguage('es')
   expect(screen.getByRole('status').textContent).toBe(es.conduit.language)
   expect(screen.getByRole('button', { name: '¡Copiado!' })).toBeDefined()
   vi.advanceTimersByTime(2000)
@@ -184,13 +223,13 @@ it('preserves an open chat, role choices and elapsed queue time', () => {
   page()
   press('Primary role: Mid')
   press('Party chat')
-  press('ES')
+  selectLanguage('es')
   expect(screen.getByText(es.loom.chat[0])).toBeDefined()
   expect(screen.getByRole('button', { name: 'Posición principal: Jungla' })).toBeDefined()
   press('Chat del grupo')
   press('Buscar partida')
   vi.advanceTimersByTime(3200)
-  press('EN')
+  selectLanguage('en')
   expect(screen.getByRole('timer').textContent).toContain('00:03')
   press('Quit')
   expect(vi.getTimerCount()).toBe(0)
@@ -204,7 +243,7 @@ it('keeps the champion, search term and lane filter when translating champ selec
   press('Vi')
   fireEvent.input(screen.getByRole('textbox'), { target: { value: 'vi' } })
   flush()
-  press('ES')
+  selectLanguage('es')
 
   const search = screen.getByRole('textbox', { name: es.loom.searchLabel })
 
@@ -212,6 +251,6 @@ it('keeps the champion, search term and lane filter when translating champ selec
   expect(search).toHaveProperty('value', 'vi')
   expect(screen.getByRole('button', { name: 'Ocultar equipos' })).toBeDefined()
   press('Fijar Vi')
-  press('EN')
+  selectLanguage('en')
   expect(screen.getByRole('button', { name: 'Locked · Vi' }).hasAttribute('disabled')).toBe(true)
 })

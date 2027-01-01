@@ -2,13 +2,30 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test } from 'vitest'
 
+import { de } from '../src/i18n/de'
 import { en } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
+import { fr } from '../src/i18n/fr'
+import { it as itCopy } from '../src/i18n/it'
+import { getAlternateLocales, LOCALE_METADATA, PRERENDER_ROUTES } from '../src/i18n/locale-config'
+import { pl } from '../src/i18n/pl'
+import { ptBr } from '../src/i18n/pt-br'
+import { tr } from '../src/i18n/tr'
 
-test.each([
-  { alternate: 'es_ES', copy: en, locale: 'en_US', path: '/' },
-  { alternate: 'en_US', copy: es, locale: 'es_ES', path: '/es/' },
-])('prerenders complete localized content and social previews for $path', ({ path, copy, locale, alternate }) => {
+const copies = { de, en, es, fr, it: itCopy, pl, 'pt-BR': ptBr, tr } as const
+
+test.each(
+  PRERENDER_ROUTES.map((route) => {
+    return {
+      alternates: getAlternateLocales(route.code).map((item) => {
+        return item.ogLocale
+      }),
+      copy: copies[route.code],
+      locale: route.ogLocale,
+      path: route.path,
+    }
+  }),
+)('prerenders complete localized content and social previews for $path', ({ path, copy, locale, alternates }) => {
   const html = readFileSync(`dist/client${path}index.html`, 'utf8')
   const page = new DOMParser().parseFromString(html, 'text/html')
   const { head } = page
@@ -29,21 +46,26 @@ test.each([
   expect(html).not.toMatch(/%[A-Z_]+%|{{[^}]+}}|<!--(?:app|ssr)-html-->|virtual:stylex|\/src\//)
   expect(head.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe(`https://shoma.lol${path}`)
 
-  for (const [lang, href] of [
-    ['en', '/'],
-    ['es', '/es/'],
-    ['x-default', '/'],
-  ]) {
-    expect(head.querySelector(`link[rel="alternate"][hreflang="${lang}"]`)?.getAttribute('href')).toBe(
-      `https://shoma.lol${href}`,
+  for (const route of PRERENDER_ROUTES) {
+    expect(head.querySelector(`link[rel="alternate"][hreflang="${route.hreflang}"]`)?.getAttribute('href')).toBe(
+      `https://shoma.lol${route.path}`,
     )
   }
+
+  expect(head.querySelector('link[rel="alternate"][hreflang="x-default"]')?.getAttribute('href')).toBe(
+    `https://shoma.lol${LOCALE_METADATA.en.path}`,
+  )
 
   expect(meta('og:type')).toBe('website')
   expect(meta('og:site_name')).toBe('Sho’ma')
   expect(meta('og:url')).toBe(`https://shoma.lol${path}`)
   expect(meta('og:locale')).toBe(locale)
-  expect(meta('og:locale:alternate')).toBe(alternate)
+
+  const renderedAlternates = [...head.querySelectorAll('meta[property="og:locale:alternate"]')].map((node) => {
+    return node.getAttribute('content')
+  })
+
+  expect(renderedAlternates).toStrictEqual(alternates)
   expect(meta('og:title')).toBe(copy.meta.title)
   expect(meta('og:description')).toBe(copy.meta.description)
   expect(meta('og:image')).toBe('https://shoma.lol/og-image.png')
@@ -58,7 +80,11 @@ test.each([
   expect(meta('twitter:image:alt')).toBe(meta('og:image:alt'))
 })
 
-test.each(['/', '/es/'])('links the compiled StyleX and global CSS on %s', (path) => {
+test.each(
+  PRERENDER_ROUTES.map((route) => {
+    return route.path
+  }),
+)('links the compiled StyleX and global CSS on %s', (path) => {
   const html = readFileSync(`dist/client${path}index.html`, 'utf8')
   const page = new DOMParser().parseFromString(html, 'text/html')
   const href = page.querySelector('link[rel="stylesheet"]')?.getAttribute('href')

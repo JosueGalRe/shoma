@@ -25,7 +25,14 @@ describe('landing locale registry', () => {
     expect(resolveLocaleTag('es-MX')).toBe('es')
     expect(resolveLocaleTag('ES_419')).toBe('es')
     expect(resolveLocaleTag('en-GB')).toBe('en')
-    expect(resolveLocaleTag('pt-BR')).toBeNull()
+    expect(resolveLocaleTag('pt-BR')).toBe('pt-BR')
+    expect(resolveLocaleTag('pt_pt')).toBe('pt-BR')
+    expect(resolveLocaleTag('fr-CA')).toBe('fr')
+    expect(resolveLocaleTag('de-AT')).toBe('de')
+    expect(resolveLocaleTag('it-IT')).toBe('it')
+    expect(resolveLocaleTag('pl')).toBe('pl')
+    expect(resolveLocaleTag('tr-TR')).toBe('tr')
+    expect(resolveLocaleTag('ja-JP')).toBeNull()
     expect(resolveLocaleTag('')).toBeNull()
     expect(resolveLocaleTag(null)).toBeNull()
   })
@@ -35,6 +42,14 @@ describe('landing locale registry', () => {
     expect(resolveLocaleFromPathname('/es')).toBe('es')
     expect(resolveLocaleFromPathname('/es/')).toBe('es')
     expect(resolveLocaleFromPathname('/ES/')).toBe('es')
+    expect(resolveLocaleFromPathname('/pt-br')).toBe('pt-BR')
+    expect(resolveLocaleFromPathname('/pt-br/')).toBe('pt-BR')
+    expect(resolveLocaleFromPathname('/PT-BR/')).toBe('pt-BR')
+    expect(resolveLocaleFromPathname('/fr/')).toBe('fr')
+    expect(resolveLocaleFromPathname('/de/')).toBe('de')
+    expect(resolveLocaleFromPathname('/it/')).toBe('it')
+    expect(resolveLocaleFromPathname('/pl/')).toBe('pl')
+    expect(resolveLocaleFromPathname('/tr/')).toBe('tr')
     expect(resolveLocaleFromPathname('/unknown/')).toBe(DEFAULT_LOCALE)
   })
 
@@ -68,10 +83,14 @@ describe('LanguageSwitcher scaling', () => {
   test('renders inline buttons when there are 3 or fewer locales', () => {
     const root = document.createElement('div')
     const onSelect = vi.fn()
+    const fewLocales = [
+      { code: 'en', hreflang: 'en', nativeName: 'English', shortLabel: 'EN' },
+      { code: 'es', hreflang: 'es', nativeName: 'Español', shortLabel: 'ES' },
+    ]
     const dispose = render(() => {
       return (
         <LocaleContext value={createLocale()}>
-          <LanguageSwitcher label="Language" selectedCode="en" onSelect={onSelect} />
+          <LanguageSwitcher label="Language" options={fewLocales} selectedCode="en" onSelect={onSelect} />
         </LocaleContext>
       )
     }, root)

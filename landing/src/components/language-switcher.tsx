@@ -217,7 +217,7 @@ const styles = create({
     display: 'flex',
     flexDirection: 'column',
     insetInlineEnd: 0,
-    maxHeight: 280,
+    maxHeight: 340,
     minWidth: 176,
     overflowY: 'auto',
     position: 'absolute',

@@ -99,10 +99,12 @@ const styles = create({
     justifyContent: 'center',
     letterSpacing: { default: '0.12em', [narrow]: '0.06em' },
     minHeight: { '@media (max-width: 760px)': 44, default: 36 },
+    minWidth: { default: '7.75rem', [narrow]: '6.5rem' },
+    paddingInline: { default: 16, [narrow]: 12 },
     textTransform: 'uppercase',
     transitionDuration: '150ms',
     transitionProperty: 'background-color, border-color, color',
-    width: { default: '7.75rem', [narrow]: '6.5rem' },
+    whiteSpace: 'nowrap',
   },
   diamond: {
     backgroundColor: '#dcc99a',

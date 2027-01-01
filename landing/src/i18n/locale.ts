@@ -1,13 +1,19 @@
 import { getRequestEvent, isServer } from '@solidjs/web'
 import { createContext, createMemo, createSignal, onSettled, useContext } from 'solid-js'
 
+import { de } from './de'
 import { en } from './en'
 import { es } from './es'
+import { fr } from './fr'
+import { it } from './it'
 import { LOCALE_METADATA, LOCALE_PATHS, resolveLocaleFromPathname, resolveLocaleTag } from './locale-config'
+import { pl } from './pl'
+import { ptBr } from './pt-br'
+import { tr } from './tr'
 
 import type { LandingMessages, Locale } from './i18n-types'
 
-const dictionaries = { en, es } satisfies { [L in Locale]: LandingMessages<L> }
+const dictionaries = { de, en, es, fr, it, pl, 'pt-BR': ptBr, tr } satisfies { [L in Locale]: LandingMessages<L> }
 
 export const paths = LOCALE_PATHS
 export const LocaleContext = createContext<ReturnType<typeof createLocale>>()
