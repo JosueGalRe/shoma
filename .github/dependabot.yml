@@ -3,8 +3,6 @@ updates:
   # Active pnpm workspace (root + landing, loom, leyline, packages/*)
   - package-ecosystem: npm
     directory: /
-    exclude-paths:
-      - legacy/**
     schedule:
       interval: weekly
       day: monday
@@ -98,20 +96,3 @@ updates:
       github-actions:
         patterns:
           - '*'
-
-  # Retired legacy apps: silence Dependabot PRs
-  - package-ecosystem: npm
-    directory: /legacy/rift
-    schedule:
-      interval: monthly
-    open-pull-requests-limit: 0
-    ignore:
-      - dependency-name: '*'
-
-  - package-ecosystem: npm
-    directory: /legacy/web
-    schedule:
-      interval: monthly
-    open-pull-requests-limit: 0
-    ignore:
-      - dependency-name: '*'

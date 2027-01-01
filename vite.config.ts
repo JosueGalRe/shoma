@@ -12,7 +12,6 @@ const ignorePatterns = [
   'loom/tests/**',
   'loom/src/**/*.test.ts',
   'loom/src/testing/**',
-  'legacy/**',
 ]
 
 export default defineConfig({
