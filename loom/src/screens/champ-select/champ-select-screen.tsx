@@ -16,12 +16,12 @@ import { ChampSelectFoot } from './components/champ-select-foot'
 import { ChampSelectHeader } from './components/champ-select-header'
 import { isBanStage, readChampSelectStage, STAGE_TITLES } from './components/champ-select-screen-utils'
 import { ChampionPanel } from './components/champion-panel'
-import { ChampionTradeModal } from './components/champion-trade-modal'
 import { CompanionsPanel } from './components/companions-panel'
 import { EmotesPanel } from './components/emotes-panel'
 import { PicksPanel } from './components/picks-panel'
 import { RunesPanel } from './components/runes-panel'
 import { SpellsPanel } from './components/spells-panel'
+import { SwapModal } from './components/swap-modal'
 import { TeamStrip } from './components/team-strip'
 import { WardsPanel } from './components/wards-panel'
 import { useChampSelectMap } from './hooks/use-champ-select-map'
@@ -213,7 +213,7 @@ export function ChampSelectScreen() {
         onOpenChange={setIsTeamsOpen}
         onTrade={(trade) => {
           if (trade.state === 'SENT') {
-            void champSelect.swapChampion(trade.id, 'cancel')
+            void champSelect.swap({ call: 'cancel', id: trade.id, kind: 'champion' })
 
             return
           }
@@ -242,7 +242,7 @@ export function ChampSelectScreen() {
         />
       </Show>
 
-      <ChampionTradeModal askedTradeId={askedTradeId()} champSelect={champSelect} onAskedChange={setAskedTradeId} />
+      <SwapModal askedTradeId={askedTradeId()} champSelect={champSelect} onAskedChange={setAskedTradeId} />
     </Tabs>
   )
 }

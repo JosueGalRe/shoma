@@ -25,6 +25,9 @@ export const LcuPaths = {
     ongoingChampionSwap: '/lol-champ-select/v1/ongoing-champion-swap',
     pickableChampionIds: '/lol-champ-select/v1/pickable-champion-ids',
     pickableSkinIds: '/lol-champ-select/v1/pickable-skin-ids',
+    positionSwap(id: number, call: 'accept' | 'decline') {
+      return `/lol-champ-select/v1/session/position-swaps/${id}/${call}`
+    },
     session: '/lol-champ-select/v1/session',
     subsetChampionList: '/lol-lobby-team-builder/champ-select/v1/subset-champion-list',
   },

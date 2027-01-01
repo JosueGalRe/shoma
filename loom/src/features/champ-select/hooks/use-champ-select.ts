@@ -25,20 +25,19 @@ import {
   type ChampSelectAction,
   type ChampSelectMember,
   type ChampSelectPhase,
-  type ChampSelectSession,
   createChampSelectPatch,
   deriveChampSelectState,
   readClockKey,
   readPatchTarget,
 } from '@/features/champ-select/champ-select-actions'
 import {
-  type ChampionSwapCall,
   type MySelectionPatch,
   patchChampSelectAction,
   patchMySelection,
   patchWardSkin,
-  postChampionSwap,
+  postSwap,
   swapBenchChampion,
+  type SwapCommand,
 } from '@/features/champ-select/champ-select-mutations'
 import { canChangeLoadout, contradictsQueue, findLocalMember } from '@/features/champ-select/loadout-access'
 import { readQueryData } from '@/features/champ-select/query-utils'
@@ -62,7 +61,7 @@ import { useCountdown } from '@/hooks/use-countdown'
 import { useBannableChampionIds } from './use-bannable-champion-ids'
 import { type ChampSelectContextIds, useChampSelectContext } from './use-champ-select-context'
 
-import type { ChampSelectTrade, WardSkin } from '@/core/lcu/parsers/champ-select'
+import type { ChampSelectSession, ChampSelectTrade, WardSkin } from '@/core/lcu/parsers/champ-select'
 import type { GameQueue } from '@/core/lcu/parsers/game-queues'
 import type { GameflowSession } from '@/core/lcu/parsers/gameflow'
 import type { CellId, ChampionId as ChampionIdType, SpellId } from '@/core/types/branded'
@@ -128,7 +127,7 @@ export interface UseChampSelectResult {
   // Arena's players a team, 0 for two-team modes: the client's team is the local player's, the rest are rivals
   subteamSize: number
   summonerSpells: SummonerSpell[]
-  swapChampion: (tradeId: number, call: ChampionSwapCall) => Promise<boolean>
+  swap: (command: SwapCommand) => Promise<boolean>
   team: ChampSelectMember[]
   timer: number
   // The champion trades with each ally, while picks and finalization run
@@ -601,7 +600,7 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
     }
   }
 
-  async function swapChampion(tradeId: number, call: ChampionSwapCall): Promise<boolean> {
+  async function swap(command: SwapCommand): Promise<boolean> {
     const currentTransport = transport()
 
     if (!currentTransport) {
@@ -609,7 +608,7 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
     }
 
     try {
-      const ok = await postChampionSwap(currentTransport, tradeId, call)
+      const ok = await postSwap(currentTransport, command)
 
       invalidateSession()
 
@@ -947,7 +946,7 @@ export function useChampSelect(): UseChampSelectResult & { context: ChampSelectC
     get summonerSpells() {
       return localizeSummonerSpells(readQueryData(spellsQuery) ?? [], readQueryData(localizedSpellsQuery))
     },
-    swapChampion,
+    swap,
     get team() {
       return derived().team
     },

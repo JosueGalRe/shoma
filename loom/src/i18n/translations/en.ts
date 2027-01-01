@@ -167,6 +167,8 @@ const en = {
       accept: 'Accept',
       ask: 'Trade for {{champion}}',
       cancel: 'Cancel the trade for {{champion}}',
+      position: 'Swap positions and play {{role}}?',
+      positionUnknown: 'Swap positions with your teammate?',
       title: 'Swap for {{champion}}?',
     },
     waitingForPlayers: 'Waiting for other players',

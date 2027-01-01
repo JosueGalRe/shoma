@@ -158,6 +158,7 @@ const ChampSelectSessionSchema = object({
   lockedEventIndex: OptionalNumberSchema,
   mapId: OptionalNumberSchema,
   myTeam: array(ChampSelectMemberSchema),
+  positionSwaps: fallback(optional(array(ChampSelectTradeSchema)), undefined),
   queueId: OptionalQueueIdSchema,
   rerollsRemaining: OptionalNumberSchema,
   showQuitButton: OptionalBooleanSchema,

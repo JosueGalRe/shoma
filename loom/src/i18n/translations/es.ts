@@ -165,6 +165,8 @@ const es = {
       accept: 'Aceptar',
       ask: 'Pedir {{champion}}',
       cancel: 'Cancelar el cambio por {{champion}}',
+      position: '¿Cambiar tu posición por {{role}}?',
+      positionUnknown: '¿Intercambiar posiciones con tu compañero?',
       title: '¿Cambiar por {{champion}}?',
     },
     waitingForPlayers: 'Esperando a los demás jugadores',

@@ -100,7 +100,7 @@ export interface TeamStripProps {
   open: boolean
 }
 
-export interface ChampionTradeModalProps {
+export interface SwapModalProps {
   // The ally's trade the player tapped, until they confirm or cancel it
   askedTradeId: number | null
   champSelect: UseChampSelectResult

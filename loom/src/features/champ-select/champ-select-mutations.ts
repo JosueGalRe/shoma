@@ -24,11 +24,16 @@ export async function swapBenchChampion(transport: LcuTransport, championId: Cha
   return isSuccessfulStatus(result.status)
 }
 
-export type ChampionSwapCall = 'accept' | 'cancel' | 'decline' | 'request'
+export type SwapCommand =
+  | { readonly kind: 'champion'; readonly id: number; readonly call: 'accept' | 'cancel' | 'decline' | 'request' }
+  | { readonly kind: 'position'; readonly id: number; readonly call: 'accept' | 'decline' }
 
-// A champion trade with an ally: ask for theirs, answer theirs, or take the request back
-export async function postChampionSwap(transport: LcuTransport, tradeId: number, call: ChampionSwapCall): Promise<boolean> {
-  const result = await transport.request(LcuPaths.champSelect.championSwap(tradeId, call), LcuHttpMethod.POST)
+export async function postSwap(transport: LcuTransport, command: SwapCommand): Promise<boolean> {
+  const path =
+    command.kind === 'position'
+      ? LcuPaths.champSelect.positionSwap(command.id, command.call)
+      : LcuPaths.champSelect.championSwap(command.id, command.call)
+  const result = await transport.request(path, LcuHttpMethod.POST)
 
   return isSuccessfulStatus(result.status)
 }
