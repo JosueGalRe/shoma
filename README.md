@@ -31,7 +31,7 @@ Loom and Conduit encrypt game data end to end. Leyline never sees your picks, ch
 | [`packages/ui/`](packages/ui/)                               | Shared components, fonts and design tokens built with Kobalte 2 and StyleX |
 | [`packages/protocol-contract/`](packages/protocol-contract/) | Shared TypeScript types, schemas and protocol opcodes                      |
 
-[`legacy/`](legacy/) holds the archived v1 implementations outside the pnpm workspace. See [AGENTS.md](AGENTS.md) for repository conventions.
+See [AGENTS.md](AGENTS.md) for repository conventions.
 
 ## Quick start
 

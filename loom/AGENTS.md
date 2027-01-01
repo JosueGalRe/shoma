@@ -4,7 +4,7 @@
 
 ## OVERVIEW
 
-Next-gen mobile web UI for Sho'ma. Built with SolidJS 2, an internal navigation state machine (`@/core/navigation`), `@tanstack/solid-query` (via our non-suspending `@/core/query` adapter), and StyleX on `@shoma/ui` (Kobalte 2). Legacy version lives in `legacy/web/`.
+Next-gen mobile web UI for Sho'ma. Built with SolidJS 2, an internal navigation state machine (`@/core/navigation`), `@tanstack/solid-query` (via our non-suspending `@/core/query` adapter), and StyleX on `@shoma/ui` (Kobalte 2).
 
 ## STRUCTURE
 
@@ -154,4 +154,4 @@ pnpm --filter @shoma/loom fmt
 ## DOCUMENTATION MAINTENANCE
 
 - **Sync Rule:** When a convention or architectural decision changes, you must update both the root `CONTEXT.md` and this `AGENTS.md` file.
-- **Manual Source of Truth:** The `pnpm run agents:update` script is currently a placeholder. Manual edits to this file are the primary source of truth.
+- **Manual Source of Truth:** Manual edits to this file are the primary source of truth.

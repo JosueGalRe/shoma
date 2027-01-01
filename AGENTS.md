@@ -6,7 +6,7 @@
 
 ## OVERVIEW
 
-Sho'ma is a remote-control platform for the League of Legends client. This monorepo contains active packages (`landing`, `loom`, `leyline`, `conduit`) alongside legacy copies (`legacy/web`, `legacy/rift`, `legacy/conduit`) plus shared packages (`protocol-contract`, `ui`).
+Sho'ma is a remote-control platform for the League of Legends client. This monorepo contains active packages (`landing`, `loom`, `leyline`, `conduit`) plus shared packages (`protocol-contract`, `ui`).
 
 ## STRUCTURE
 
@@ -19,29 +19,22 @@ Sho'ma is a remote-control platform for the League of Legends client. This monor
 ├── packages/
 │   ├── protocol-contract/  # Shared protocol types/constants
 │   └── ui/                 # Design system: SolidJS 2 + Kobalte 2 + StyleX tokens from the Figma
-├── legacy/
-│   ├── web/             # Legacy Vue 2 mobile UI
-│   ├── rift/            # Legacy Node/Express relay server
-│   └── conduit/         # C# .NET Framework WPF desktop bridge
-└── docs/                # Migration docs and guides
+└── docs/                # Product docs, i18n, security, and backlog
 ```
 
 ## WHERE TO LOOK
 
-| Task                     | Location                          | Notes                                                |
-| ------------------------ | --------------------------------- | ---------------------------------------------------- |
-| Public site              | `landing/src/`                    | Preview layout: `landing/DESIGN.md`                  |
-| Mobile UI (current)      | `loom/src/`                       | SolidJS 2, internal navigation state machine, StyleX |
-| Mobile UI (legacy)       | `legacy/web/src/`                 | Vue 2 + Stylus, still functional                     |
-| Relay server (current)   | `leyline/src/`                    | Elysia, Bun native test runner                       |
-| Relay server (legacy)    | `legacy/rift/src/`                | Express + ws + SQLite                                |
-| Desktop bridge (current) | `conduit/src/`                    | Native Rust: NSH window on Tao, no webview           |
-| Desktop bridge (legacy)  | `legacy/conduit/`                 | C# .NET Framework 4.6.1 WPF                          |
-| Shared protocol          | `packages/protocol-contract/src/` | Referenced via `@shoma/protocol-contract`            |
-| Design system            | `packages/ui/src/`                | `@shoma/ui` (Solid 2 + Kobalte 2); `tokens/*.stylex` |
-| Figma reference          | `design/figma/`                   | Local only, not in git; read its README first        |
-| Build scripts            | Root `package.json`               | pnpm workspace filters                               |
-| End-to-end flow docs     | `CODEBASE_SUMMARY.md`             | 274-line architecture reference                      |
+| Task                 | Location                          | Notes                                                |
+| -------------------- | --------------------------------- | ---------------------------------------------------- |
+| Public site          | `landing/src/`                    | Preview layout: `landing/DESIGN.md`                  |
+| Mobile UI            | `loom/src/`                       | SolidJS 2, internal navigation state machine, StyleX |
+| Relay server         | `leyline/src/`                    | Elysia, Bun native test runner                       |
+| Desktop bridge       | `conduit/src/`                    | Native Rust: NSH window on Tao, no webview           |
+| Shared protocol      | `packages/protocol-contract/src/` | Referenced via `@shoma/protocol-contract`            |
+| Design system        | `packages/ui/src/`                | `@shoma/ui` (Solid 2 + Kobalte 2); `tokens/*.stylex` |
+| Figma reference      | `design/figma/`                   | Local only, not in git; read its README first        |
+| Build scripts        | Root `package.json`               | pnpm workspace filters                               |
+| End-to-end flow docs | `CODEBASE_SUMMARY.md`             | 274-line architecture reference                      |
 
 ## TOOLCHAIN
 
@@ -68,7 +61,6 @@ Landing and Loom use the full toolchain. Leyline uses the root `vp lint` and `vp
   - No semicolons, single quotes, printWidth 128, arrowParens always, trailingComma all.
 - **Linter:** Oxlint through vite-plus. Config lives in `vite.lint.ts`; ESLint-compatible plugins load via `jsPlugins` (no ESLint), including `@stylexjs/eslint-plugin` and `eslint-plugin-solid` (Solid reactivity/JSX rules). A11y rules are oxlint-native (`jsx-a11y`).
 - **TS baseline:** `strict`, `moduleResolution: Bundler`, `target: ES2022`, `isolatedModules`, `noEmit`
-- **Legacy code:** `legacy/web/` and `legacy/rift/` are excluded from modern lint/format configs
 - **Component structure:** 1 component per file. Exception: design-system compound components (shadcn-style, e.g. `card.tsx`, `alert.tsx`) keep their related sub-components in one file.
 - **File suffixes:** Use `-types.ts`, `-utils.ts`, and `-styles.ts` for supporting files that accompany a primary module. Primary modules that _are_ the types/utils module keep plain names (e.g. `core/types/branded.ts`, `http-decoders.ts`).
 - **Styling:** StyleX with `@shoma/ui` (loom). Conduit is native on Windows and macOS with NSH (https://nsh.dev), without web code (see `conduit/AGENTS.md`).
@@ -108,9 +100,6 @@ pnpm run typecheck
 # Simulated League client for loom (see loom/AGENTS.md)
 pnpm run sim:capture -- [ssh options] user@host  # captures → loom/.sim/captures.json
 # then http://localhost:5176/?sim
-
-# Agent knowledge base update
-pnpm run agents:update  # NOTE: currently a placeholder script
 ```
 
 ### Per-Package Commands
@@ -164,7 +153,6 @@ pnpm --filter @shoma/conduit test       # cargo test; on Windows it opens window
   - Release targets: `aarch64-apple-darwin` (macOS) and `x86_64-pc-windows-msvc` (Windows NSIS).
   - On Ubuntu it only has the core, which needs `libssl-dev`.
 - **Landing & Loom on Cloudflare Workers Static Assets:** deployed via `cf` (`landing/cloudflare.config.ts` → `https://shoma.lol` on pushes to `main` via `.github/workflows/deploy-landing.yml`; `loom/cloudflare.config.ts` → `https://app.shoma.lol` on pushes to `prod` via `.github/workflows/deploy-loom.yml`). Promote Loom with `git push origin main:prod`. Response headers live in `landing/public/_headers` and `loom/public/_headers`.
-- **Legacy Travis CI:** `.travis.yml` is for the old web app only; ignore for modern packages.
 
 ## NOTES
 
@@ -181,7 +169,7 @@ pnpm --filter @shoma/conduit test       # cargo test; on Windows it opens window
 - Dev catalog of `@shoma/ui`: `loom/ui-kit.html` (`pnpm run dev:loom`, then `/ui-kit.html`; the build only bundles `index.html`). One `*-showcase.tsx` per component (or per group the screens use together, like the form controls) in `loom/src/ui-kit/`, laid out like its Figma UI KIT frame (`design/figma/png/ui-kit/`).
 - Client art in CommunityDragon's layout comes from netcup (`COMMUNITY_DRAGON_BASE_URL` = `https://api.shoma.lol/cdragon`): after each patch, with the client updated on pheonix, run `scripts/sync-client-assets.sh` (pulls the WADs, extracts them with CDTB, rsyncs to `/srv/shoma-assets`). nginx proxies misses to raw.communitydragon.org. Data Dragon stays direct. Challenge tokens (`assets/challenges/`) are excluded from the sync, so they always come through the proxy.
 - How the client drives an LCU feature (which endpoint, body, button states) is in its plugin JS on CommunityDragon: `https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-<plugin>/global/default/rcp-fe-lol-<plugin>.js` (minified Ember; grep the path or a `tra.` key), with copy in `.../global/en_us/trans.json`. The party ready of Swift Play was found this way in `rcp-fe-lol-parties`.
-- `pnpm run agents:update` is currently a placeholder; manual edits to `AGENTS.md` files are the source of truth.
+- Manual edits to `AGENTS.md` files are the source of truth.
 - TypeScript typechecking uses `tsrs` (`@effect/tsgo` stays patched in `prepare` for Effect diagnostics).
 - `leyline` tsconfig extends `tsconfig.base.json` but sets `rootDir: "../.."` and `outDir: "dist"`.
 

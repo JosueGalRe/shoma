@@ -14,7 +14,6 @@ The project is a pnpm monorepo with the following structure:
 - `packages/`:
   - `protocol-contract/`: Shared protocol types and constants.
   - `ui/`: The redesign's design system (`@shoma/ui`, SolidJS 2 + Kobalte 2 + StyleX).
-- `legacy/`: Stale versions of the web UI, relay server, and desktop bridge.
 
 ## Loom (Next-gen UI)
 

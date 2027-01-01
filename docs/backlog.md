@@ -1,7 +1,7 @@
 # Backlog
 
 Active product roadmap and deferred technical debt for Sho'ma. Ordered by priority within each section.
-Updated: 2026-12-31.
+Updated: 2027-01-01.
 
 ## Product / Next Milestones
 
@@ -27,8 +27,7 @@ Capture with `pnpm run sim:capture` if anything misbehaves.
 
 ### 4. Remaining minor dependency hygiene
 
-- Track upstream updates for remaining open Dependabot advisories (`rustls-webpki` in `conduit/Cargo.lock`, plus transitive dev/build advisories in `pnpm-lock.yaml`).
-- Audit and remove the unused `irelia` dependency warning in `conduit/Cargo.toml` if no longer referenced on any target.
+- Track upstream updates for remaining transitive dev/build Dependabot advisories in `pnpm-lock.yaml`.
 
 ### 5. De-slop tier medium-risk (needs caller analysis per case)
 
@@ -51,8 +50,3 @@ Capture with `pnpm run sim:capture` if anything misbehaves.
 
 `loom/src/features/lobby/view-model/lobby-view-model-test.ts` and
 `loom/src/features/lobby/components/lobby-creation-content-utils-test.ts`. Split by `describe` block if they keep growing.
-
-### 8. Local Git cleanup
-
-- Review and drop old local branches if no longer needed: `prototype/landing`, `pc/stash-prototype-sheets`.
-- Review and drop 2 old stashes (`cb07c83`, `5fcfce0`).

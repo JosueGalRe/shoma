@@ -50,6 +50,5 @@ Collect all command outputs and verification results under:
 - **Automation**: No automatic rollback or tag deletion on failure.
 - **Updater**: No local `latest.json` generation; verify the one from GitHub.
 - **Security**: Never print signing secrets or environment variables.
-- **Scope**: Do not touch legacy Conduit code.
 
 The `./scripts/release-conduit.sh` script is the source of truth. Do not manually duplicate its steps.

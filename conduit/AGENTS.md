@@ -4,7 +4,7 @@
 
 ## OVERVIEW
 
-Next-gen desktop bridge for Sho'ma. Native Rust application (NSH and Tao, without a webview) that watches the League Client lockfile, connects to the LCU, and tunnels encrypted mobile sessions through `leyline`. Legacy version lives in `legacy/conduit/`.
+Next-gen desktop bridge for Sho'ma. Native Rust application (NSH and Tao, without a webview) that watches the League Client lockfile, connects to the LCU, and tunnels encrypted mobile sessions through `leyline`.
 
 ## STRUCTURE
 
