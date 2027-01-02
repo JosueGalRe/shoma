@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] — 2027-01-02
+
+- macOS 14 or later is required. If you use macOS 13 or earlier, stay on Conduit 0.3.0.
+
+### Added
+
+- feat(conduit): add ko, ja, zh-TW, ru locales and full latin-ext/cyrillic fonts (4625fa2)
+- feat(conduit): add pt-BR, fr, de, it, pl, and tr locales (92a57a3)
+
+### Maintenance
+
+- chore(conduit): update legacy Rift log messages to Leyline (08ef92a)
+- docs: remove obsolete migration docs and update references (d691012)
+- chore(conduit): remove unused irelia dependency (0b28470)
+
 ## [0.4.3] — 2026-12-31
 
 - macOS 14 or later is required. If you use macOS 13 or earlier, stay on Conduit 0.3.0.
