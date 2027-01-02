@@ -3,7 +3,6 @@ import path from 'node:path'
 
 import solid from '@solidjs/vite-plugin'
 import stylex from '@stylexjs/unplugin/vite'
-import { consoleForwardPlugin } from 'vite-console-forward-plugin'
 import { VitePWA } from 'vite-plugin-pwa'
 import { defineConfig } from 'vite-plus'
 
@@ -81,10 +80,6 @@ export default defineConfig(({ mode }) => {
       ...(isTest
         ? []
         : [
-            consoleForwardPlugin({
-              enabled: mode !== 'production',
-              levels: ['log', 'warn', 'error', 'info', 'debug'],
-            }),
             VitePWA({
               filename: 'pwa-sw.ts',
               injectManifest: {
@@ -108,6 +103,11 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       allowedHosts: true,
+      forwardConsole: !isTest &&
+        mode !== 'production' && {
+          logLevels: ['log', 'warn', 'error', 'info', 'debug'],
+          unhandledErrors: true,
+        },
       host: '0.0.0.0',
     },
   }

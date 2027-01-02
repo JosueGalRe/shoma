@@ -428,9 +428,6 @@ importers:
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.5000
         version: '@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(terser@5.51.4)'
-      vite-console-forward-plugin:
-        specifier: ^2.0.1
-        version: 2.0.1(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(terser@5.51.4))
       vite-plugin-pwa:
         specifier: ^2.0.0
         version: 2.0.0(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(terser@5.51.4))(workbox-build@7.4.1)(workbox-window@7.4.1)
@@ -3601,11 +3598,6 @@ packages:
   validate-html-nesting@1.2.4:
     resolution: {integrity: sha512-doQi7e8EJ2OWneSG1aZpJluS6A49aZM0+EICXWKm1i6WvqTLmq0tpUcImc4KTWG50mORO0C4YDBtOCSYvElftw==}
 
-  vite-console-forward-plugin@2.0.1:
-    resolution: {integrity: sha512-cA2vIWauvEvVwk5H10lRxdxpIGK5JK9Rz4PRDBWhj855aJVxWrZ7v+u6RyTjSpJ+fUPIMwHLN/5FjXyywcpkow==}
-    peerDependencies:
-      vite: ^6.0.0 || ^7.0.0
-
   vite-plugin-pwa@2.0.0:
     resolution: {integrity: sha512-6G9dsPKT9QKYpeTuTLJM28zZL3HsXUTUM/QUZBEgQk2jbfrPJDq2i8gTewAKqi1c9Mt6MiidrL4SFI+HthiQMg==}
     engines: {node: '>=20.19.0'}
@@ -6773,10 +6765,6 @@ snapshots:
   valibot@1.6.0: {}
 
   validate-html-nesting@1.2.4: {}
-
-  vite-console-forward-plugin@2.0.1(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(terser@5.51.4)):
-    dependencies:
-      vite: '@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(terser@5.51.4)'
 
   vite-plugin-pwa@2.0.0(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(terser@5.51.4))(workbox-build@7.4.1)(workbox-window@7.4.1):
     dependencies:
