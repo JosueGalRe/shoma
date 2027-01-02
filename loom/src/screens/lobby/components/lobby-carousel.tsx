@@ -152,9 +152,9 @@ const styles = create({
   // Leave the full height of the wings inside the mask when Social is docked.
   carouselFaded: {
     boxSizing: 'content-box',
-    marginBlock: -96,
+    marginBlock: -112,
     maskImage: 'linear-gradient(90deg, transparent, black 56px, black calc(100% - 56px), transparent)',
-    paddingBlock: 96,
+    paddingBlock: 112,
     pointerEvents: 'none',
   },
   closedSlot: {
