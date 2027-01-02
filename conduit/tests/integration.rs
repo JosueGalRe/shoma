@@ -367,7 +367,7 @@ fn mobile_session_factory(
                 }
                 assert!(
                     std::time::Instant::now() < deadline,
-                    "timed out waiting for connected Rift hub"
+                    "timed out waiting for connection to Leyline"
                 );
                 std::thread::sleep(Duration::from_millis(1));
             }

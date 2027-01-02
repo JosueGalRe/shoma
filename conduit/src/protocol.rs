@@ -131,7 +131,8 @@ impl<'de> Deserialize<'de> for RiftOpcode {
         D: Deserializer<'de>,
     {
         let value = u64::deserialize(deserializer)?;
-        Self::try_from(value).map_err(|_| DeError::custom(format!("invalid Rift opcode: {value}")))
+        Self::try_from(value)
+            .map_err(|_| DeError::custom(format!("invalid Leyline opcode: {value}")))
     }
 }
 
@@ -169,7 +170,7 @@ impl<'de> Deserialize<'de> for RiftFrame {
     where
         D: Deserializer<'de>,
     {
-        deserializer.deserialize_seq(FrameVisitor::new("RiftFrame", RiftFrame::new))
+        deserializer.deserialize_seq(FrameVisitor::new("Leyline frame", RiftFrame::new))
     }
 }
 
@@ -297,7 +298,7 @@ mod tests {
     fn rejects_unknown_opcode() {
         let error = serde_json::from_value::<RiftFrame>(json!([99])).unwrap_err();
 
-        assert!(error.to_string().contains("invalid Rift opcode: 99"));
+        assert!(error.to_string().contains("invalid Leyline opcode: 99"));
     }
 
     #[test]

@@ -664,7 +664,7 @@ impl Running {
         let registering = manager.clone();
         app.runtime().spawn(async move {
             if let Err(error) = registering.ensure_registered_access_code().await {
-                tracing::error!("failed to register Rift access code on startup: {error}");
+                tracing::error!("failed to register Leyline access code on startup: {error}");
             }
         });
         app.runtime().spawn(manager.run());

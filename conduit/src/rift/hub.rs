@@ -147,7 +147,7 @@ impl RiftHubClient {
         tracing::info!(
             peer_id,
             payload_len = payload.to_string().len(),
-            "rift hub sending reply"
+            "sending reply to Leyline"
         );
         let frame = build_reply_frame(peer_id, payload);
         self.outbound
@@ -157,7 +157,7 @@ impl RiftHubClient {
 
     pub fn disconnect_peer(&self, peer_id: impl Into<String>) -> Result<(), RiftHubError> {
         let peer_id = peer_id.into();
-        tracing::info!(peer_id, "rift hub sending disconnect peer");
+        tracing::info!(peer_id, "asking Leyline to disconnect peer");
         let frame = build_disconnect_frame(peer_id);
         self.outbound
             .send(frame)
@@ -313,14 +313,14 @@ async fn handle_frame(
             tracing::info!(
                 peer_id,
                 payload_len = payload.to_string().len(),
-                "rift hub received MSG"
+                "received MSG from Leyline"
             );
             let handler = peers.lock().await.get(&peer_id).cloned();
 
             if let Some(handler) = handler {
                 handler.handle_message(payload, wait).await;
             } else {
-                tracing::warn!(peer_id, "rift hub no handler for peer");
+                tracing::warn!(peer_id, "no handler for Leyline peer");
             }
 
             Ok(())

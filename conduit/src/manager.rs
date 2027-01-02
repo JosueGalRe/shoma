@@ -147,11 +147,11 @@ pub enum ConnectionManagerError {
     Persistence(#[from] persistence::PersistenceError),
     #[error("cryptographic operation failed: {0}")]
     Crypto(#[from] CryptoError),
-    #[error("Rift HTTP request failed: {0}")]
+    #[error("Leyline HTTP request failed: {0}")]
     RiftHttp(#[source] reqwest::Error),
-    #[error("Rift register response was missing a valid token")]
+    #[error("Leyline registration response was missing a valid token")]
     InvalidRegisterResponse,
-    #[error("failed to connect to Rift hub: {0}")]
+    #[error("failed to connect to Leyline: {0}")]
     RiftHub(#[from] crate::rift::hub::RiftHubError),
 }
 
@@ -377,7 +377,7 @@ impl ConnectionManager {
             Some(events_tx),
         )
         .await?;
-        tracing::info!("connected to Rift hub");
+        tracing::info!("connected to Leyline");
 
         let hub_for_replies = hub.clone();
         let mut replies = JoinSet::new();
@@ -504,9 +504,9 @@ impl ConnectionManager {
         while let Some(event) = events_rx.recv().await {
             match &event {
                 LifecycleEvent::Connected => continue,
-                LifecycleEvent::Disconnected => tracing::warn!("disconnected from Rift hub"),
+                LifecycleEvent::Disconnected => tracing::warn!("disconnected from Leyline"),
                 LifecycleEvent::Error(payload) => {
-                    tracing::warn!(code = payload.code, "Rift hub reported an error")
+                    tracing::warn!(code = payload.code, "Leyline reported an error")
                 }
                 LifecycleEvent::PeerOpened(peer_id) => {
                     tracing::info!(peer_id, "mobile device connected")

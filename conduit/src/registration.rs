@@ -85,17 +85,17 @@ impl Registration {
     async fn valid_or_registered_jwt(&self, public_key: &str) -> Result<String> {
         if let Some(jwt) = persistence::get_hub_token(&self.hub_http_url)? {
             if check_jwt_with_client(&self.client, &self.hub_http_url, &jwt).await? {
-                tracing::info!("reusing existing Rift access code");
+                tracing::info!("reusing existing Leyline access code");
                 return Ok(jwt);
             }
-            tracing::info!("existing Rift access code invalid, registering new one");
+            tracing::info!("existing Leyline access code invalid, registering new one");
         } else {
-            tracing::info!("no existing Rift access code, registering new one");
+            tracing::info!("no existing Leyline access code, registering new one");
         }
 
         let jwt = register_jwt_with_client(&self.client, &self.hub_http_url, public_key).await?;
         persistence::set_hub_token(&self.hub_http_url, &jwt)?;
-        tracing::info!("new Rift access code registered");
+        tracing::info!("new Leyline access code registered");
         Ok(jwt)
     }
 }

@@ -167,8 +167,8 @@ fn main() {
     let log = init_logging();
     let (hub_http_url, hub_ws_url) = resolve_hub_urls();
     let loom_web_url = resolve_loom_web_url();
-    tracing::info!("Rift HTTP URL: {hub_http_url}");
-    tracing::info!("Rift WS URL: {hub_ws_url}");
+    tracing::info!("Leyline HTTP URL: {hub_http_url}");
+    tracing::info!("Leyline WS URL: {hub_ws_url}");
     tracing::info!("Loom Web URL: {loom_web_url}");
 
     match conduit::desktop::claim() {
