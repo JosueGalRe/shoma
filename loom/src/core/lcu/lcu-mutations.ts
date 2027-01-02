@@ -117,10 +117,10 @@ function useLcuMutation<TVariables = void>(
           body = undefined
         }
 
-        debugLog('[Mimic] LCU mutation:', { body, method: config.method, path })
+        debugLog('[Shoma] LCU mutation:', { body, method: config.method, path })
 
         if (!currentTransport) {
-          debugError('[Mimic] LCU mutation failed: no transport')
+          debugError('[Shoma] LCU mutation failed: no transport')
           throw new Error('No transport')
         }
 
@@ -133,10 +133,10 @@ function useLcuMutation<TVariables = void>(
             ? await currentTransport.request(path, config.method, body, config.isWanted)
             : await currentTransport.request(path, config.method, body)
 
-        debugLog('[Mimic] LCU mutation response:', { content: result.content, path, status: result.status })
+        debugLog('[Shoma] LCU mutation response:', { content: result.content, path, status: result.status })
 
         if (result.status < 200 || result.status >= 300) {
-          debugError('[Mimic] LCU mutation error:', { content: result.content, path, status: result.status })
+          debugError('[Shoma] LCU mutation error:', { content: result.content, path, status: result.status })
           throw new Error(`LCU request failed (${result.status}): ${path}`)
         }
 

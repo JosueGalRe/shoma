@@ -355,7 +355,7 @@ describe('ClientLanguageSync', () => {
     }
   })
 
-  test('TopBar renders the settings gear across connected screens and opens the shared settings state', async () => {
+  test('the TopBar opens SettingsSheet and toggling debug mode keeps it open', async () => {
     transport = createMockLcuTransport({
       '/riotclient/region-locale': { locale: 'en_US', region: 'NA1', webLanguage: 'en', webRegion: 'na' },
     })
@@ -402,7 +402,22 @@ describe('ClientLanguageSync', () => {
       await settle(60)
       expect(useUiStore.getState().isSettingsOpen).toBe(true)
       expect(document.body.textContent).toContain('App version')
+
+      const debug = document.querySelector<HTMLInputElement>('input[role="switch"][aria-label="Debug mode"]')
+
+      expect(debug?.checked).toBe(false)
+      debug?.click()
+      flush()
+      expect(debug?.checked).toBe(true)
+      expect(localStorage.getItem('shoma-debug')).toBe('true')
+      expect(useUiStore.getState().isSettingsOpen).toBe(true)
+
+      debug?.click()
+      flush()
+      expect(debug?.checked).toBe(false)
+      expect(localStorage.getItem('shoma-debug')).toBe('false')
     } finally {
+      localStorage.removeItem('shoma-debug')
       dispose()
       root.remove()
       queryClient.clear()

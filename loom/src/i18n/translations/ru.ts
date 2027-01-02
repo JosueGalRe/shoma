@@ -621,6 +621,11 @@ const ru = {
       switch: 'Переключить',
       title: 'Ваш клиент League на языке: {{language}}',
     },
+    diagnostics: {
+      debugMode: 'Режим отладки',
+      description: 'Выводит диагностические данные LCU и Relay в консоль браузера.',
+      title: 'Диагностика',
+    },
     language: 'Язык',
     languagePriority: {
       browserFirst: 'Сначала браузер',

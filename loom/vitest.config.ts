@@ -7,6 +7,7 @@ import type { ConfigEnv, UserConfig } from 'vite'
 // `.ts` test files that rely on jsdom browser globals (DOM, window, localStorage, history, Notification, etc.).
 // Pure `.ts` tests run in the `node` project below to avoid unnecessary jsdom instantiation.
 const domTsTests = [
+  'src/core/debug-test.ts',
   'src/core/navigation/navigation-store-test.ts',
   'src/core/pwa/use-pwa-update-test.ts',
   'src/core/query-test.ts',

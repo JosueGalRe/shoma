@@ -198,12 +198,12 @@ export class LcuTransport {
     const id = this.#requestId
 
     this.#requestId += 1
-    debugLog('[Mimic] LCU request:', { body, id, method, path })
+    debugLog('[Shoma] LCU request:', { body, id, method, path })
 
     const request = new Promise<LcuResult<TContent>>((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.#pendingRequests.delete(id)
-        debugError('[Mimic] LCU request timeout:', { id, path })
+        debugError('[Shoma] LCU request timeout:', { id, path })
         reject(new LcuTransportTimeoutError(path, this.#requestTimeoutMs))
       }, this.#requestTimeoutMs)
 
@@ -223,7 +223,7 @@ export class LcuTransport {
       const frame =
         body !== undefined ? [MobileOpcode.REQUEST, id, path, method, body] : [MobileOpcode.REQUEST, id, path, method]
 
-      debugLog('[Mimic] LCU frame:', { frame: JSON.stringify(frame), id })
+      debugLog('[Shoma] LCU frame:', { frame: JSON.stringify(frame), id })
 
       const isWanted = () => {
         if (shouldSend?.() === false && this.#pendingRequests.delete(id)) {
@@ -237,7 +237,7 @@ export class LcuTransport {
       this.#client.send(JSON.stringify(frame), isWanted).catch((error: unknown) => {
         this.#pendingRequests.delete(id)
         clearTimeout(timeout)
-        debugError('[Mimic] LCU request send error:', { error, id, path })
+        debugError('[Shoma] LCU request send error:', { error, id, path })
         reject(error instanceof Error ? error : new LcuTransportError('Failed to send LCU request.'))
       })
     })
@@ -379,7 +379,7 @@ export class LcuTransport {
     const pending = this.#pendingRequests.get(id)
 
     if (!pending) {
-      debugError('[Mimic] LCU response for unknown request:', { content, id, status })
+      debugError('[Shoma] LCU response for unknown request:', { content, id, status })
 
       return
     }
@@ -388,17 +388,17 @@ export class LcuTransport {
     clearTimeout(pending.timeout)
 
     if (typeof status !== 'number') {
-      debugError('[Mimic] LCU malformed response:', { content, id, status })
+      debugError('[Shoma] LCU malformed response:', { content, id, status })
       pending.reject(new LcuTransportMalformedResponseError())
 
       return
     }
 
     if (status < 200 || status >= 300) {
-      debugError('[Mimic] LCU non-2xx response:', { content, id, path: pending.path, status })
+      debugError('[Shoma] LCU non-2xx response:', { content, id, path: pending.path, status })
     }
 
-    debugLog('[Mimic] LCU response:', { content, id, path: pending.path, status })
+    debugLog('[Shoma] LCU response:', { content, id, path: pending.path, status })
     pending.resolve({ content, status })
   }
 

@@ -615,6 +615,11 @@ const ko = {
       switch: '변경',
       title: 'League 클라이언트 언어가 {{language}}입니다',
     },
+    diagnostics: {
+      debugMode: '디버그 모드',
+      description: 'LCU와 릴레이의 진단 정보를 브라우저 콘솔에 기록합니다.',
+      title: '진단',
+    },
     language: '언어',
     languagePriority: {
       browserFirst: '브라우저 우선',

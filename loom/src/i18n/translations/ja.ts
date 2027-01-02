@@ -614,6 +614,11 @@ const ja = {
       switch: '切り替え',
       title: 'Leagueクライアントの言語は{{language}}です',
     },
+    diagnostics: {
+      debugMode: 'デバッグモード',
+      description: 'LCU とリレーの診断情報をブラウザのコンソールに出力します。',
+      title: '診断',
+    },
     language: '言語',
     languagePriority: {
       browserFirst: 'ブラウザを優先',

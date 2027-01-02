@@ -619,6 +619,11 @@ const pl = {
       switch: 'Zmień',
       title: 'Twój klient League jest w języku: {{language}}',
     },
+    diagnostics: {
+      debugMode: 'Tryb debugowania',
+      description: 'Zapisuje dane diagnostyczne LCU i przekaźnika w konsoli przeglądarki.',
+      title: 'Diagnostyka',
+    },
     language: 'Język',
     languagePriority: {
       browserFirst: 'Najpierw przeglądarka',

@@ -616,6 +616,11 @@ const es = {
       switch: 'Cambiar',
       title: 'Tu cliente de LoL está en {{language}}',
     },
+    diagnostics: {
+      debugMode: 'Modo de depuración',
+      description: 'Registra datos de diagnóstico de la LCU y del servidor de retransmisión en la consola del navegador.',
+      title: 'Diagnóstico',
+    },
     language: 'Idioma',
     languagePriority: {
       browserFirst: 'Navegador primero',

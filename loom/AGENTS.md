@@ -135,7 +135,7 @@ pnpm --filter @shoma/loom fmt
 
 ## DEBUGGING
 
-- **Debug logs:** Append `?debug=true` to the URL to activate `[Mimic]` debug logs (LCU requests/responses, relay frames).
+- **Debug logs:** Turn on Settings → Diagnostics → Debug mode for `[Shoma]` logs (LCU requests/responses, relay frames) without reloading. The switch persists in `shoma-debug`; `?debug=true` or `?debug=false` overrides it until toggled.
 - **Browser logs in terminal:** The Vite dev server console surfaces browser console output, so these logs are readable without opening devtools.
 - **Navigation and view transitions:** Screen transitions are driven by `useNavigationStore` (`src/core/navigation/navigation-store.ts`) without changing `location.pathname` (it stays `/`). A screen that navigates away keeps its pending UI until the screen signal switches (`isConnectionPending`).
 - **Connected screens without a client:** use the simulator below. `__shomaMockLcu(alias, data)` (`core/relay/lcu-mock-dev.ts`) still seeds a single query's cache from the console.

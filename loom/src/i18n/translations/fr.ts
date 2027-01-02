@@ -615,6 +615,11 @@ const fr = {
       switch: 'Changer',
       title: 'Votre client League est en {{language}}',
     },
+    diagnostics: {
+      debugMode: 'Mode débogage',
+      description: 'Affiche les données de diagnostic du LCU et du relais dans la console du navigateur.',
+      title: 'Diagnostic',
+    },
     language: 'Langue',
     languagePriority: {
       browserFirst: 'Navigateur en priorité',

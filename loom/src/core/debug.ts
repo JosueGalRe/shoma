@@ -1,61 +1,62 @@
-import { type Accessor, createSignal } from 'solid-js'
+import { type Accessor, createSignal, flush, untrack } from 'solid-js'
 
 // Debug mode is diagnostic infrastructure, not a user preference; keep this
 // LocalStorage flag independent from the persisted settings-store.
 const STORAGE_KEY = 'shoma-debug'
 
+function debugOverride(url: URL): boolean | null {
+  const value = url.searchParams.get('debug')
+
+  return value === null ? null : value !== 'false' && value !== '0'
+}
+
 function readDebugFlag(): boolean {
-  if (typeof globalThis === 'undefined') {
-    return false
-  }
-
   try {
-    const url = new URL(globalThis.location.href)
-
-    if (url.searchParams.has('debug')) {
-      const value = url.searchParams.get('debug')
-
-      return value !== 'false' && value !== '0'
-    }
-
-    return globalThis.localStorage.getItem(STORAGE_KEY) === 'true'
+    return debugOverride(new URL(globalThis.location.href)) ?? globalThis.localStorage.getItem(STORAGE_KEY) === 'true'
   } catch {
     return false
   }
 }
 
-const isDebugMode = readDebugFlag()
+const [enabled, setEnabled] = createSignal(readDebugFlag())
 
-function setDebugMode(enabled: boolean): void {
-  if (typeof globalThis === 'undefined') {
-    return
+function toggleDebugMode(): void {
+  const next = !untrack(enabled)
+
+  setEnabled(next)
+  // Logs in this same event must see the new flag before Solid's next microtask.
+  flush()
+
+  const url = new URL(globalThis.location.href)
+  const override = debugOverride(url)
+
+  if (override !== null && override !== next) {
+    url.searchParams.delete('debug')
+    globalThis.history.replaceState(globalThis.history.state, '', url)
   }
 
-  globalThis.localStorage.setItem(STORAGE_KEY, String(enabled))
+  try {
+    globalThis.localStorage.setItem(STORAGE_KEY, String(next))
+  } catch (error) {
+    // Keep the switch usable for this session when browser storage is blocked or full.
+    if (!(error instanceof DOMException)) {
+      throw error
+    }
+  }
 }
 
 export function useDebugMode(): [Accessor<boolean>, () => void] {
-  const [enabled, setEnabled] = createSignal(isDebugMode)
-
-  const toggle = () => {
-    const next = !enabled()
-
-    setEnabled(next)
-    setDebugMode(next)
-    globalThis.location.reload()
-  }
-
-  return [enabled, toggle]
+  return [enabled, toggleDebugMode]
 }
 
 export function debugLog(...args: unknown[]): void {
-  if (isDebugMode) {
+  if (untrack(enabled)) {
     console.log(...args)
   }
 }
 
 export function debugError(...args: unknown[]): void {
-  if (isDebugMode) {
+  if (untrack(enabled)) {
     console.error(...args)
   }
 }

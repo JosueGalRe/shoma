@@ -616,6 +616,11 @@ const tr = {
       switch: 'Değiştir',
       title: 'League istemcinin dili: {{language}}',
     },
+    diagnostics: {
+      debugMode: 'Hata ayıklama modu',
+      description: 'LCU ve aktarıcıyla ilgili tanılama bilgilerini tarayıcı konsoluna kaydeder.',
+      title: 'Tanılama',
+    },
     language: 'Dil',
     languagePriority: {
       browserFirst: 'Önce tarayıcı',

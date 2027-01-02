@@ -7,10 +7,12 @@ import { Button } from '@shoma/ui/button'
 import { Checkbox } from '@shoma/ui/checkbox'
 import { Icon } from '@shoma/ui/icon'
 import { Radio, RadioGroup } from '@shoma/ui/radio-group'
+import { Switch } from '@shoma/ui/switch'
 import { text } from '@shoma/ui/text'
 import { color } from '@shoma/ui/tokens/color.stylex'
 import { attrs, create, keyframes } from '@stylexjs/stylex'
 
+import { useDebugMode } from '@/core/debug'
 import { createLcuQueryOptions, regionLocaleDescriptor } from '@/core/lcu/queries'
 import { usePwaUpdateContext } from '@/core/pwa/pwa-update-context'
 import { type UpdateCheckOutcome } from '@/core/pwa/use-pwa-update'
@@ -37,6 +39,7 @@ export function SettingsSheet(props: SettingsSheetProps) {
   const settings = useSettingsStore()
   const transport = useSharedLCUTransport()
   const pwa = usePwaUpdateContext()
+  const [debugMode, toggleDebugMode] = useDebugMode()
   const [isLanguageOpen, setIsLanguageOpen] = createSignal(true)
   const [checkOutcome, setCheckOutcome] = createSignal<UpdateCheckOutcome | null>(null)
 
@@ -174,7 +177,7 @@ export function SettingsSheet(props: SettingsSheetProps) {
 
               <Show when={settings.language === null}>
                 <div {...attrs(styles.priorityBox)}>
-                  <p {...attrs(text.body4Medium, styles.priorityLabel)}>{t('settings.languagePriority.title')}</p>
+                  <p {...attrs(text.body4Medium, styles.description)}>{t('settings.languagePriority.title')}</p>
 
                   <RadioGroup
                     aria-label={t('settings.languagePriority.title')}
@@ -218,12 +221,12 @@ export function SettingsSheet(props: SettingsSheetProps) {
 
         <div {...attrs(styles.divider)} />
 
-        <section aria-labelledby="settings-updates-heading" {...attrs(styles.updatesSection)}>
-          <h3 id="settings-updates-heading" {...attrs(text.heading3Medium, styles.updatesHeading)}>
+        <section aria-labelledby="settings-updates-heading" {...attrs(styles.group)}>
+          <h3 id="settings-updates-heading" {...attrs(text.heading3Medium, styles.heading)}>
             {t('settings.updates.title')}
           </h3>
 
-          <div {...attrs(styles.versionRow)}>
+          <div {...attrs(styles.row)}>
             <span {...attrs(text.body3, styles.versionLabel)}>{t('settings.updates.currentVersion')}</span>
 
             <Show
@@ -266,12 +269,28 @@ export function SettingsSheet(props: SettingsSheetProps) {
           <Show when={updateStatusMessage()}>
             {(message) => {
               return (
-                <p role="status" {...attrs(text.body4, styles.updateStatus)}>
+                <p role="status" {...attrs(text.body4, styles.description)}>
                   {message()}
                 </p>
               )
             }}
           </Show>
+        </section>
+
+        <div {...attrs(styles.divider)} />
+
+        <section aria-labelledby="settings-diagnostics-heading" {...attrs(styles.group)}>
+          <h3 id="settings-diagnostics-heading" {...attrs(text.heading3Medium, styles.heading)}>
+            {t('settings.diagnostics.title')}
+          </h3>
+
+          <div {...attrs(styles.row)}>
+            <span {...attrs(text.body3Medium)}>{t('settings.diagnostics.debugMode')}</span>
+
+            <Switch aria-label={t('settings.diagnostics.debugMode')} checked={debugMode()} onCheckedChange={toggleDebugMode} />
+          </div>
+
+          <p {...attrs(text.body4, styles.description)}>{t('settings.diagnostics.description')}</p>
         </section>
       </div>
     </BottomSheet>
@@ -301,10 +320,23 @@ const styles = create({
     flexDirection: 'column',
     gap: 24,
   },
+  description: {
+    color: color.textSecondary,
+    margin: 0,
+  },
   divider: {
     backgroundColor: color.border,
     height: 1,
     width: '100%',
+  },
+  group: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 12,
+  },
+  heading: {
+    color: color.text,
+    margin: 0,
   },
   // Figma: Heading 3 labels 16px from the box
   option: {
@@ -338,9 +370,11 @@ const styles = create({
     flexDirection: 'column',
     gap: 10,
   },
-  priorityLabel: {
-    color: color.textSecondary,
-    margin: 0,
+  row: {
+    alignItems: 'center',
+    display: 'flex',
+    gap: 12,
+    justifyContent: 'space-between',
   },
   // The sheet's body pads 10, the Figma 16
   section: {
@@ -367,19 +401,6 @@ const styles = create({
   updateButton: {
     width: '100%',
   },
-  updateStatus: {
-    color: color.textSecondary,
-    margin: 0,
-  },
-  updatesHeading: {
-    color: color.text,
-    margin: 0,
-  },
-  updatesSection: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 12,
-  },
   versionLabel: {
     color: color.textSecondary,
   },
@@ -390,12 +411,6 @@ const styles = create({
     outlineStyle: { ':focus-visible': 'solid', default: 'none' },
     outlineWidth: 2,
     textDecoration: { ':hover': 'underline', default: 'none' },
-  },
-  versionRow: {
-    alignItems: 'center',
-    display: 'flex',
-    gap: 12,
-    justifyContent: 'space-between',
   },
   versionValue: {
     color: color.text,

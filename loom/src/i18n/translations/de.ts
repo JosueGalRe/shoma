@@ -618,6 +618,11 @@ const de = {
       switch: 'Wechseln',
       title: 'Dein League-Client ist auf {{language}} eingestellt',
     },
+    diagnostics: {
+      debugMode: 'Debug-Modus',
+      description: 'Protokolliert Diagnosedaten von LCU und Relay in der Browserkonsole.',
+      title: 'Diagnose',
+    },
     language: 'Sprache',
     languagePriority: {
       browserFirst: 'Browser zuerst',

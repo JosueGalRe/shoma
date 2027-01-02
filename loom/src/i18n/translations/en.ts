@@ -619,6 +619,11 @@ const en = {
       switch: 'Switch',
       title: 'Your League client is in {{language}}',
     },
+    diagnostics: {
+      debugMode: 'Debug mode',
+      description: 'Logs LCU and relay diagnostics to the browser console.',
+      title: 'Diagnostics',
+    },
     language: 'Language',
     languagePriority: {
       browserFirst: 'Browser first',

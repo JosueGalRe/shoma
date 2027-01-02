@@ -615,6 +615,11 @@ const ptBr = {
       switch: 'Trocar',
       title: 'Seu cliente do LoL está em {{language}}',
     },
+    diagnostics: {
+      debugMode: 'Modo de depuração',
+      description: 'Registra dados de diagnóstico do LCU e do Relay no console do navegador.',
+      title: 'Diagnóstico',
+    },
     language: 'Idioma',
     languagePriority: {
       browserFirst: 'Navegador primeiro',

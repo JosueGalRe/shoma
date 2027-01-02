@@ -615,6 +615,11 @@ const it = {
       switch: 'Cambia',
       title: 'Il tuo client di LoL è in {{language}}',
     },
+    diagnostics: {
+      debugMode: 'Modalità di debug',
+      description: 'Registra i dati di diagnostica di LCU e Relay nella console del browser.',
+      title: 'Diagnostica',
+    },
     language: 'Lingua',
     languagePriority: {
       browserFirst: 'Prima il browser',
