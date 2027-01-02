@@ -619,8 +619,12 @@ const de = {
       title: 'Dein League-Client ist auf {{language}} eingestellt',
     },
     diagnostics: {
+      copyFailed: 'Protokolle konnten nicht kopiert werden.',
+      copyLogs: 'Protokolle kopieren',
       debugMode: 'Debug-Modus',
       description: 'Protokolliert Diagnosedaten von LCU und Relay in der Browserkonsole.',
+      logsCopied: 'Protokolle kopiert.',
+      noLogs: 'Noch keine Protokolle vorhanden.',
       title: 'Diagnose',
     },
     language: 'Sprache',

@@ -8,6 +8,7 @@ import type { ConfigEnv, UserConfig } from 'vite'
 // Pure `.ts` tests run in the `node` project below to avoid unnecessary jsdom instantiation.
 const domTsTests = [
   'src/core/debug-test.ts',
+  'src/core/logger-test.ts',
   'src/core/navigation/navigation-store-test.ts',
   'src/core/pwa/use-pwa-update-test.ts',
   'src/core/query-test.ts',
@@ -23,6 +24,7 @@ const domTsTests = [
   'src/lib/reconnect-utils-test.ts',
   'src/sim/sim-relay-test.ts',
   'tests/integration/i18n-language-and-connected-copy-test.ts',
+  'tests/integration/lcu-diagnostics-test.ts',
   'tests/integration/notification-recovery-test.ts',
   'tests/integration/pwa-sw-test.ts',
   'tests/unit/ddragon-client-test.ts',

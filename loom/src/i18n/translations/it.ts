@@ -616,8 +616,12 @@ const it = {
       title: 'Il tuo client di LoL è in {{language}}',
     },
     diagnostics: {
+      copyFailed: 'Impossibile copiare i log.',
+      copyLogs: 'Copia log',
       debugMode: 'Modalità di debug',
       description: 'Registra i dati di diagnostica di LCU e Relay nella console del browser.',
+      logsCopied: 'Log copiati.',
+      noLogs: 'Nessun log disponibile.',
       title: 'Diagnostica',
     },
     language: 'Lingua',

@@ -33,17 +33,6 @@ vi.mock('@/core/query', () => {
   }
 })
 
-vi.mock('@/core/debug', () => {
-  return {
-    debugError: () => {
-      return undefined
-    },
-    debugLog: () => {
-      return undefined
-    },
-  }
-})
-
 vi.mock('@/core/relay/use-relay-state', () => {
   return {
     useSharedLCUTransport: () => {
@@ -52,28 +41,6 @@ vi.mock('@/core/relay/use-relay-state', () => {
       return () => {
         return transport
       }
-    },
-  }
-})
-
-vi.mock('@shoma/protocol-contract', () => {
-  return {
-    LcuHttpMethod: { POST: 'POST' },
-    LcuPaths: {
-      honor: {
-        ballot: '/lol-honor-v2/v1/ballot',
-        ballotRefresh: '/lol-honor-v2/v1/ballot/refresh',
-        config: '/lol-honor-v2/v1/config',
-        honorPlayer: '/lol-honor/v1/honor',
-        submitBallot: '/lol-honor/v1/ballot',
-      },
-      matchmaking: {
-        readyCheckAccept: '/lol-matchmaking/v1/ready-check/accept',
-        readyCheckDecline: '/lol-matchmaking/v1/ready-check/decline',
-      },
-      preEndOfGame: {
-        skip: '/lol-pre-end-of-game/v1/skip-pre-end-of-game',
-      },
     },
   }
 })

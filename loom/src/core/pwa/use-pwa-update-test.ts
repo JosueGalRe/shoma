@@ -2,6 +2,9 @@ import { createRoot, createSignal, flush } from 'solid-js'
 
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { useDebugMode } from '@/core/debug'
+import { clearLogs, formatLogs } from '@/core/logger'
+
 import { usePwaUpdate } from './use-pwa-update'
 
 class Worker extends EventTarget {
@@ -294,6 +297,27 @@ test('preload failures reload once per tab session, including across remounts', 
 
   dispatchEvent(new Event('vite:preloadError'))
   expect(next.reload).not.toHaveBeenCalled()
+})
+
+test('records preload failures without exposing the failed URL', async () => {
+  const tab = await mount()
+  const [, toggleDebug] = useDebugMode()
+  const payload = new TypeError('https://example.org/screen.js?token=private-value')
+  const output = vi.spyOn(console, 'error').mockReturnValue(undefined)
+
+  toggleDebug()
+
+  try {
+    tab.preloadFailed(payload)
+
+    expect(tab.isPreloadError(payload)).toBe(true)
+    expect(formatLogs()).toContain('pwa')
+    expect(formatLogs()).not.toContain('private-value')
+    expect(output.mock.calls.flat().join(' ')).not.toContain('private-value')
+  } finally {
+    toggleDebug()
+    clearLogs()
+  }
 })
 
 test('never reloads on a preload error while busy or without a persistent loop guard', async () => {

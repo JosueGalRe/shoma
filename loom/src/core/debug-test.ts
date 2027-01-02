@@ -49,43 +49,75 @@ test('leaves a matching override added by navigation intact', async () => {
   expect(location.search).toBe('?debug=true')
 })
 
-test('keeps diagnostics usable when the browser blocks storage writes', async () => {
+test('repeated switch notifications set the requested state', async () => {
+  const { useDebugMode } = await import('./debug')
+  const [enabled, setDebugMode] = useDebugMode()
+
+  setDebugMode(true)
+  setDebugMode(true)
+
+  expect(enabled()).toBe(true)
+  expect(localStorage.getItem('shoma-debug')).toBe('true')
+})
+
+test('persists the new flag even when history updates are blocked', async () => {
+  history.replaceState(null, '', '/?debug=true')
+
   const { useDebugMode } = await import('./debug')
   const [enabled, toggle] = useDebugMode()
 
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-    throw new DOMException('Storage blocked', 'SecurityError')
+  vi.spyOn(history, 'replaceState').mockImplementation(() => {
+    throw new DOMException('History blocked', 'SecurityError')
   })
 
   toggle()
 
-  expect(enabled()).toBe(true)
+  expect(enabled()).toBe(false)
+  expect(localStorage.getItem('shoma-debug')).toBe('false')
 })
+
+test.each([new DOMException('Storage blocked', 'SecurityError'), new Error('Restricted')])(
+  'keeps diagnostics usable when storage throws %s',
+  async (error) => {
+    const { useDebugMode } = await import('./debug')
+    const [enabled, toggle] = useDebugMode()
+
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw error
+    })
+
+    toggle()
+
+    expect(enabled()).toBe(true)
+  },
+)
 
 test('both consumers and console methods switch immediately without reloading', async () => {
   const reload = vi.fn()
 
   vi.stubGlobal('location', { href: location.href, reload })
 
-  const { debugError, debugLog, useDebugMode } = await import('./debug')
+  const { useDebugMode } = await import('./debug')
+  const { createLogger } = await import('./logger')
+  const logger = createLogger('lcu')
   const [first, toggleFirst] = useDebugMode()
   const [second, toggleSecond] = useDebugMode()
-  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const log = vi.spyOn(console, 'debug').mockImplementation(() => {})
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})
 
   expect(first()).toBe(false)
   toggleFirst()
-  debugLog('request', 1)
-  debugError('timeout', 1)
+  logger.debug('request')
+  logger.error('timeout')
   expect(second()).toBe(true)
   expect(localStorage.getItem('shoma-debug')).toBe('true')
 
   toggleSecond()
-  debugLog('request', 2)
-  debugError('timeout', 2)
+  logger.debug('request')
+  logger.error('timeout')
   expect(first()).toBe(false)
   expect(localStorage.getItem('shoma-debug')).toBe('false')
-  expect(log.mock.calls).toEqual([['request', 1]])
-  expect(error.mock.calls).toEqual([['timeout', 1]])
+  expect(log.mock.calls).toEqual([[expect.stringContaining('request')]])
+  expect(error.mock.calls).toEqual([[expect.stringContaining('timeout')]])
   expect(reload).not.toHaveBeenCalled()
 })

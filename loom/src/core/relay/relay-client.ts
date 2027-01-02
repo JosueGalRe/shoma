@@ -1,6 +1,8 @@
 import { MobileOpcode, RelayErrorCode, RelayOpcode } from '@shoma/protocol-contract'
 import { safeParse } from 'valibot'
 
+import { createLogger } from '@/core/logger'
+
 import { RelayClientDisconnectedError, RelayHandshakeError } from './relay-client-errors'
 import { RelayClientState } from './relay-client-types'
 import { resolveMobileWsBaseUrl, resolveWebSocketConstructor } from './relay-connection-utils'
@@ -17,6 +19,7 @@ import { parseFrame, RelayErrorPayloadSchema } from './relay-frame-utils'
 
 import type { RelayClientOptions, RelayFrame, Unsubscribe, WebSocketConstructor, WebSocketLike } from './relay-client-types'
 
+const log = createLogger('relay')
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 25_000
 const DEFAULT_RECONNECT_BASE_DELAY_MS = 750
@@ -207,6 +210,8 @@ export class RelayClient {
   }
 
   #notifyClose(): void {
+    log.info('Connection closed')
+
     this.#options.onClose?.()
 
     this.#closeListeners.forEach((listener) => {
@@ -220,6 +225,12 @@ export class RelayClient {
     this.#connectTimer = setTimeout(() => {
       if (this.#state !== RelayClientState.CONNECTING && this.#state !== RelayClientState.HANDSHAKING) {
         return
+      }
+
+      if (log.enabled()) {
+        log.warn('Connection timeout', () => {
+          return { timeoutMs: this.#options.connectTimeoutMs }
+        })
       }
 
       this.#setState(RelayClientState.FAILED_NO_DESKTOP)
@@ -268,6 +279,13 @@ export class RelayClient {
 
     this.#reconnectTimer = setTimeout(() => {
       this.#reconnectTimer = null
+
+      if (log.enabled()) {
+        log.info('Reconnect', () => {
+          return { attempt: this.#reconnectAttempt, delayMs: delay }
+        })
+      }
+
       this.connect()
     }, delay)
   }
@@ -281,12 +299,16 @@ export class RelayClient {
       }
 
       this.send(JSON.stringify([MobileOpcode.VERSION])).catch(() => {
+        log.warn('Heartbeat failed')
+
         this.#socket?.close()
       })
     }, this.#options.heartbeatIntervalMs)
   }
 
   readonly #handleOpen = (): void => {
+    log.debug('Socket open')
+
     this.#socket?.send(JSON.stringify([RelayOpcode.CONNECT, this.#options.code]))
   }
 
@@ -306,6 +328,8 @@ export class RelayClient {
   }
 
   readonly #handleError = (): void => {
+    log.warn('Socket error')
+
     if (this.#state === RelayClientState.CONNECTING || this.#state === RelayClientState.HANDSHAKING) {
       this.#setState(RelayClientState.FAILED_NO_DESKTOP)
     }
@@ -324,6 +348,8 @@ export class RelayClient {
         return
       }
 
+      log.warn('Frame processing failed')
+
       this.#setState(RelayClientState.FAILED_NO_DESKTOP)
       this.#socket.close()
     })
@@ -339,6 +365,12 @@ export class RelayClient {
       }
 
       const { code } = parsedPayload.output
+
+      if (log.enabled()) {
+        log.warn('Relay error', () => {
+          return { code: RELAY_ERROR_STATES.has(code) ? code : RelayErrorCode.UNKNOWN }
+        })
+      }
 
       this.#clearConnectTimer()
       this.#resetHandshake()
@@ -444,6 +476,13 @@ export class RelayClient {
 
     if (!value) {
       this.#resetHandshake()
+
+      if (log.enabled()) {
+        log.warn('Pairing denied', () => {
+          return { code: RelayErrorCode.DESKTOP_DENIED }
+        })
+      }
+
       this.#setState(RelayClientState.FAILED_DESKTOP_DENIED)
       this.#socket?.close()
 
@@ -453,6 +492,9 @@ export class RelayClient {
     this.#isEncrypted = true
     this.#hasConnected = true
     this.#reconnectAttempt = 0
+
+    log.info('connected')
+
     this.#setState(RelayClientState.CONNECTED)
     this.#startHeartbeat()
     this.#options.onOpen?.()

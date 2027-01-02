@@ -39,7 +39,7 @@ export interface GameflowSession {
 }
 
 export function parseGameflowSession(content: unknown): GameflowSession | null {
-  const session = parseObjectOrNull(GameflowSessionSchema, content)
+  const session = parseObjectOrNull(GameflowSessionSchema, content, 'GameflowSession')
 
   if (!session) {
     return null

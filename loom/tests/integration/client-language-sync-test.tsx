@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { TopBar } from '@/components/layout/top-bar'
 import { gameflowPhaseDescriptor } from '@/core/lcu/queries'
+import { clearLogs, createLogger, formatLogs } from '@/core/logger'
 import { PwaUpdateContext } from '@/core/pwa/pwa-update-context'
 import { RelayClientState } from '@/core/relay/relay-client'
 import { RelayClientContext } from '@/core/relay/relay-client-context'
@@ -107,6 +108,7 @@ describe('ClientLanguageSync', () => {
     resetSettings()
     await i18n.changeLanguage('en')
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   test('automatically adopts the League client language in default Automatic (client-first) mode without a toast', async () => {
@@ -355,7 +357,11 @@ describe('ClientLanguageSync', () => {
     }
   })
 
-  test('the TopBar opens SettingsSheet and toggling debug mode keeps it open', async () => {
+  test('SettingsSheet stays open and lets users copy local logs only in debug mode', async () => {
+    const writeText = vi.fn<(value: string) => Promise<void>>().mockResolvedValue(undefined)
+
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+
     transport = createMockLcuTransport({
       '/riotclient/region-locale': { locale: 'en_US', region: 'NA1', webLanguage: 'en', webRegion: 'na' },
     })
@@ -404,19 +410,51 @@ describe('ClientLanguageSync', () => {
       expect(document.body.textContent).toContain('App version')
 
       const debug = document.querySelector<HTMLInputElement>('input[role="switch"][aria-label="Debug mode"]')
+      const diagnostics = document.querySelector('[aria-labelledby="settings-diagnostics-heading"]')
 
       expect(debug?.checked).toBe(false)
+      expect(diagnostics?.textContent).not.toContain('Copy logs')
       debug?.click()
       flush()
       expect(debug?.checked).toBe(true)
       expect(localStorage.getItem('shoma-debug')).toBe('true')
       expect(useUiStore.getState().isSettingsOpen).toBe(true)
 
+      const copy = diagnostics?.querySelector('button')
+      const status = () => {
+        return diagnostics?.querySelector('[role="status"]')?.textContent
+      }
+
+      expect(copy?.textContent).toContain('Copy logs')
+      expect(status()).toBeUndefined()
+      clearLogs()
+      copy?.click()
+      flush()
+      expect(status()).toBe('No logs yet.')
+      expect(writeText).not.toHaveBeenCalled()
+
+      vi.spyOn(console, 'info').mockImplementation(() => {})
+      createLogger('relay').info('connected')
+      const logs = formatLogs()
+
+      expect(logs).not.toBe('')
+      copy?.click()
+      await settle(0)
+      expect(writeText).toHaveBeenCalledWith(logs)
+      expect(status()).toBe('Logs copied.')
+
+      writeText.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'))
+      copy?.click()
+      await settle(0)
+      expect(status()).toBe('Could not copy logs.')
+
       debug?.click()
       flush()
       expect(debug?.checked).toBe(false)
+      expect(diagnostics?.textContent).not.toContain('Copy logs')
       expect(localStorage.getItem('shoma-debug')).toBe('false')
     } finally {
+      clearLogs()
       localStorage.removeItem('shoma-debug')
       dispose()
       root.remove()

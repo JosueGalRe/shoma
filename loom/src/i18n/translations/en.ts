@@ -620,8 +620,12 @@ const en = {
       title: 'Your League client is in {{language}}',
     },
     diagnostics: {
+      copyFailed: 'Could not copy logs.',
+      copyLogs: 'Copy logs',
       debugMode: 'Debug mode',
       description: 'Logs LCU and relay diagnostics to the browser console.',
+      logsCopied: 'Logs copied.',
+      noLogs: 'No logs yet.',
       title: 'Diagnostics',
     },
     language: 'Language',

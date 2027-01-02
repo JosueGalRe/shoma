@@ -1,9 +1,10 @@
 import { type Accessor, createSignal, onCleanup, untrack } from 'solid-js'
 
-import { debugError } from '@/core/debug'
+import { createLogger } from '@/core/logger'
 
 import { watchRegistration } from './watch-registration'
 
+const log = createLogger('pwa')
 const ACTIVATION_TIMEOUT = 10_000
 const INSTALL_SETTLE_TIMEOUT = 10_000
 const PRELOAD_RETRY = 'shoma:preload-reload'
@@ -150,8 +151,8 @@ export function usePwaUpdate(
     try {
       // eslint-disable-next-line unicorn/require-post-message-target-origin -- ServiceWorker has no targetOrigin argument.
       requested.postMessage({ type: 'SKIP_WAITING' })
-    } catch (error) {
-      debugError('Could not activate the waiting service worker', error)
+    } catch {
+      log.error('Could not activate the waiting service worker')
       failedActivation()
     }
   }
@@ -203,7 +204,7 @@ export function usePwaUpdate(
   }
 
   function preloadFailed(error: unknown) {
-    debugError('Could not preload an app screen', error)
+    log.error('Could not preload an app screen')
 
     if (typeof error === 'object' && error !== null) {
       preloadErrors.add(error)

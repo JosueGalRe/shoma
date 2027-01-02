@@ -98,8 +98,8 @@ function readTimestamp(timestamp: number | string): number | null {
 }
 
 export function parseLcuConversations(content: unknown): LcuConversation[] {
-  return (parseOrNull(unknownArray, content) ?? []).flatMap((entry): LcuConversation[] => {
-    const conversation = parseObjectOrNull(ChatConversationRecordSchema, entry)
+  return (parseOrNull(unknownArray, content, 'ChatConversations') ?? []).flatMap((entry): LcuConversation[] => {
+    const conversation = parseObjectOrNull(ChatConversationRecordSchema, entry, 'ChatConversation')
 
     if (!conversation) {
       return []
@@ -127,8 +127,8 @@ export function parseLcuConversations(content: unknown): LcuConversation[] {
 }
 
 export function parseLcuConversationMessages(content: unknown): LcuConversationMessage[] {
-  return (parseOrNull(unknownArray, content) ?? []).flatMap((entry): LcuConversationMessage[] => {
-    const message = parseObjectOrNull(ChatMessageRecordSchema, entry)
+  return (parseOrNull(unknownArray, content, 'ChatMessages') ?? []).flatMap((entry): LcuConversationMessage[] => {
+    const message = parseObjectOrNull(ChatMessageRecordSchema, entry, 'ChatMessage')
 
     if (!message) {
       return []
@@ -170,8 +170,8 @@ export interface LcuChatParticipant {
 
 // Who is in a group chat: a Clash team's members, by the picture and name its messages show
 export function parseLcuChatParticipants(content: unknown): LcuChatParticipant[] {
-  return (parseOrNull(unknownArray, content) ?? []).flatMap((entry): LcuChatParticipant[] => {
-    const participant = parseObjectOrNull(ChatParticipantRecordSchema, entry)
+  return (parseOrNull(unknownArray, content, 'ChatParticipants') ?? []).flatMap((entry): LcuChatParticipant[] => {
+    const participant = parseObjectOrNull(ChatParticipantRecordSchema, entry, 'ChatParticipant')
 
     if (!participant) {
       return []

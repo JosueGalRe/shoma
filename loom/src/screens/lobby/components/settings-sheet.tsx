@@ -29,6 +29,8 @@ import {
   useTranslation,
 } from '@/i18n'
 
+import { CopyLogsButton } from './copy-logs-button'
+
 import type { SettingsSheetProps } from './lobby-screen-types'
 
 // Figma "Settings" (458:39801): a full-height sheet from the dashboard's gear, with the app's language under a section
@@ -39,7 +41,7 @@ export function SettingsSheet(props: SettingsSheetProps) {
   const settings = useSettingsStore()
   const transport = useSharedLCUTransport()
   const pwa = usePwaUpdateContext()
-  const [debugMode, toggleDebugMode] = useDebugMode()
+  const [debugMode, setDebugMode] = useDebugMode()
   const [isLanguageOpen, setIsLanguageOpen] = createSignal(true)
   const [checkOutcome, setCheckOutcome] = createSignal<UpdateCheckOutcome | null>(null)
 
@@ -287,10 +289,14 @@ export function SettingsSheet(props: SettingsSheetProps) {
           <div {...attrs(styles.row)}>
             <span {...attrs(text.body3Medium)}>{t('settings.diagnostics.debugMode')}</span>
 
-            <Switch aria-label={t('settings.diagnostics.debugMode')} checked={debugMode()} onCheckedChange={toggleDebugMode} />
+            <Switch aria-label={t('settings.diagnostics.debugMode')} checked={debugMode()} onCheckedChange={setDebugMode} />
           </div>
 
           <p {...attrs(text.body4, styles.description)}>{t('settings.diagnostics.description')}</p>
+
+          <Show when={debugMode()}>
+            <CopyLogsButton />
+          </Show>
         </section>
       </div>
     </BottomSheet>

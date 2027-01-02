@@ -620,8 +620,12 @@ const pl = {
       title: 'Twój klient League jest w języku: {{language}}',
     },
     diagnostics: {
+      copyFailed: 'Nie udało się skopiować logów.',
+      copyLogs: 'Kopiuj logi',
       debugMode: 'Tryb debugowania',
       description: 'Zapisuje dane diagnostyczne LCU i przekaźnika w konsoli przeglądarki.',
+      logsCopied: 'Skopiowano logi.',
+      noLogs: 'Nie ma jeszcze żadnych logów.',
       title: 'Diagnostyka',
     },
     language: 'Język',

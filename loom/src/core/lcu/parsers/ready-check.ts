@@ -15,7 +15,7 @@ const ReadyCheckSnapshotSchema = object({
 export type ReadyCheckSnapshot = InferOutput<typeof ReadyCheckSnapshotSchema>
 
 export function parseReadyCheck(content: unknown): ReadyCheckSnapshot | null {
-  return parseObjectOrNull(ReadyCheckSnapshotSchema, content)
+  return parseObjectOrNull(ReadyCheckSnapshotSchema, content, 'ReadyCheck')
 }
 
 // Contracts with the generated LCU schema; see ./schema-contract

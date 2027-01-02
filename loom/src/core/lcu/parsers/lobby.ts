@@ -10,7 +10,6 @@ import {
   optional,
   pipe,
   record,
-  safeParse,
   string,
   transform,
   union,
@@ -300,9 +299,11 @@ function resolveLobbyGameMode({
 }
 
 export function readRole(value: unknown): LobbyRole {
-  const parsed = safeParse(LobbyRoleSchema, value)
+  if (value == null || value === '' || value === 'NONE') {
+    return 'UNSELECTED'
+  }
 
-  return parsed.success ? parsed.output : 'UNSELECTED'
+  return parseOrNull(LobbyRoleSchema, value, 'LobbyRole') ?? 'UNSELECTED'
 }
 
 function readNonEmptyString(value: string | undefined): string | undefined {
@@ -327,12 +328,12 @@ export function parseLobbyMembers(
   iconUrls: Record<number, string | null>,
   currentSummoner: Record<string, unknown> | null,
 ): { members: LobbyMember[]; localSummonerId: InferOutput<typeof SummonerIdSchema> | null; partyId: string | null } {
-  const payload = parseObjectOrNull(LobbyMembersPayloadSchema, content)
+  const payload = parseObjectOrNull(LobbyMembersPayloadSchema, content, 'LobbyMembers')
   const localSummonerId = payload?.localMember?.summonerId === undefined ? null : SummonerId(payload.localMember.summonerId)
 
   const members = (payload?.members ?? [])
     .flatMap((entry): LobbyMember[] => {
-      const member = parseObjectOrNull(LobbyMemberRecordSchema, entry)
+      const member = parseObjectOrNull(LobbyMemberRecordSchema, entry, 'LobbyMember')
 
       if (!member) {
         return []
@@ -402,7 +403,7 @@ export function parseQueueStatus(content: unknown, status: number | null): Lobby
     return emptyLobbyQueueStatus
   }
 
-  const candidate = parseObjectOrNull(LobbyQueuePayloadSchema, content)
+  const candidate = parseObjectOrNull(LobbyQueuePayloadSchema, content, 'LobbyQueue')
 
   if (!candidate) {
     return emptyLobbyQueueStatus
@@ -419,7 +420,7 @@ export function parseQueueStatus(content: unknown, status: number | null): Lobby
 }
 
 export function parseLobbyMode(content: unknown): GameMode {
-  const candidate = parseObjectOrNull(LobbyModePayloadSchema, content)
+  const candidate = parseObjectOrNull(LobbyModePayloadSchema, content, 'LobbyMode')
   const mode = resolveLobbyGameMode({
     gameMode: candidate?.gameConfig?.gameMode,
     mapId: candidate?.gameConfig?.mapId,
@@ -432,7 +433,7 @@ export function parseLobbyMode(content: unknown): GameMode {
 
 // Whether the lobby asks for positions and for Swift Play's options, each on its own; null when it doesn't say
 export function parseLobbySelectors(content: unknown): { showsPositions: boolean | null; showsSlots: boolean | null } {
-  const gameConfig = parseObjectOrNull(LobbyModePayloadSchema, content)?.gameConfig
+  const gameConfig = parseObjectOrNull(LobbyModePayloadSchema, content, 'LobbyMode')?.gameConfig
 
   return {
     showsPositions: gameConfig?.showPositionSelector ?? null,
@@ -441,7 +442,7 @@ export function parseLobbySelectors(content: unknown): { showsPositions: boolean
 }
 
 export function parseLobbyQueueId(content: unknown): number | null {
-  const candidate = parseObjectOrNull(LobbyModePayloadSchema, content)
+  const candidate = parseObjectOrNull(LobbyModePayloadSchema, content, 'LobbyMode')
 
   return candidate?.gameConfig?.queueId ?? null
 }
@@ -461,9 +462,7 @@ export function readQuickPlayPerks(perks: string): QuickPlayPerks | null {
   }
 
   try {
-    const parsed = safeParse(QuickPlayPerksSchema, JSON.parse(perks))
-
-    return parsed.success ? parsed.output : null
+    return parseOrNull(QuickPlayPerksSchema, JSON.parse(perks), 'QuickPlayPerks')
   } catch {
     return null
   }
@@ -479,7 +478,7 @@ export function readQuickPlayKeystone(perks: string): number | null {
 }
 
 export function parseScarcePositions(content: unknown): LobbyRole[] {
-  const candidate = parseObjectOrNull(LobbyModePayloadSchema, content)
+  const candidate = parseObjectOrNull(LobbyModePayloadSchema, content, 'LobbyMode')
 
   return (candidate?.scarcePositions ?? []).map(readRole).filter((role) => {
     return role !== 'UNSELECTED'
@@ -493,7 +492,7 @@ export interface QueueRestriction {
 }
 
 export function parseQueueEligibility(content: unknown): { canStartActivity: boolean; restrictions: QueueRestriction[] } {
-  const candidate = parseObjectOrNull(LobbyModePayloadSchema, content)
+  const candidate = parseObjectOrNull(LobbyModePayloadSchema, content, 'LobbyMode')
 
   return {
     canStartActivity: candidate?.canStartActivity ?? true,
@@ -504,7 +503,7 @@ export function parseQueueEligibility(content: unknown): { canStartActivity: boo
 }
 
 export function parsePartyType(content: unknown): string | null {
-  const candidate = parseObjectOrNull(LobbyModePayloadSchema, content)
+  const candidate = parseObjectOrNull(LobbyModePayloadSchema, content, 'LobbyMode')
 
   return candidate?.partyType ?? null
 }

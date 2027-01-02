@@ -613,8 +613,12 @@ const zhTw = {
       title: '你的《英雄聯盟》用戶端語言為{{language}}',
     },
     diagnostics: {
+      copyFailed: '無法複製記錄。',
+      copyLogs: '複製記錄',
       debugMode: '偵錯模式',
       description: '在瀏覽器主控台記錄 LCU 和中繼伺服器的診斷資訊。',
+      logsCopied: '已複製記錄。',
+      noLogs: '目前沒有記錄。',
       title: '診斷',
     },
     language: '語言',

@@ -617,8 +617,12 @@ const tr = {
       title: 'League istemcinin dili: {{language}}',
     },
     diagnostics: {
+      copyFailed: 'Günlükler kopyalanamadı.',
+      copyLogs: 'Günlükleri kopyala',
       debugMode: 'Hata ayıklama modu',
       description: 'LCU ve aktarıcıyla ilgili tanılama bilgilerini tarayıcı konsoluna kaydeder.',
+      logsCopied: 'Günlükler kopyalandı.',
+      noLogs: 'Henüz günlük yok.',
       title: 'Tanılama',
     },
     language: 'Dil',

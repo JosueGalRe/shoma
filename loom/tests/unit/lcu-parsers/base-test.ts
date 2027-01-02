@@ -1,7 +1,73 @@
-import { boolean, string } from 'valibot'
-import { describe, expect, test } from 'vitest'
+import { boolean, record, string } from 'valibot'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { finiteNumber, parseOrNull, unknownArray, unknownRecord } from '../../../src/core/lcu/parsers/base'
+import { isDebugEnabled } from '@/core/debug'
+import { finiteNumber, parseOrNull, unknownArray, unknownRecord } from '@/core/lcu/parsers/base'
+import { parseLcuConversationMessages } from '@/core/lcu/parsers/chat'
+import { readRole } from '@/core/lcu/parsers/lobby'
+import { parsePlayerRegalia, parseSummonerRegalia } from '@/core/lcu/parsers/regalia'
+import { clearLogs, formatLogs } from '@/core/logger'
+
+vi.mock('@/core/debug', () => {
+  return { isDebugEnabled: vi.fn() }
+})
+
+describe('parser diagnostics', () => {
+  beforeEach(() => {
+    vi.mocked(isDebugEnabled).mockReturnValue(true)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.mocked(isDebugEnabled).mockReset()
+    vi.restoreAllMocks()
+    clearLogs()
+  })
+
+  test('ignores absent payloads and successful parses', () => {
+    expect(parseOrNull(string(), null)).toBeNull()
+    expect(parseOrNull(string(), undefined)).toBeNull()
+    expect(parseOrNull(string(), 'private')).toBe('private')
+    expect(formatLogs()).toBe('')
+  })
+
+  test.each(['', 'NONE', null, undefined])('normalizes unset role %j without a warning', (role) => {
+    expect(readRole(role)).toBe('UNSELECTED')
+    expect(console.warn).not.toHaveBeenCalled()
+    expect(formatLogs()).toBe('')
+  })
+
+  test('reports an unexpected role without recording its value', () => {
+    expect(readRole('INVALID_ROLE')).toBe('UNSELECTED')
+    expect(formatLogs()).toMatch(/\[parser\] warn Validation failed .*parser=LobbyRole/)
+    expect(formatLogs()).not.toContain('INVALID_ROLE')
+  })
+
+  test.each([
+    ['SummonerRegalia', parseSummonerRegalia],
+    ['PlayerRegalia', parsePlayerRegalia],
+  ] as const)('identifies invalid %s payloads', (name, parse) => {
+    expect(parse('private')).toBeNull()
+    expect(formatLogs()).toContain(`parser=${name}`)
+  })
+
+  test('identifies the invalid chat field without exposing the message or its values', () => {
+    const messages = parseLcuConversationMessages([{ body: 'private chat', id: false, timestamp: 'secret', token: 'private token' }])
+
+    const logs = formatLogs()
+    expect(messages).toEqual([])
+    expect(logs).toContain('ChatMessage')
+    expect(logs).toContain('$.id')
+    expect(logs).toContain('invalid string')
+    expect(logs).not.toMatch(/private|secret|false/)
+  })
+
+  test('omits dynamic record keys and rejected values', () => {
+    expect(parseOrNull(record(string(), boolean()), { secretKey: 'private token' })).toBeNull()
+    expect(formatLogs()).toContain('$.*')
+    expect(formatLogs()).not.toMatch(/secretKey|private token/)
+  })
+})
 
 describe('lcu base Valibot helpers', () => {
   describe('unknownRecord', () => {

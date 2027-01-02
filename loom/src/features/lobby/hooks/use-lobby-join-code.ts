@@ -6,10 +6,13 @@ import { boolean, object, string } from 'valibot'
 
 import { finiteNumber, parseObjectOrNull, parseOrNull } from '@/core/lcu/parsers/base'
 import { createLcuQueryOptions, type LcuQueryDescriptor } from '@/core/lcu/queries'
+import { createLogger } from '@/core/logger'
 import { useMutation, useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
 import { readQueryData } from './use-lobby-support'
+
+const log = createLogger('ui')
 
 const ActivityIdRecordSchema = object({
   activityId: string(),
@@ -163,9 +166,8 @@ export function useLobbyJoinCode() {
       }, 2000)
 
       return 'copied'
-    } catch (error) {
-      // eslint-disable-next-line no-console
-      console.error("[Sho'ma] Failed to share lobby invite link:", error)
+    } catch {
+      log.error('Failed to share lobby invite link')
 
       setFailed(true)
 

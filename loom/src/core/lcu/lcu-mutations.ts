@@ -11,7 +11,7 @@ import {
 } from '@shoma/protocol-contract'
 import { hashKey, type QueryClient, useQueryClient } from '@tanstack/solid-query'
 
-import { debugError, debugLog } from '@/core/debug'
+import { createLogger } from '@/core/logger'
 import { useMutation } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 
@@ -55,6 +55,8 @@ type LcuMutationConfig<TVariables> =
       method?: LcuHttpMethodValue
       invalidateKeys?: readonly (readonly unknown[])[]
     }
+
+const log = createLogger('lcu')
 
 const lobbyInvalidationKeys = [
   lobbySessionDescriptor.queryKey,
@@ -117,14 +119,23 @@ function useLcuMutation<TVariables = void>(
           body = undefined
         }
 
-        debugLog('[Shoma] LCU mutation:', { body, method: config.method, path })
-
         if (!currentTransport) {
-          debugError('[Shoma] LCU mutation failed: no transport')
+          if (log.enabled()) {
+            log.warn('Mutation without transport', () => {
+              return { path }
+            })
+          }
+
           throw new Error('No transport')
         }
 
         if (config.isWanted?.() === false) {
+          if (log.enabled()) {
+            log.debug('Mutation cancelled', () => {
+              return { path }
+            })
+          }
+
           throw new Error(`LCU request no longer wanted: ${path}`)
         }
 
@@ -133,10 +144,7 @@ function useLcuMutation<TVariables = void>(
             ? await currentTransport.request(path, config.method, body, config.isWanted)
             : await currentTransport.request(path, config.method, body)
 
-        debugLog('[Shoma] LCU mutation response:', { content: result.content, path, status: result.status })
-
         if (result.status < 200 || result.status >= 300) {
-          debugError('[Shoma] LCU mutation error:', { content: result.content, path, status: result.status })
           throw new Error(`LCU request failed (${result.status}): ${path}`)
         }
 

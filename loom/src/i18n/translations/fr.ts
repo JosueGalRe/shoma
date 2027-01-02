@@ -616,8 +616,12 @@ const fr = {
       title: 'Votre client League est en {{language}}',
     },
     diagnostics: {
+      copyFailed: 'Impossible de copier les journaux.',
+      copyLogs: 'Copier les journaux',
       debugMode: 'Mode débogage',
       description: 'Affiche les données de diagnostic du LCU et du relais dans la console du navigateur.',
+      logsCopied: 'Journaux copiés.',
+      noLogs: 'Aucun journal pour le moment.',
       title: 'Diagnostic',
     },
     language: 'Langue',

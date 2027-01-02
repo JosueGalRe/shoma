@@ -616,8 +616,12 @@ const ptBr = {
       title: 'Seu cliente do LoL está em {{language}}',
     },
     diagnostics: {
+      copyFailed: 'Não foi possível copiar os registros.',
+      copyLogs: 'Copiar registros',
       debugMode: 'Modo de depuração',
       description: 'Registra dados de diagnóstico do LCU e do Relay no console do navegador.',
+      logsCopied: 'Registros copiados.',
+      noLogs: 'Ainda não há registros.',
       title: 'Diagnóstico',
     },
     language: 'Idioma',

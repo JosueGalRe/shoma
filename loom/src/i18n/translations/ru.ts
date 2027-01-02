@@ -622,8 +622,12 @@ const ru = {
       title: 'Ваш клиент League на языке: {{language}}',
     },
     diagnostics: {
+      copyFailed: 'Не удалось скопировать журналы.',
+      copyLogs: 'Скопировать журналы',
       debugMode: 'Режим отладки',
       description: 'Выводит диагностические данные LCU и Relay в консоль браузера.',
+      logsCopied: 'Журналы скопированы.',
+      noLogs: 'Записей пока нет.',
       title: 'Диагностика',
     },
     language: 'Язык',

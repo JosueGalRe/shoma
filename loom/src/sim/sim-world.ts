@@ -1,6 +1,7 @@
 import { LcuHttpMethod, LcuPaths } from '@shoma/protocol-contract'
 
 import { companionInventoryDescriptor } from '@/core/lcu/queries'
+import { createLogger } from '@/core/logger'
 import { MULTITEAM_LOBBY_CONFIG } from '@/features/modes/multiteam-lobby'
 import { isRecord } from '@/lib/type-guards'
 
@@ -57,6 +58,7 @@ import type {
   SimWorldOptions,
 } from './sim-types'
 
+const log = createLogger('lcu')
 const TICK_MS = 500
 
 const INVITE_ACCEPT_MS = 1500
@@ -543,7 +545,11 @@ export class SimWorld {
       return NO_CONTENT
     }
 
-    console.warn(`[sim] no handler for ${method} ${path}`)
+    if (log.enabled()) {
+      log.warn('Simulator has no handler for LCU request', () => {
+        return { method, path }
+      })
+    }
 
     return NO_CONTENT
   }

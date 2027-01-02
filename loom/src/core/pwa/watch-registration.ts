@@ -1,5 +1,6 @@
-import { debugError } from '@/core/debug'
+import { createLogger } from '@/core/logger'
 
+const log = createLogger('pwa')
 const CHECK_INTERVAL = 15 * 60_000
 const CHECK_THROTTLE = 60_000
 
@@ -56,8 +57,8 @@ export function watchRegistration(onChange: (registration: ServiceWorkerRegistra
       sync()
 
       return { ok: true, registration: current }
-    } catch (error) {
-      debugError('Service worker update check failed', error)
+    } catch {
+      log.warn('Service worker update check failed')
 
       return { ok: false, registration: current }
     } finally {

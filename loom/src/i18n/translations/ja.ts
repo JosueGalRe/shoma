@@ -615,8 +615,12 @@ const ja = {
       title: 'Leagueクライアントの言語は{{language}}です',
     },
     diagnostics: {
+      copyFailed: 'ログをコピーできませんでした。',
+      copyLogs: 'ログをコピー',
       debugMode: 'デバッグモード',
       description: 'LCU とリレーの診断情報をブラウザのコンソールに出力します。',
+      logsCopied: 'ログをコピーしました。',
+      noLogs: 'まだログがありません。',
       title: '診断',
     },
     language: '言語',

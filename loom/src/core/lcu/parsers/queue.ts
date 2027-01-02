@@ -46,7 +46,7 @@ export type LowPriorityData = InferOutput<typeof LowPriorityDataSchema>
 export type QueueSearchState = InferOutput<typeof QueueSearchStateSchema>
 
 export function parseQueueSearchState(content: unknown): QueueSearchState | null {
-  const record = parseObjectOrNull(QueueSearchStateRecordSchema, content)
+  const record = parseObjectOrNull(QueueSearchStateRecordSchema, content, 'QueueSearchState')
 
   if (!record) {
     return null

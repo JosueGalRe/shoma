@@ -39,7 +39,7 @@ export type SummonerRegalia = InferOutput<typeof SummonerRegaliaSchema>
 export type RankedTier = InferOutput<typeof RankedEntrySchema>['tier']
 
 export function parseSummonerRegalia(content: unknown): SummonerRegalia | null {
-  return parseObjectOrNull(SummonerRegaliaSchema, content)
+  return parseObjectOrNull(SummonerRegaliaSchema, content, 'SummonerRegalia')
 }
 
 // The challenges summary supplies the banner and the challenge tokens
@@ -66,7 +66,7 @@ const RegaliaSchema = object({
 })
 
 export function parsePlayerRegalia(content: unknown): PlayerRegalia | null {
-  const summary = parseObjectOrNull(PlayerSummarySchema, content)
+  const summary = parseObjectOrNull(PlayerSummarySchema, content, 'PlayerRegalia')
 
   if (!summary) {
     return null
@@ -75,7 +75,7 @@ export function parsePlayerRegalia(content: unknown): PlayerRegalia | null {
   return {
     bannerId: summary.bannerId ?? null,
     tokenIconPaths: (summary.topChallenges ?? []).flatMap((entry) => {
-      const challenge = parseObjectOrNull(TopChallengeSchema, entry)
+      const challenge = parseObjectOrNull(TopChallengeSchema, entry, 'PlayerRegalia')
       const iconPath = challenge?.levelToIconPath[challenge.currentLevel]
 
       return iconPath ? [iconPath] : []

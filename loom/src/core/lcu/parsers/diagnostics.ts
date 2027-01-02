@@ -1,0 +1,70 @@
+const schemaTypes = [
+  'array',
+  'boolean',
+  'custom',
+  'loose_object',
+  'number',
+  'object',
+  'picklist',
+  'record',
+  'string',
+  'union',
+] as const
+
+export const parserNames = [
+  ...schemaTypes,
+  'ChampionId',
+  'ChampSelectSession',
+  'ChatConversation',
+  'ChatConversations',
+  'ChatMessage',
+  'ChatMessages',
+  'ChatParticipant',
+  'ChatParticipants',
+  'GameflowSession',
+  'LobbyMember',
+  'LobbyMembers',
+  'LobbyMode',
+  'LobbyQueue',
+  'LobbyRole',
+  'PickableSkinId',
+  'PlayerRegalia',
+  'QueueSearchState',
+  'QuickPlayPerks',
+  'ReadyCheck',
+  'SummonerRegalia',
+] as const
+
+export const issues = [...schemaTypes, 'check', 'integer', 'literal', 'optional', 'unknown'].map((type) => {
+  return `invalid ${type}`
+})
+
+// Keep diagnostics independent of the parser modules and their runtime schemas.
+export const issuePaths: readonly string[] = [
+  '$',
+  '$.*',
+  '$[]',
+  '$.actions',
+  '$.body',
+  '$.championId',
+  '$.data',
+  '$.gameConfig',
+  '$.gameId',
+  '$.gameMode',
+  '$.id',
+  '$.localMember',
+  '$.mapId',
+  '$.members',
+  '$.myTeam',
+  '$.name',
+  '$.phase',
+  '$.puuid',
+  '$.queueId',
+  '$.searchState',
+  '$.state',
+  '$.summonerId',
+  '$.theirTeam',
+  '$.timer',
+  '$.timestamp',
+  '$.type',
+]

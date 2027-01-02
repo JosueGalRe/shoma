@@ -1,5 +1,6 @@
 import { render } from '@solidjs/web'
 
+import { createLogger } from '@/core/logger'
 import { useRelayStore } from '@/core/state/relay-store'
 import { isRecord } from '@/lib/type-guards'
 
@@ -10,6 +11,7 @@ import { createInitialSimState, SimWorld } from './sim-world'
 
 import type { SimCaptures, SimState } from './sim-types'
 
+const log = createLogger('ui')
 const ENABLED_KEY = 'shoma-sim'
 const STATE_KEY = 'shoma-sim-state'
 // Any six digits pair with the simulator
@@ -94,7 +96,7 @@ export async function installSim(): Promise<void> {
   const captures = await loadFirst(captureFiles)
 
   if (Object.keys(captureFiles).length === 0) {
-    console.warn('[sim] loom/.sim/captures.json is missing: run pnpm run sim:capture. Game data answers 404 until then')
+    log.warn('Simulator captures missing: run pnpm run sim:capture. Game data answers 404 until then')
   }
 
   const world = new SimWorld({

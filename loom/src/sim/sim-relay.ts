@@ -1,5 +1,6 @@
 import { MobileOpcode, RelayOpcode } from '@shoma/protocol-contract'
 
+import { createLogger } from '@/core/logger'
 import {
   base64ToBuffer,
   bufferToBase64,
@@ -10,6 +11,8 @@ import {
 import { isRecord } from '@/lib/type-guards'
 
 import type { SimWorld } from './sim-world'
+
+const log = createLogger('relay')
 
 // A code the relay doesn't know, to see the pairing error
 export const SIM_INVALID_CODE = '000000'
@@ -228,8 +231,8 @@ class SimRelaySocket extends EventTarget {
   }
 
   send(data: unknown): void {
-    this.#receive(data).catch((error: unknown) => {
-      console.error('[sim] relay frame failed', error)
+    this.#receive(data).catch(() => {
+      log.error('Simulator relay frame failed')
     })
   }
 

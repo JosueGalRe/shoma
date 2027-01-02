@@ -1,6 +1,8 @@
 import { MobileOpcode, RelayErrorCode, RelayOpcode } from '@shoma/protocol-contract'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useDebugMode } from '@/core/debug'
+import { clearLogs, formatLogs } from '@/core/logger'
 import {
   isFatalRelayClientState,
   RelayClient,
@@ -375,6 +377,33 @@ describe('RelayClient', () => {
   })
 
   describe('E2EE handshake and frame validation', () => {
+    it('records socket lifecycle and known errors without pairing data or arbitrary relay text', () => {
+      for (const level of ['debug', 'info', 'warn'] as const) {
+        vi.spyOn(console, level).mockImplementation(() => {})
+      }
+      const [, toggle] = useDebugMode()
+      toggle()
+      try {
+        for (const code of [RelayErrorCode.INVALID_TOKEN, 'private-code']) {
+          const client = createClient({ autoConnect: true })
+          const socket = latestSocket()
+          socket.emitOpen()
+          socket.emitFrame([RelayOpcode.ERROR, { code, message: 'private-message' }])
+          socket.emitClose()
+          client.close()
+        }
+
+        const logs = formatLogs()
+        expect(logs).toContain('Socket open')
+        expect(logs).toContain(RelayErrorCode.INVALID_TOKEN)
+        expect(logs).toContain('Connection closed')
+        expect(logs).not.toMatch(/654321|private|relay\.test/)
+      } finally {
+        toggle()
+        clearLogs()
+      }
+    })
+
     it('completes CONNECT -> CONNECT_PUBKEY -> SECRET -> SECRET_RESPONSE: true -> CONNECTED with heartbeat', async () => {
       vi.useFakeTimers()
 

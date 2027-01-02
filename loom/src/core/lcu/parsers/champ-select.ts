@@ -8,7 +8,6 @@ import {
   object,
   optional,
   pipe,
-  safeParse,
   string,
   transform,
   union,
@@ -186,9 +185,9 @@ export type WardSkin = InferOutput<typeof WardSkinSchema>
 
 export function parseChampionIdArray(content: unknown): InferOutput<typeof ChampionIdSchema>[] {
   return (parseOrNull(unknownArray, content) ?? []).flatMap((entry): InferOutput<typeof ChampionIdSchema>[] => {
-    const parsed = safeParse(ChampionIdSchema, entry)
+    const parsed = parseOrNull(ChampionIdSchema, entry, 'ChampionId')
 
-    return parsed.success ? [parsed.output] : []
+    return parsed === null ? [] : [parsed]
   })
 }
 
@@ -228,9 +227,9 @@ export function parseAccountLoadout(content: unknown): AccountLoadout | null {
 
 export function parsePickableSkinIds(content: unknown): number[] {
   return (parseOrNull(unknownArray, content) ?? []).flatMap((entry): number[] => {
-    const parsed = safeParse(finiteNumber, entry)
+    const parsed = parseOrNull(finiteNumber, entry, 'PickableSkinId')
 
-    return parsed.success ? [parsed.output] : []
+    return parsed === null ? [] : [parsed]
   })
 }
 
@@ -239,7 +238,7 @@ export function parseRerollPoints(content: unknown): RerollPoints | null {
 }
 
 export function parseChampSelectSession(content: unknown): ChampSelectSession | null {
-  return parseObjectOrNull(ChampSelectSessionSchema, content)
+  return parseObjectOrNull(ChampSelectSessionSchema, content, 'ChampSelectSession')
 }
 
 // Contracts with the generated LCU schema; see ./schema-contract

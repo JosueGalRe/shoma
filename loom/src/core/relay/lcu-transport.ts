@@ -8,7 +8,7 @@ import {
 } from '@shoma/protocol-contract'
 import { array, safeParse, unknown } from 'valibot'
 
-import { debugError, debugLog } from '../debug'
+import { createLogger } from '@/core/logger'
 
 import { createPendingWrites } from './pending-writes'
 import { type RelayClient, RelayClientDisconnectedError } from './relay-client'
@@ -16,6 +16,8 @@ import { type RelayClient, RelayClientDisconnectedError } from './relay-client'
 type RelayClientLike = Pick<RelayClient, 'isConnected' | 'onData' | 'onOpen' | 'onClose' | 'send'>
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000
+const log = createLogger('lcu')
+const relayLog = createLogger('relay')
 
 type Unsubscribe = () => void
 type MobileFrame = [number, ...unknown[]]
@@ -192,18 +194,35 @@ export class LcuTransport {
     shouldSend?: () => boolean,
   ): Promise<LcuResult<TContent>> {
     if (!this.#client.isConnected) {
+      if (log.enabled()) {
+        log.warn('Request while disconnected', () => {
+          return { path }
+        })
+      }
+
       throw new RelayClientDisconnectedError()
     }
 
     const id = this.#requestId
 
     this.#requestId += 1
-    debugLog('[Shoma] LCU request:', { body, id, method, path })
+
+    if (log.enabled()) {
+      log.debug(method === LcuHttpMethod.GET ? 'request' : 'mutation', () => {
+        return { method, path }
+      })
+    }
 
     const request = new Promise<LcuResult<TContent>>((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.#pendingRequests.delete(id)
-        debugError('[Shoma] LCU request timeout:', { id, path })
+
+        if (log.enabled()) {
+          log.warn('timeout', () => {
+            return { path, timeoutMs: this.#requestTimeoutMs }
+          })
+        }
+
         reject(new LcuTransportTimeoutError(path, this.#requestTimeoutMs))
       }, this.#requestTimeoutMs)
 
@@ -223,8 +242,6 @@ export class LcuTransport {
       const frame =
         body !== undefined ? [MobileOpcode.REQUEST, id, path, method, body] : [MobileOpcode.REQUEST, id, path, method]
 
-      debugLog('[Shoma] LCU frame:', { frame: JSON.stringify(frame), id })
-
       const isWanted = () => {
         if (shouldSend?.() === false && this.#pendingRequests.delete(id)) {
           clearTimeout(timeout)
@@ -237,7 +254,13 @@ export class LcuTransport {
       this.#client.send(JSON.stringify(frame), isWanted).catch((error: unknown) => {
         this.#pendingRequests.delete(id)
         clearTimeout(timeout)
-        debugError('[Shoma] LCU request send error:', { error, id, path })
+
+        if (log.enabled()) {
+          log.error('Request send failed', () => {
+            return { path }
+          })
+        }
+
         reject(error instanceof Error ? error : new LcuTransportError('Failed to send LCU request.'))
       })
     })
@@ -345,6 +368,8 @@ export class LcuTransport {
     }
 
     if (frame[0] === MobileOpcode.CLIENT_CLOSED) {
+      relayLog.info('CLIENT_CLOSED')
+
       this.#clientClosedListeners.forEach((listener) => {
         return listener()
       })
@@ -379,7 +404,7 @@ export class LcuTransport {
     const pending = this.#pendingRequests.get(id)
 
     if (!pending) {
-      debugError('[Shoma] LCU response for unknown request:', { content, id, status })
+      log.warn('Response for unknown request')
 
       return
     }
@@ -388,17 +413,25 @@ export class LcuTransport {
     clearTimeout(pending.timeout)
 
     if (typeof status !== 'number') {
-      debugError('[Shoma] LCU malformed response:', { content, id, status })
+      if (log.enabled()) {
+        log.warn('Malformed response', () => {
+          return { path: pending.path }
+        })
+      }
+
       pending.reject(new LcuTransportMalformedResponseError())
 
       return
     }
 
-    if (status < 200 || status >= 300) {
-      debugError('[Shoma] LCU non-2xx response:', { content, id, path: pending.path, status })
+    if (log.enabled()) {
+      const level = status < 200 || status >= 300 ? 'warn' : 'debug'
+
+      log[level]('response', () => {
+        return { path: pending.path, status }
+      })
     }
 
-    debugLog('[Shoma] LCU response:', { content, id, path: pending.path, status })
     pending.resolve({ content, status })
   }
 
@@ -407,6 +440,12 @@ export class LcuTransport {
 
     if (typeof path !== 'string' || typeof status !== 'number') {
       return
+    }
+
+    if (log.enabled()) {
+      log.debug('update', () => {
+        return { path, status }
+      })
     }
 
     this.#observers.forEach((entry) => {

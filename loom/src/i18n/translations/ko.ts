@@ -616,8 +616,12 @@ const ko = {
       title: 'League 클라이언트 언어가 {{language}}입니다',
     },
     diagnostics: {
+      copyFailed: '로그를 복사하지 못했습니다.',
+      copyLogs: '로그 복사',
       debugMode: '디버그 모드',
       description: 'LCU와 릴레이의 진단 정보를 브라우저 콘솔에 기록합니다.',
+      logsCopied: '로그를 복사했습니다.',
+      noLogs: '아직 로그가 없습니다.',
       title: '진단',
     },
     language: '언어',

@@ -617,8 +617,12 @@ const es = {
       title: 'Tu cliente de LoL está en {{language}}',
     },
     diagnostics: {
+      copyFailed: 'No se pudieron copiar los registros.',
+      copyLogs: 'Copiar registros',
       debugMode: 'Modo de depuración',
       description: 'Registra datos de diagnóstico de la LCU y del servidor de retransmisión en la consola del navegador.',
+      logsCopied: 'Registros copiados.',
+      noLogs: 'Aún no hay registros.',
       title: 'Diagnóstico',
     },
     language: 'Idioma',
