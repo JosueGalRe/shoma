@@ -230,7 +230,6 @@ export async function pickEmote(slot: string, emote: string): Promise<void> {
   await settle()
   await click(emote, `${SHEET} button, ${SHEET} input[type="radio"], ${SHEET} [role="radio"]`)
   await click('Confirm', '[role="dialog"] button')
-  await settle(400)
 }
 
 export async function loseConnection(): Promise<void> {
