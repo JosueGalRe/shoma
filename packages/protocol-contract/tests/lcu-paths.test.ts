@@ -3,6 +3,10 @@ import { describe, expect, it } from 'bun:test'
 import { LcuPathPatterns, LcuPaths } from '../src/index'
 
 describe('LCU path contracts', () => {
+  it('requests a party member’s regalia by summoner id', () => {
+    expect(LcuPaths.regalia.summoner(123)).toBe('/lol-regalia/v2/summoners/123/regalia')
+  })
+
   it('keeps explicit received invitation actions aligned with LCU OpenAPI', () => {
     expect(LcuPaths.lobby.receivedInvitationAccept('invite-1')).toBe('/lol-lobby/v2/received-invitations/invite-1/accept')
     expect(LcuPaths.lobby.receivedInvitationDecline('invite-1')).toBe('/lol-lobby/v2/received-invitations/invite-1/decline')

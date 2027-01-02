@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web'
 import type { LobbyFooterMessage } from './lobby-footer-messages'
 import type { CustomLobby, CustomLobbySeat } from '@/core/lcu/parsers/custom-lobby'
 import type { QuickPlaySlot } from '@/core/lcu/parsers/lobby'
+import type { RankedTier } from '@/core/lcu/parsers/regalia'
 import type { SummonerId } from '@/core/types/branded'
 import type { LobbyMember, LobbyRole, LobbySentInvite } from '@/features/lobby/lobby-store'
 import type { RoleSlot } from '@/features/lobby/utils/compute-role-preferences'
@@ -69,9 +70,13 @@ export interface LobbySlotProps {
   style?: StyleXStyles
 }
 
-// A member's banner and challenge tokens as the client draws them
+export type LobbyCrest =
+  | { readonly kind: 'prestige'; readonly theme: number; readonly url: string }
+  | { readonly kind: 'ranked'; readonly tier: RankedTier; readonly url: string }
+
 export interface LobbyMemberRegalia {
   bannerUrl?: string
+  crest?: LobbyCrest
   tokenUrls: string[]
 }
 

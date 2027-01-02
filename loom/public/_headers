@@ -17,3 +17,6 @@
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+/regalia/*
+  Cache-Control: public, max-age=86400, must-revalidate

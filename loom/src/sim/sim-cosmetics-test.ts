@@ -9,6 +9,8 @@ import {
   companionInventoryDescriptor,
   disabledCompanionsDescriptor,
   emoteCatalogDescriptor,
+  lobbySessionDescriptor,
+  summonerRegaliaDescriptor,
 } from '@/core/lcu/queries'
 import { readSelectedCompanionId } from '@/features/champ-select/account-save'
 import { getMemberRegalia } from '@/screens/lobby/components/lobby-party-utils'
@@ -20,7 +22,7 @@ describe('the made-up cosmetics', () => {
   let world: SimWorld
 
   beforeEach(() => {
-    world = new SimWorld({ captures: SIM_COSMETICS })
+    world = new SimWorld({ captures: SIM_COSMETICS, initialTeammates: 2 })
   })
 
   afterEach(() => {
@@ -38,6 +40,26 @@ describe('the made-up cosmetics', () => {
     const regalia = getMemberRegalia(null, bannerSkinsDescriptor.parse(content))
 
     expect(regalia.bannerUrl).toMatch(/\/bannerskins\/default\.png$/u)
+  })
+
+  it('serve distinct crests for the local player and ready teammates by summoner ID', () => {
+    const response = world.request('POST', LcuPaths.lobby.lobby, { queueId: 480 })
+    const lobby = lobbySessionDescriptor.parse(response.content)
+
+    const members = lobby.members.map(({ summonerId, isQuickPlayReady }) => {
+      const descriptor = summonerRegaliaDescriptor(summonerId)
+      const { content } = world.request('GET', descriptor.path)
+
+      return { crest: getMemberRegalia(null, null, descriptor.parse(content)).crest, isQuickPlayReady }
+    })
+
+    expect(lobby.mode).toBe('swiftplay')
+
+    expect(members).toMatchObject([
+      { crest: { kind: 'prestige', theme: 5 }, isQuickPlayReady: false },
+      { crest: { kind: 'ranked', tier: 'challenger' }, isQuickPlayReady: true },
+      { crest: { kind: 'ranked', tier: 'iron' }, isQuickPlayReady: true },
+    ])
   })
 
   it('are what loom reads of the client', () => {

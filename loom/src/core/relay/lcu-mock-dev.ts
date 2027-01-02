@@ -22,6 +22,7 @@ import {
   queueSearchDescriptor,
   readyCheckDescriptor,
   recommendedPagesDescriptor,
+  summonerRegaliaDescriptor,
   summonerSpellsDescriptor,
 } from '@/core/lcu/queries'
 
@@ -50,6 +51,7 @@ type LcuMockAlias =
   | 'queueStatus'
   | 'readyCheck'
   | 'recommendedPages'
+  | 'summonerRegalia'
   | 'summonerSpells'
 
 type LcuMockDescriptor = LcuQueryDescriptor<unknown>
@@ -100,6 +102,9 @@ const mockDescriptors = {
     const [championId = '0', position = ''] = key.split('/')
 
     return recommendedPagesDescriptor(Number(championId), position, 11)
+  },
+  summonerRegalia: (key: string) => {
+    return summonerRegaliaDescriptor(Number(key))
   },
   summonerSpells: summonerSpellsDescriptor,
 } satisfies Record<LcuMockAlias, LcuMockEntry>
@@ -152,4 +157,5 @@ export function mountLcuMockDev(queryClient: QueryClient): void {
   // Window.__shomaMockLcu('readyCheck', { state: 'InProgress', playerResponse: 'None' })
   // Window.__shomaMockLcu('gameQueues', [{ id: 420, category: 'PvP', description: 'Ranked Solo/Duo', ... }])
   // Window.__shomaMockLcu('playerRegalia', { bannerId: '10', topChallenges: [...] }, puuid)
+  // Window.__shomaMockLcu('summonerRegalia', { crestType: 'ranked', highestRankedEntry: { tier: 'CHALLENGER' } }, String(summonerId))
 }

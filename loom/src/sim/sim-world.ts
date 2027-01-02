@@ -20,7 +20,7 @@ import {
   SIM_PICK_LANES,
   swapLocalWithBench,
 } from './sim-champ-select'
-import { simAbilitiesDto, withSimCompanion } from './sim-cosmetics'
+import { simAbilitiesDto, simRegaliaDto, withSimCompanion } from './sim-cosmetics'
 import {
   appendMessage,
   CHAT_SETTINGS,
@@ -425,13 +425,15 @@ export class SimWorld {
   readonly #published = new Map<string, string>()
   readonly #routes: SimRoute[]
   readonly #local: SimPerson
+  readonly #initialTeammates: number
   readonly #people: SimPerson[]
   readonly #random: () => number
   readonly #ticker: ReturnType<typeof setInterval>
   #state: SimState
 
-  constructor({ captures, random = Math.random, state = createInitialSimState() }: SimWorldOptions) {
+  constructor({ captures, initialTeammates = 0, random = Math.random, state = createInitialSimState() }: SimWorldOptions) {
     this.#captures = captures
+    this.#initialTeammates = initialTeammates
     this.#random = random
     this.#state = state
 
@@ -1087,6 +1089,10 @@ export class SimWorld {
         })
       : null
 
+    if (!queue && queueId === 480) {
+      return { gameMode: 'SWIFTPLAY', pickMode: '', showQuickPlaySlotSelection: true }
+    }
+
     return readRecord(queue)
   }
 
@@ -1432,10 +1438,20 @@ export class SimWorld {
   }
 
   #createLobby(queueId: number, isCustom: boolean): SimLobby {
+    const members = [this.#createLocalMember(true)]
+
+    if (!isCustom && !MULTITEAM_LOBBY_CONFIG[queueId]) {
+      const count = Math.max(0, Math.min(this.#initialTeammates, this.#maxLobbySize(queueId) - 1))
+
+      for (const person of this.#people.slice(0, count)) {
+        members.push({ ...this.#createMember(person, members.length), isReady: true })
+      }
+    }
+
     return {
       invitations: [],
       isCustom,
-      members: [this.#createLocalMember(true)],
+      members,
       partyId: crypto.randomUUID(),
       partyType: 'closed',
       queueId,
@@ -2001,6 +2017,24 @@ export class SimWorld {
       }),
       route(GET, /^\/lol-summoner\/v1\/summoners\/(?<id>\d+)$/, ({ id }) => {
         return this.#summonerDto(Number(id))
+      }),
+      route(GET, /^\/lol-regalia\/v2\/summoners\/(?<id>\d+)\/regalia$/, ({ id }) => {
+        const summonerId = Number(id)
+        const path = LcuPaths.regalia.summoner(summonerId)
+
+        if (path in this.#captures || path in this.#state.overrides) {
+          return this.#readCapture(path)
+        }
+
+        const person = this.#findPerson(summonerId)
+
+        if (!person) {
+          return NOT_FOUND
+        }
+
+        const captured = person === this.#local ? this.#readCaptureContent('/lol-regalia/v2/current-summoner/regalia') : null
+
+        return ok(captured ?? simRegaliaDto(person, this.#people.indexOf(person)))
       }),
       route(GET, /^\/lol-perks\/v1\/pages$/, () => {
         return ok(this.#perkPages())

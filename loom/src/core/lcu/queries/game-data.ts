@@ -22,7 +22,13 @@ import {
   type PerkStyle,
   type RecommendedPage,
 } from '../parsers/perks'
-import { parseBannerSkins, parsePlayerRegalia, type PlayerRegalia } from '../parsers/regalia'
+import {
+  parseBannerSkins,
+  parsePlayerRegalia,
+  parseSummonerRegalia,
+  type PlayerRegalia,
+  type SummonerRegalia,
+} from '../parsers/regalia'
 import { type ChampSelectSettings, parseChampSelectSettings, parseFavoriteChampionIds } from '../parsers/settings'
 import { type ChampionSkin, parseChampionSkins } from '../parsers/skins'
 
@@ -100,6 +106,17 @@ export function playerRegaliaDescriptor(puuid: string) {
     // Players change them between games, not while in a lobby
     staleTime: 5 * 60_000,
   } satisfies LcuQueryDescriptor<PlayerRegalia>
+}
+
+export function summonerRegaliaDescriptor(summonerId: number) {
+  const path = LcuPaths.regalia.summoner(summonerId)
+
+  return {
+    parse: parseSummonerRegalia,
+    path,
+    queryKey: lcuQueryKey(path),
+    staleTime: 5 * 60_000,
+  } satisfies LcuQueryDescriptor<SummonerRegalia>
 }
 
 // Swift Play's champion picker: what the player can take into the lobby's queue

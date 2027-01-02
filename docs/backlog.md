@@ -3,12 +3,6 @@
 Active product roadmap and deferred technical debt for Sho'ma. Ordered by priority within each section.
 Updated: 2027-01-01.
 
-## Product / Next Milestones
-
-### 1. Lobby avatar frames (`loom/`)
-
-Re-evaluate how to display prestige and ranked frames (`prestigeCrestBorderLevel` / regalia) in `loom/src/screens/lobby/components/lobby-party.tsx` without overlapping neighboring carousel avatars or pushing summoner names down.
-
 ## Validation & Technical Debt
 
 ### 3. Champ-select post-rewrite validation

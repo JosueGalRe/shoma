@@ -1,11 +1,48 @@
-import { fallback, type InferInput, nonEmpty, object, optional, pipe, record, string } from 'valibot'
+import {
+  fallback,
+  type InferInput,
+  type InferOutput,
+  integer,
+  minValue,
+  nonEmpty,
+  number,
+  object,
+  optional,
+  picklist,
+  pipe,
+  record,
+  string,
+  toLowerCase,
+} from 'valibot'
 
 import { parseObjectOrNull, parseOrNull, unknownArray } from './base'
 
 import type { AssertSchemaContract, SchemaContractViolations } from './schema-contract'
 import type { LCUTypes } from '@shoma/protocol-contract'
 
-// What the client draws around a player: their banner and the challenge tokens they show
+const RankedEntrySchema = object({
+  tier: pipe(
+    string(),
+    toLowerCase(),
+    picklist(['iron', 'bronze', 'silver', 'gold', 'platinum', 'emerald', 'diamond', 'master', 'grandmaster', 'challenger']),
+  ),
+})
+
+const SummonerRegaliaSchema = object({
+  crestType: picklist(['prestige', 'ranked', 'none']),
+  highestRankedEntry: fallback(optional(RankedEntrySchema), undefined),
+  selectedPrestigeCrest: optional(pipe(number(), integer(), minValue(0))),
+  summonerLevel: optional(pipe(number(), integer(), minValue(0))),
+})
+
+export type SummonerRegalia = InferOutput<typeof SummonerRegaliaSchema>
+export type RankedTier = InferOutput<typeof RankedEntrySchema>['tier']
+
+export function parseSummonerRegalia(content: unknown): SummonerRegalia | null {
+  return parseObjectOrNull(SummonerRegaliaSchema, content)
+}
+
+// The challenges summary supplies the banner and the challenge tokens
 export interface PlayerRegalia {
   bannerId: string | null
   tokenIconPaths: string[]
@@ -58,6 +95,14 @@ export function parseBannerSkins(content: unknown): Record<string, string> {
 }
 
 // Contracts with the generated LCU schema; see ./schema-contract
+export type SummonerRegaliaSchemaContract = AssertSchemaContract<
+  SchemaContractViolations<InferInput<typeof SummonerRegaliaSchema>, LCUTypes.LolRegaliaRegalia>
+>
+
+export type RankedEntrySchemaContract = AssertSchemaContract<
+  SchemaContractViolations<InferInput<typeof RankedEntrySchema>, LCUTypes.LolRegaliaRegaliaRankedEntry>
+>
+
 export type PlayerSummarySchemaContract = AssertSchemaContract<
   SchemaContractViolations<InferInput<typeof PlayerSummarySchema>, LCUTypes.LolChallengesUIPlayerSummary>
 >

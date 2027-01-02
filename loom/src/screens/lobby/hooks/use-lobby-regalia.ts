@@ -1,6 +1,11 @@
 import { type Accessor, createMemo } from 'solid-js'
 
-import { bannerSkinsDescriptor, createLcuQueryOptions, playerRegaliaDescriptor } from '@/core/lcu/queries'
+import {
+  bannerSkinsDescriptor,
+  createLcuQueryOptions,
+  playerRegaliaDescriptor,
+  summonerRegaliaDescriptor,
+} from '@/core/lcu/queries'
 import { useQueries, useQuery } from '@/core/query'
 import { useSharedLCUTransport } from '@/core/relay/use-relay-state'
 import { readQueryData } from '@/features/lobby/hooks/use-lobby-support'
@@ -11,7 +16,7 @@ import type { LobbyMemberRegalia } from '../components/lobby-screen-types'
 import type { SummonerId } from '@/core/types/branded'
 import type { LobbyMember } from '@/features/lobby/lobby-store'
 
-// Each member's banner, border and tokens: one challenges summary per player, plus the banners' art from game data
+// The challenges summary uses the PUUID; the crest can load independently by summoner id.
 export function useLobbyRegalia(
   members: Accessor<LobbyMember[]> | LobbyMember[],
 ): Accessor<Map<SummonerId, LobbyMemberRegalia>> {
@@ -23,7 +28,7 @@ export function useLobbyRegalia(
   const bannerSkinsQuery = useQuery(() => {
     return createLcuQueryOptions(bannerSkinsDescriptor, transport())
   })
-  const regaliaQueries = useQueries(() => {
+  const summaryQueries = useQueries(() => {
     const currentTransport = transport()
 
     return {
@@ -36,14 +41,28 @@ export function useLobbyRegalia(
     }
   })
 
+  const crestQueries = useQueries(() => {
+    const currentTransport = transport()
+
+    return {
+      queries: readMembers().map((member) => {
+        return createLcuQueryOptions(summonerRegaliaDescriptor(member.summonerId), currentTransport)
+      }),
+    }
+  })
+
   return createMemo(() => {
     const bannerSkins = readQueryData(bannerSkinsQuery)
 
     return new Map(
       readMembers().map((member, index) => {
-        const query = regaliaQueries[index]
+        const summary = summaryQueries[index]
+        const crest = crestQueries[index]
 
-        return [member.summonerId, getMemberRegalia(query ? readQueryData(query) : undefined, bannerSkins)] as const
+        return [
+          member.summonerId,
+          getMemberRegalia(summary && readQueryData(summary), bannerSkins, crest && readQueryData(crest)),
+        ] as const
       }),
     )
   })

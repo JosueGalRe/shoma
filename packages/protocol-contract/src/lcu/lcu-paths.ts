@@ -171,6 +171,11 @@ export const LcuPaths = {
   preEndOfGame: {
     skip: '/lol-pre-end-of-game/v1/skip-pre-end-of-game',
   },
+  regalia: {
+    summoner(summonerId: number) {
+      return `/lol-regalia/v2/summoners/${summonerId}/regalia`
+    },
+  },
   settings: {
     // The client's champ select account settings: the last skin and spells per champion
     champSelect: '/lol-settings/v1/account/champ-select',

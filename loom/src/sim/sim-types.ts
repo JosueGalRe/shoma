@@ -246,6 +246,7 @@ export interface SimState {
 
 export interface SimWorldOptions {
   captures: SimCaptures
+  initialTeammates?: number
   // Bots' choices and timing; tests pass a fixed one
   random?: () => number
   state?: SimState

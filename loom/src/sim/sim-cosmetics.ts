@@ -1,4 +1,4 @@
-import { LcuPaths } from '@shoma/protocol-contract'
+import { LcuPaths, type LCUTypes } from '@shoma/protocol-contract'
 
 import {
   bannerSkinsDescriptor,
@@ -12,7 +12,24 @@ import {
 } from '@/core/lcu/queries'
 import { isRecord } from '@/lib/type-guards'
 
-import type { SimCaptures } from './sim-types'
+import type { SimCaptures, SimPerson } from './sim-types'
+
+// Keep each friend's rank stable across kicks, rejoins and changes of party owner.
+export function simRegaliaDto(person: SimPerson, friendIndex: number): LCUTypes.LolRegaliaRegalia {
+  const tier = ['CHALLENGER', 'IRON', 'EMERALD', 'DIAMOND'][friendIndex]
+  const profile = { bannerType: 'blank', profileIconId: person.iconId, summonerLevel: person.level }
+
+  if (!tier) {
+    return { ...profile, crestType: 'prestige', selectedPrestigeCrest: 0 }
+  }
+
+  return {
+    ...profile,
+    crestType: 'ranked',
+    highestRankedEntry: { division: 'I', queueType: 'RANKED_SOLO_5x5', splitRewardLevel: 0, tier },
+    selectedPrestigeCrest: 0,
+  }
+}
 
 // Made up: no capture has them, and none should. The art is the champions', which everyone has
 const DEFAULT_COMPANION_ID = 1

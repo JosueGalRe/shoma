@@ -67,6 +67,60 @@ describe('getPartySlots', () => {
 })
 
 describe('getMemberRegalia', () => {
+  it.each([1, 7, 21])('uses equipped prestige theme %i even before the challenges summary arrives', (theme) => {
+    const { crest } = getMemberRegalia(undefined, undefined, {
+      crestType: 'prestige',
+      selectedPrestigeCrest: theme,
+      summonerLevel: 250,
+    })
+
+    expect(crest).toEqual({ kind: 'prestige', theme, url: `/regalia/prestige/${theme}.webp` })
+  })
+
+  it.each([
+    [1, 1],
+    [29, 1],
+    [30, 2],
+    [49, 2],
+    [50, 3],
+    [74, 3],
+    [75, 4],
+    [99, 4],
+    [100, 5],
+    [475, 20],
+    [499, 20],
+    [500, 21],
+    [2000, 21],
+  ])('falls back at level %i to prestige theme %i', (summonerLevel, theme) => {
+    const { crest } = getMemberRegalia(null, null, { crestType: 'prestige', selectedPrestigeCrest: 0, summonerLevel })
+
+    expect(crest).toMatchObject({ kind: 'prestige', theme })
+  })
+
+  it('uses the level when the selected crest is absent', () => {
+    expect(getMemberRegalia(null, null, { crestType: 'prestige', summonerLevel: 125 }).crest).toMatchObject({ theme: 6 })
+  })
+
+  it('uses the highest ranked tier when ranked is equipped', () => {
+    const { crest } = getMemberRegalia(null, null, {
+      crestType: 'ranked',
+      highestRankedEntry: { tier: 'challenger' },
+      selectedPrestigeCrest: 2,
+    })
+
+    expect(crest).toEqual({ kind: 'ranked', tier: 'challenger', url: '/regalia/ranked/challenger.webp' })
+  })
+
+  it.each([
+    null,
+    { crestType: 'none', selectedPrestigeCrest: 2 },
+    { crestType: 'ranked', summonerLevel: 90 },
+    { crestType: 'prestige', summonerLevel: 0 },
+    { crestType: 'prestige', selectedPrestigeCrest: 22 },
+  ] as const)('leaves the avatar bare for %j', (regalia) => {
+    expect(getMemberRegalia(null, null, regalia).crest).toBeUndefined()
+  })
+
   const bannerSkins = {
     '1': '/lol-game-data/assets/ASSETS/Regalia/BannerSkins/default.png',
     '10': '/lol-game-data/assets/ASSETS/Regalia/BannerSkins/HallofLegends2024SignatureBanner.png',

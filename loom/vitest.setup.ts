@@ -19,3 +19,7 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
 globalThis.scrollTo = () => {
   // No-op in jsdom
 }
+
+HTMLMediaElement.prototype.pause = () => {
+  // Notification cleanup stops playback, which jsdom doesn't implement.
+}

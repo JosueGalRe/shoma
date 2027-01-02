@@ -97,7 +97,11 @@ export async function installSim(): Promise<void> {
     console.warn('[sim] loom/.sim/captures.json is missing: run pnpm run sim:capture. Game data answers 404 until then')
   }
 
-  const world = new SimWorld({ captures: { ...SIM_COSMETICS, ...parseCaptures(captures) }, state: readSavedState() })
+  const world = new SimWorld({
+    captures: { ...SIM_COSMETICS, ...parseCaptures(captures) },
+    initialTeammates: 2,
+    state: readSavedState(),
+  })
   const relay = new SimRelay(world)
 
   world.onChange(() => {

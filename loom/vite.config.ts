@@ -88,8 +88,9 @@ export default defineConfig(({ mode }) => {
             VitePWA({
               filename: 'pwa-sw.ts',
               injectManifest: {
-                globIgnores: ['og-image.*'],
+                globIgnores: ['og-image.*', 'regalia/**'],
                 globPatterns: ['**/*.{js,css,html,woff2,svg,png,webmanifest,webp,mp3}'],
+                rollupFormat: 'iife',
               },
               injectRegister: null,
               manifest: false,
