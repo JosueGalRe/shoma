@@ -42,7 +42,7 @@ In champ select, Loom shows incoming position, pick order and champion swaps in 
 
 ### Package Management
 
-- **pnpm:** The project uses `pnpm@12.29.0`.
+- **pnpm:** The project uses `pnpm@12.31.0`.
 
 ### Build & Linting
 

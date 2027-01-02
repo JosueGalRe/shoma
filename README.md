@@ -35,7 +35,7 @@ See [AGENTS.md](AGENTS.md) for repository conventions.
 
 ## Quick start
 
-Install Node.js, `pnpm@12.29.0` and Bun. For Conduit, add stable Rust with Cargo and the [platform build tools](conduit/README.md#building-packages).
+Install Node.js, `pnpm@12.31.0` and Bun. For Conduit, add stable Rust with Cargo and the [platform build tools](conduit/README.md#building-packages).
 
 From the repository root:
 

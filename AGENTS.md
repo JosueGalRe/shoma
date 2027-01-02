@@ -52,7 +52,7 @@ Landing and Loom use the full toolchain. Leyline uses the root `vp lint` and `vp
 
 ### Package Manager
 
-- **pnpm:** `pnpm@12.29.0` (from `packageManager`) is required.
+- **pnpm:** `pnpm@12.31.0` (from `packageManager`) is required.
 - **Workspace catalog:** Shared dependency versions are pinned in `pnpm-workspace.yaml` under the `catalog:` field.
 
 ## CONVENTIONS
@@ -217,8 +217,8 @@ Core workflow:
 
 **IMPORTANT:** Always consult effect-solutions before writing Effect code.
 
-1. Run `effect-solutions list` to see available guides
-2. Run `effect-solutions show <topic>...` for relevant patterns (supports multiple topics)
+1. Run `bunx effect-solutions list` to see available guides
+2. Run `bunx effect-solutions show <topic>...` for relevant patterns (supports multiple topics)
 3. Search `~/.local/share/effect-solutions/effect` for real implementations
 
 Topics: quick-start, project-setup, tsconfig, basics, services-and-layers, data-modeling, error-handling, config, testing, cli.

@@ -24,13 +24,11 @@ catalog:
 overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@8.4.5000
   vitest@*: 5.1.2
+  eslint-plugin-solid>parse5: ^8.1.1
+  workbox-build>glob: ^15.0.21
 
 strictPeerDependencies: false
 autoInstallPeers: true
-
-allowBuilds:
-  msw: true
-  msgpackr-extract: false
 
 blockExoticSubdeps: true
 trustPolicy: no-downgrade
@@ -51,6 +49,8 @@ minimumReleaseAgeExclude:
   - '@effect/tsgo@0.81.1'
   - '@stylistic/eslint-plugin@6.1.2'
   - qr@0.7.3
+  - glob@15.0.21
+  - minimatch@11.0.33
 permissions:
   '@solidjs/web':
     skills: true
