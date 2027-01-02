@@ -68,7 +68,7 @@ export function FaqSection(props: FaqSectionProps) {
 }
 
 const styles = create({
-  answer: { paddingBottom: 20, paddingRight: 24 },
+  answer: { overflowWrap: 'anywhere', paddingBottom: 20, paddingRight: 24, whiteSpace: 'pre-line' },
   chevron: { color: color.textAction, transitionDuration: '180ms', transitionProperty: 'transform' },
   clip: { minHeight: 0, overflow: 'hidden' },
   expanded: { gridTemplateRows: '1fr', opacity: 1 },

@@ -1,4 +1,4 @@
-import { CONDUIT_VERSION } from '../landing-data'
+import { CONDUIT_VERSION, MACOS_QUARANTINE_COMMAND } from '../landing-data'
 
 import type { LandingMessages } from './i18n-types'
 
@@ -67,6 +67,7 @@ export const zhTw = {
     lead: '在遊玩《英雄聯盟》的電腦上執行 Conduit，用手機掃描 QR 碼並核准連線即可。',
     macos: '下載 macOS 版',
     qr: '掃描以開啟 Loom 行動網頁版',
+    securityWarning: 'Windows 或 macOS 顯示安全性警告？',
     source: '在 GitHub 檢視原始碼',
     title: '安裝 Conduit，以 Loom 掃描。',
     version: `Conduit ${CONDUIT_VERSION} · Windows 10/11 x64 與 macOS Apple Silicon`,
@@ -74,6 +75,10 @@ export const zhTw = {
   },
   faq: {
     entries: [
+      {
+        answer: `Conduit 是獨立開發的開放原始碼 App，採用 MIT 授權。我們尚未使用 Windows 或 macOS 的付費憑證為安裝程式簽章，因此系統無法驗證發行者身分。Conduit 每次自動更新時都會驗證 Minisign 數位簽章。你可以在 GitHub 上檢視原始碼，也可以自行編譯。\n\n請先確認你信任從官網下載的檔案，再繼續操作。\nWindows（SmartScreen）：選取「其他資訊」→「仍要執行」。\nmacOS 14 以上版本（Gatekeeper）：先嘗試從「應用程式」資料夾打開 Conduit，再前往「系統設定」→「隱私權與安全性」→「強制打開」。你也可以在「終端機」執行以下指令：\n${MACOS_QUARANTINE_COMMAND}`,
+        question: '為什麼安裝 Conduit 時，Windows 或 macOS 會顯示安全性警告？',
+      },
       {
         answer:
           'Conduit 僅透過本機的 League 用戶端 API 處理對戰前的操作，不會讀取遊戲記憶體，也不會操控對戰過程。Sho’ma 為獨立專案，未獲得 Riot Games 背書。',

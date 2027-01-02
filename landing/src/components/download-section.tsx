@@ -61,6 +61,10 @@ export function DownloadSection(props: DownloadSectionProps) {
 
                 <span>{messages().download.source}</span>
               </a>
+
+              <a href="#faq" {...attrs(styles.link)}>
+                {messages().download.securityWarning}
+              </a>
             </div>
           </div>
 

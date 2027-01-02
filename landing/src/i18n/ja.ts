@@ -1,4 +1,4 @@
-import { CONDUIT_VERSION } from '../landing-data'
+import { CONDUIT_VERSION, MACOS_QUARANTINE_COMMAND } from '../landing-data'
 
 import type { LandingMessages } from './i18n-types'
 
@@ -67,6 +67,7 @@ export const ja = {
     lead: 'LeagueをインストールしたPCでConduitを起動します。スマートフォンでQRコードをスキャンして接続を承認するだけです。',
     macos: 'macOS版をダウンロード',
     qr: 'スキャンしてLoomモバイルアプリを開く',
+    securityWarning: 'WindowsやmacOSでセキュリティ警告が出たら？',
     source: 'GitHubでソースを見る',
     title: 'Conduitを入れて、Loomでスキャン。',
     version: `Conduit ${CONDUIT_VERSION} · Windows 10/11 x64 & macOS Apple Silicon`,
@@ -74,6 +75,10 @@ export const ja = {
   },
   faq: {
     entries: [
+      {
+        answer: `Conduitは独立したオープンソースアプリ（MITライセンス）です。インストーラにはまだWindowsやmacOS向けの有料証明書で署名していないため、OSが開発元を確認できません。自動更新のたびにConduitがMinisignの署名を検証します。GitHubでソースコードを確認したり、自分でビルドしたりできます。\n\n公式サイトからダウンロードしたファイルを信頼できる場合のみ、次に進んでください。\nWindows（SmartScreen）：「詳細情報」→「実行」。\nmacOS 14以降（Gatekeeper）：「アプリケーション」からConduitを開いて警告が出たら、「システム設定」→「プライバシーとセキュリティ」→「このまま開く」を選びます。または「ターミナル」で次のコマンドを実行します。\n${MACOS_QUARANTINE_COMMAND}`,
+        question: 'Conduitのインストール時にWindowsやmacOSでセキュリティ警告が出るのはなぜですか？',
+      },
       {
         answer:
           'Conduitは試合前の操作にローカルのLeagueクライアントAPIのみを使用します。ゲームメモリを読み取ったり試合中の操作を行ったりすることはありません。Sho’maは独立したプロジェクトであり、Riot Gamesの公認ではありません。',

@@ -1,4 +1,4 @@
-import { CONDUIT_VERSION } from '../landing-data'
+import { CONDUIT_VERSION, MACOS_QUARANTINE_COMMAND } from '../landing-data'
 
 import type { LandingMessages } from './i18n-types'
 
@@ -67,6 +67,7 @@ export const ru = {
     lead: 'Запустите Conduit на компьютере с League. Отсканируйте QR-код с телефона и подтвердите подключение.',
     macos: 'Скачать для macOS',
     qr: 'Сканируйте, чтобы открыть Loom на телефоне',
+    securityWarning: 'Оповещение безопасности Windows или macOS?',
     source: 'Исходный код на GitHub',
     title: 'Установите Conduit. Сканируйте в Loom.',
     version: `Conduit ${CONDUIT_VERSION} · Windows 10/11 x64 и macOS Apple Silicon`,
@@ -74,6 +75,10 @@ export const ru = {
   },
   faq: {
     entries: [
+      {
+        answer: `Conduit — независимое приложение с открытым исходным кодом под лицензией MIT. Мы пока не подписываем установщики платными сертификатами для Windows и macOS, поэтому система не может проверить издателя. При каждом автоматическом обновлении Conduit проверяет подпись Minisign. Вы можете изучить код на GitHub и собрать приложение самостоятельно.\n\nПродолжайте, только если доверяете файлу с официального сайта.\nWindows (SmartScreen): «Подробнее» → «Выполнить в любом случае».\nmacOS 14 и новее (Gatekeeper): Попробуйте открыть Conduit из папки «Программы», затем выберите «Системные настройки» → «Конфиденциальность и безопасность» → «Все равно открыть». Или выполните в Терминале команду:\n${MACOS_QUARANTINE_COMMAND}`,
+        question: 'Почему при установке Conduit в Windows или macOS появляется предупреждение системы безопасности?',
+      },
       {
         answer:
           'Conduit использует локальный API клиента League для предматчевых действий. Он не читает память игры и не управляет игровым процессом. Sho’ma — независимый проект, не одобренный Riot Games.',

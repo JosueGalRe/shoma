@@ -20,6 +20,15 @@ Loom  <----------> Leyline <--------> Conduit <----> League client
 
 Loom and Conduit encrypt game data end to end. Leyline never sees your picks, chat or other game data in plaintext. See the [security policy](docs/security.md) for dependency advisories.
 
+## Installing Conduit
+
+Conduit is an independent, MIT-licensed app. We don't yet sign the installers with paid code-signing certificates for Windows or macOS, so your system may warn you about an unknown publisher. Only proceed if you trust the [official download](https://shoma.lol/#download).
+
+- **Windows (SmartScreen):** Select **More info → Run anyway**.
+- **macOS 14+ (Gatekeeper):** Move Shoma Conduit to Applications and try opening it once. Go to **System Settings → Privacy & Security → Open Anyway**. Alternatively, remove the quarantine flag for this app in Terminal: `xattr -dr com.apple.quarantine "/Applications/Shoma Conduit.app"`
+
+Conduit verifies each automatic update's Minisign signature before installing it. You can also [inspect the source](conduit/src/) and [build Conduit yourself](conduit/README.md#building-packages).
+
 ## Repository layout
 
 | Directory                                                    | What's inside                                                              |

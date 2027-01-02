@@ -1,4 +1,4 @@
-import { CONDUIT_VERSION } from '../landing-data'
+import { CONDUIT_VERSION, MACOS_QUARANTINE_COMMAND } from '../landing-data'
 
 import type { LandingMessages } from './i18n-types'
 
@@ -69,6 +69,7 @@ export const tr = {
     lead: 'League oynadığın bilgisayarda Conduit’i çalıştır. QR kodunu telefonunla tara ve bağlantıyı onayla.',
     macos: 'macOS için indir',
     qr: 'Loom mobil uygulamasını açmak için tara',
+    securityWarning: 'Windows veya macOS güvenlik uyarısı mı verdi?',
     source: 'GitHub’da kaynak kodu incele',
     title: 'Conduit’i kur. Loom ile tara.',
     version: `Conduit ${CONDUIT_VERSION} · Windows 10/11 x64 ve macOS Apple Silicon`,
@@ -76,6 +77,10 @@ export const tr = {
   },
   faq: {
     entries: [
+      {
+        answer: `Conduit, MIT lisanslı, bağımsız ve açık kaynaklı bir uygulama. Yükleme dosyalarını henüz Windows veya macOS için ücretli sertifikalarla imzalamadığımızdan sistem yayıncıyı doğrulayamıyor. Conduit her otomatik güncellemenin Minisign imzasını doğruluyor. Kaynak kodunu GitHub’da inceleyebilir veya kendin derleyebilirsin.\n\nYalnızca resmî siteden indirdiğin dosyaya güveniyorsan devam et.\nWindows (SmartScreen): Ek bilgi → Yine de çalıştır.\nmacOS 14 ve üzeri (Gatekeeper): Conduit’i Uygulamalar klasöründen açmayı dene, ardından Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç yolunu izle. İstersen Terminal’de şu komutu da çalıştırabilirsin:\n${MACOS_QUARANTINE_COMMAND}`,
+        question: 'Conduit’i yüklerken Windows veya macOS neden güvenlik uyarısı veriyor?',
+      },
       {
         answer:
           'Conduit, oyun öncesi işlemler için yerel League İstemcisi API’sini kullanır. Oyun belleğini okumaz ve oynanışı kontrol etmez. Sho’ma bağımsız bir projedir ve Riot Games tarafından desteklenmemektedir.',

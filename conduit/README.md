@@ -2,6 +2,15 @@
 
 Conduit is Sho'ma's native desktop bridge for Windows and macOS. It watches the League client's lockfile, asks you to approve new devices and forwards requests from Loom to the local League Client Update (LCU) API.
 
+## First install
+
+Windows and macOS may warn you that they can't verify the publisher. We don't yet sign the installers with paid code-signing certificates. Only proceed if you trust the [official release](https://github.com/JosueGalRe/shoma/releases/latest).
+
+- **Windows (SmartScreen):** Select **More info → Run anyway**.
+- **macOS 14+ (Gatekeeper):** Move Shoma Conduit to Applications and try opening it once. Go to **System Settings → Privacy & Security → Open Anyway**. Alternatively, remove the quarantine flag for this app in Terminal: `xattr -dr com.apple.quarantine "/Applications/Shoma Conduit.app"`
+
+The [updater](src/updater/) verifies each automatic update's Minisign signature before installation. You can [review the MIT-licensed source](src/) and [build the packages](#building-packages) from the release tag.
+
 ## Technology Stack
 
 - **Desktop:** Rust, with an NSH window on Tao's event loop. No webview.

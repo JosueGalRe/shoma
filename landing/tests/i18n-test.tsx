@@ -185,6 +185,7 @@ it('switches every section across locales', () => {
 
     expect(screen.getByText(copy.architecture.features[5].title)).toBeDefined()
     expect(screen.getByRole('link', { name: copy.download.windows })).toBeDefined()
+    expect(screen.getByRole('link', { name: copy.download.securityWarning }).getAttribute('href')).toBe('#faq')
     expect(screen.getByRole('button', { expanded: true, name: copy.faq.entries[0].question })).toBeDefined()
     expect(screen.getByRole('contentinfo').textContent).toContain(copy.footer.disclaimer)
   }

@@ -1,4 +1,5 @@
 export const CONDUIT_VERSION = __CONDUIT_VERSION__
+export const MACOS_QUARANTINE_COMMAND = 'xattr -dr com.apple.quarantine "/Applications/Shoma Conduit.app"'
 
 const github = 'https://github.com/JosueGalRe/shoma'
 
