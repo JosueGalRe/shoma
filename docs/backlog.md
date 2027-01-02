@@ -25,8 +25,3 @@ Capture with `pnpm run sim:capture` if anything misbehaves.
 
 - Drop scoped `pnpm-workspace.yaml` overrides (`eslint-plugin-solid>parse5`, `workbox-build>glob`) once upstream releases adopt `parse5@^8.1.1` and `glob@^15.0.21`.
 - Keep `tsrs` pinned at `7.1.0` until `@effect/tsgo` adds support for `7.1.1+`.
-
-### 7. Oversized test files (optional)
-
-`loom/src/features/lobby/view-model/lobby-view-model-test.ts` and
-`loom/src/features/lobby/components/lobby-creation-content-utils-test.ts`. Split by `describe` block if they keep growing.
