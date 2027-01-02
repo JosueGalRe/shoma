@@ -17,6 +17,12 @@ import { SimWorld } from '@/sim/sim-world'
 import { DEFAULT_CONNECTED_PATH, getReconnectErrorKey, isReconnectDevRoute, useGlobalSessionReconnect } from './reconnect-utils'
 
 const RealWebSocket = globalThis.WebSocket
+const realSetTimeout = globalThis.setTimeout
+const RECONNECT_FIRST_DELAY_MS = 750
+const RECONNECT_SECOND_DELAY_MS = 1500
+const SIM_CLOSE_HANDSHAKE_MS = 16
+const FAKE_TIMERS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] as const
+
 let dispose: (() => void) | undefined
 let relay: SimRelay
 let flow: ReturnType<typeof useConnectionFlow>
@@ -36,17 +42,51 @@ function mountHooks() {
   flush()
 }
 
+function waitRealTick(): Promise<void> {
+  return new Promise((resolve) => {
+    realSetTimeout(resolve, 1)
+  })
+}
+
+async function waitForCondition(assertion: () => void, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+
+  while (Date.now() < deadline) {
+    flush()
+
+    try {
+      assertion()
+
+      return
+    } catch {
+      // Step 1ms of fake time to flush 0ms/next-tick sim timers, then yield a real tick for WebCrypto.
+    }
+
+    await vi.advanceTimersByTimeAsync(1)
+    flush()
+
+    try {
+      assertion()
+
+      return
+    } catch {
+      await waitRealTick()
+    }
+  }
+
+  await vi.advanceTimersByTimeAsync(1)
+  flush()
+  assertion()
+}
+
 async function waitForStatus(status: RelayStatus) {
-  await vi.waitFor(
-    () => {
-      flush()
-      expect(useRelayStore.getState().status).toBe(status)
-    },
-    { timeout: 3000 },
-  )
+  await waitForCondition(() => {
+    expect(useRelayStore.getState().status).toBe(status)
+  })
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: [...FAKE_TIMERS] })
   relay = new SimRelay(new SimWorld({ captures: {} }))
   relay.latencyMs = 0
   installSimRelay(relay)
@@ -65,6 +105,8 @@ afterEach(() => {
   clearRecentSessions()
   globalThis.history.replaceState(null, '', '/')
   flush()
+  vi.clearAllTimers()
+  vi.useRealTimers()
 })
 
 describe('reconnect utils', () => {
@@ -118,6 +160,7 @@ describe('reconnect utils', () => {
     })
 
     relay.restoreConduit()
+    await vi.advanceTimersByTimeAsync(RECONNECT_FIRST_DELAY_MS)
     await waitForStatus('connected')
 
     expect(relay.sockets.size).toBe(1)
@@ -163,19 +206,25 @@ describe('reconnect utils', () => {
     const opened = vi.spyOn(relay.sockets, 'add')
 
     relay.dropConduit(true)
-    await waitForStatus('lost')
 
-    await vi.waitFor(
-      () => {
-        expect(opened).toHaveBeenCalled()
-        expect(relay.sockets.size).toBe(0)
-      },
-      { timeout: 3000 },
-    )
+    await waitForCondition(() => {
+      expect(useRelayStore.getState()).toMatchObject({ lostReason: 'client-closed', status: 'lost' })
+      expect(relay.sockets.size).toBe(0)
+    })
+
+    await vi.advanceTimersByTimeAsync(RECONNECT_FIRST_DELAY_MS)
+
+    await waitForCondition(() => {
+      expect(opened).toHaveBeenCalled()
+      expect(relay.sockets.size).toBe(0)
+    })
+
+    await vi.advanceTimersByTimeAsync(SIM_CLOSE_HANDSHAKE_MS)
 
     expect(useRelayStore.getState()).toMatchObject({ lostReason: 'client-closed', status: 'lost' })
     expect(useSessionStore.getState().connectionCode).toBe('123456')
     relay.restoreConduit()
+    await vi.advanceTimersByTimeAsync(RECONNECT_SECOND_DELAY_MS)
     await waitForStatus('connected')
   })
 

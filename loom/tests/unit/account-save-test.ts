@@ -1,5 +1,5 @@
 import { LcuPaths, type LcuResult } from '@shoma/protocol-contract'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { EMOTE_SLOTS } from '@/core/lcu/parsers/cosmetics'
 import {
@@ -79,22 +79,69 @@ function loadout(changes: Record<string, number> = {}, id = 'account') {
   return [{ id, loadout: readSlots(changes), scope: 'ACCOUNT' }]
 }
 
+async function settleSave<T>(task: Promise<T>): Promise<T> {
+  let isSettled = false
+  const tracked = task.then(
+    (value) => {
+      isSettled = true
+
+      return { ok: true as const, value }
+    },
+    (error: unknown) => {
+      isSettled = true
+
+      return { error, ok: false as const }
+    },
+  )
+
+  for (let idleTicks = 0; idleTicks < 1000; idleTicks += 1) {
+    if (isSettled) {
+      break
+    }
+
+    if (vi.getTimerCount() > 0) {
+      idleTicks = 0
+      await vi.advanceTimersToNextTimerAsync()
+    } else {
+      await Promise.resolve()
+    }
+  }
+
+  if (!isSettled) {
+    throw new Error('Timed out waiting for save to settle with fake timers')
+  }
+
+  const outcome = await tracked
+
+  if (!outcome.ok) {
+    throw outcome.error
+  }
+
+  return outcome.value
+}
+
 function emotes(
   changes: EmoteDecision['changes'] = [{ from: 1, slot: 'EMOTES_WHEEL_CENTER', to: 50 }],
   to: EmoteDecision['target'] = target,
 ) {
-  return saveEmotes(
-    { changes, loadoutId: 'account', target: to },
-    followedEmotes,
-    { onRead, place, signal: screen.signal, transport: transport as unknown as LcuTransport },
+  return settleSave(
+    saveEmotes({ changes, loadoutId: 'account', target: to }, followedEmotes, {
+      onRead,
+      place,
+      signal: screen.signal,
+      transport: transport as unknown as LcuTransport,
+    }),
   )
 }
 
 function companion(to: number, changes: Partial<CompanionDecision> = {}) {
-  return saveCompanion(
-    { from: 102, target, to, ...changes },
-    followedCompanions,
-    { onRead, place, signal: screen.signal, transport: transport as unknown as LcuTransport },
+  return settleSave(
+    saveCompanion({ from: 102, target, to, ...changes }, followedCompanions, {
+      onRead,
+      place,
+      signal: screen.signal,
+      transport: transport as unknown as LcuTransport,
+    }),
   )
 }
 
@@ -107,6 +154,7 @@ function readShown(path: string): unknown {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers()
   onRead.mockClear()
   target = TARGET
   calls = []
@@ -205,6 +253,10 @@ beforeEach(() => {
 
     return answer
   }
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('emotes', () => {
