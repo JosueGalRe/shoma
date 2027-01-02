@@ -1,4 +1,4 @@
-import { MobileOpcode, RelayOpcode } from '@shoma/protocol-contract'
+import { MobileOpcode, RelayErrorCode, RelayOpcode } from '@shoma/protocol-contract'
 import { safeParse } from 'valibot'
 
 import { RelayClientDisconnectedError, RelayHandshakeError } from './relay-client-errors'
@@ -30,6 +30,17 @@ const FATAL_STATES = new Set<RelayClientState>([
   RelayClientState.FAILED_MALFORMED_MESSAGE,
   RelayClientState.FAILED_MISSING_PUBKEY,
   RelayClientState.FAILED_SESSION_EXPIRED,
+])
+
+const RELAY_ERROR_STATES = new Map<string, RelayClientState>([
+  [RelayErrorCode.DESKTOP_DENIED, RelayClientState.FAILED_DESKTOP_DENIED],
+  [RelayErrorCode.INVALID_CODE, RelayClientState.FAILED_INVALID_CODE],
+  [RelayErrorCode.INVALID_TOKEN, RelayClientState.FAILED_INVALID_TOKEN],
+  [RelayErrorCode.MALFORMED_MESSAGE, RelayClientState.FAILED_MALFORMED_MESSAGE],
+  [RelayErrorCode.MISSING_PUBKEY, RelayClientState.FAILED_MISSING_PUBKEY],
+  [RelayErrorCode.RELAY_UNREACHABLE, RelayClientState.FAILED_RELAY_UNREACHABLE],
+  [RelayErrorCode.SERVER_ERROR, RelayClientState.FAILED_SERVER_ERROR],
+  [RelayErrorCode.SESSION_EXPIRED, RelayClientState.FAILED_SESSION_EXPIRED],
 ])
 
 export function isFatalRelayClientState(state: RelayClientState): boolean {
@@ -96,6 +107,7 @@ export class RelayClient {
     }
 
     this.#clearReconnectTimer()
+    this.#detachSocket()
     this.#resetHandshake()
     this.#setState(RelayClientState.CONNECTING)
 
@@ -280,6 +292,11 @@ export class RelayClient {
 
   // Scheduled before the state changes, so a listener that closes the client on DISCONNECTED also cancels it
   readonly #handleClose = (): void => {
+    this.#clearConnectTimer()
+    this.#clearHeartbeat()
+    this.#detachSocket()
+    this.#socket = null
+
     if (this.#options.autoReconnect && this.#hasConnected && !isFatalRelayClientState(this.#state)) {
       this.#scheduleReconnect()
     }
@@ -295,19 +312,24 @@ export class RelayClient {
   }
 
   readonly #handleMessage = (event: MessageEvent): void => {
+    const socket = this.#socket
     const frame = parseFrame(event.data)
 
-    if (!frame) {
+    if (!socket || !frame) {
       return
     }
 
-    this.#processFrame(frame).catch(() => {
+    this.#processFrame(frame, socket).catch(() => {
+      if (this.#socket !== socket) {
+        return
+      }
+
       this.#setState(RelayClientState.FAILED_NO_DESKTOP)
-      this.#socket?.close()
+      this.#socket.close()
     })
   }
 
-  async #processFrame([opcode, ...args]: RelayFrame): Promise<void> {
+  async #processFrame([opcode, ...args]: RelayFrame, socket: WebSocketLike): Promise<void> {
     if (opcode === RelayOpcode.ERROR) {
       const [payload] = args
       const parsedPayload = safeParse(RelayErrorPayloadSchema, payload)
@@ -320,47 +342,8 @@ export class RelayClient {
 
       this.#clearConnectTimer()
       this.#resetHandshake()
-
-      switch (code) {
-        case 'invalid_code': {
-          this.#setState(RelayClientState.FAILED_INVALID_CODE)
-          break
-        }
-        case 'desktop_denied': {
-          this.#setState(RelayClientState.FAILED_DESKTOP_DENIED)
-          break
-        }
-        case 'relay_unreachable': {
-          this.#setState(RelayClientState.FAILED_RELAY_UNREACHABLE)
-          break
-        }
-        case 'invalid_token': {
-          this.#setState(RelayClientState.FAILED_INVALID_TOKEN)
-          break
-        }
-        case 'missing_pubkey': {
-          this.#setState(RelayClientState.FAILED_MISSING_PUBKEY)
-          break
-        }
-        case 'session_expired': {
-          this.#setState(RelayClientState.FAILED_SESSION_EXPIRED)
-          break
-        }
-        case 'malformed_message': {
-          this.#setState(RelayClientState.FAILED_MALFORMED_MESSAGE)
-          break
-        }
-        case 'server_error': {
-          this.#setState(RelayClientState.FAILED_SERVER_ERROR)
-          break
-        }
-        default: {
-          this.#setState(RelayClientState.FAILED_UNKNOWN)
-          break
-        }
-      }
-
-      this.#socket?.close()
+      this.#setState(RELAY_ERROR_STATES.get(code) ?? RelayClientState.FAILED_UNKNOWN)
+      socket.close()
 
       return
     }
@@ -374,7 +357,7 @@ export class RelayClient {
 
       this.#clearConnectTimer()
       this.#setState(RelayClientState.HANDSHAKING)
-      await this.#sendIdentity(publicKey)
+      await this.#sendIdentity(publicKey, socket)
 
       return
     }
@@ -384,15 +367,19 @@ export class RelayClient {
     }
   }
 
-  async #sendIdentity(publicKey: string): Promise<void> {
+  async #sendIdentity(publicKey: string, socket: WebSocketLike): Promise<void> {
     const secret = new Uint8Array(32)
 
     globalThis.crypto.getRandomValues(secret)
 
-    this.#sharedKey = await globalThis.crypto.subtle.importKey('raw', secret.buffer, { name: 'AES-CBC' }, false, [
+    const sharedKey = await globalThis.crypto.subtle.importKey('raw', secret.buffer, { name: 'AES-CBC' }, false, [
       'encrypt',
       'decrypt',
     ])
+
+    if (this.#socket !== socket || this.#state !== RelayClientState.HANDSHAKING) {
+      return
+    }
 
     const description = getDeviceDescription()
     const identity = {
@@ -403,7 +390,12 @@ export class RelayClient {
     }
     const encryptedIdentity = await encryptWithPublicKeyPem(publicKey, JSON.stringify(identity))
 
-    this.#socket?.send(JSON.stringify([RelayOpcode.SEND, [MobileOpcode.SECRET, encryptedIdentity]]))
+    if (this.#socket !== socket || this.#state !== RelayClientState.HANDSHAKING) {
+      return
+    }
+
+    this.#sharedKey = sharedKey
+    socket.send(JSON.stringify([RelayOpcode.SEND, [MobileOpcode.SECRET, encryptedIdentity]]))
   }
 
   async #handleRelayPayload(payload: unknown): Promise<void> {
