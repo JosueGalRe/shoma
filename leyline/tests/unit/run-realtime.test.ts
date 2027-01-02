@@ -1,6 +1,7 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { Effect } from "effect";
 
+import { LoggerLive, LoggerService } from "../../src/core/logger/logger-utils";
 import { runRealtime } from "../../src/core/runtime";
 
 describe("runRealtime boundary", () => {
@@ -8,19 +9,22 @@ describe("runRealtime boundary", () => {
     await expect(runRealtime(Effect.succeed("ok"))).resolves.toBeUndefined();
   });
 
-  it("rejects with the failed error when the Effect fails", async () => {
+  it("logs and absorbs failures and defects in discarded callbacks", async () => {
+    const log = await Effect.runPromise(Effect.provide(LoggerService, LoggerLive));
+    const emit = spyOn(log, "error");
     const error = new Error("boom");
 
     try {
-      await Effect.runPromise(Effect.fail(error));
-      throw new Error("Expected runPromise to reject.");
-    } catch (caughtError) {
-      expect(caughtError).toBeInstanceOf(Error);
-      expect(String(caughtError)).toContain("boom");
+      await runRealtime(Effect.fail(error));
+      await runRealtime(Effect.die(error));
+      expect(emit).toHaveBeenCalledTimes(2);
+      expect(emit).toHaveBeenCalledWith("realtime_effect_failed", { err: error });
+    } finally {
+      emit.mockRestore();
     }
   });
 
-  it("emits an unhandled rejection when the returned promise is discarded", () => {
+  it("raw Effect.runPromise emits an unhandled rejection when its promise is discarded", () => {
     const result = Bun.spawnSync({
       cmd: [
         "bun",

@@ -4,7 +4,7 @@ import { NotFound, ParseError } from "elysia";
 
 import { readJwtSecret, signToken, verifyTokenCode } from "../auth";
 import { DatabaseService, type DatabaseServiceShape } from "../database/database-service";
-import { logger, LoggerLive, LoggerService } from "../logger/logger-utils";
+import { LoggerLive, LoggerService } from "../logger/logger-utils";
 import {
   conduitOpenCloseCode,
   conduitOpenErrorCode,
@@ -152,12 +152,15 @@ function logRequestError({
 }) {
   const { method } = request;
 
-  if (error instanceof NotFound || error instanceof ParseError) {
-    logger.info("http_request_rejected", { method, path, reason: error.message });
-    return;
-  }
+  const program = LoggerService.use((log) => {
+    if (error instanceof NotFound || error instanceof ParseError) {
+      return log.info("http_request_rejected", { method, path, reason: error.message });
+    }
 
-  logger.error("http_request_failed", { err: error, method, path });
+    return log.error("http_request_failed", { err: error, method, path });
+  });
+
+  return Effect.runPromise(Effect.provide(program, LoggerLive));
 }
 
 export function setupHttpRoutes(
@@ -214,11 +217,14 @@ export function setupHttpRoutes(
         withRealtimeService(getRealtime(), (realtime) =>
           realtime.handleConduitOpen(ws, token, publicKey).pipe(
             Effect.catch((error) =>
-              Effect.sync(() => {
-                sendErrorFrame(ws, { code: conduitOpenErrorCode(error) });
-                setTimeout(() => ws.close(conduitOpenCloseCode(error)), 0);
-                logger.warn("conduit_open_error", { error: String(error) });
-              }),
+              Effect.gen(function* rejectConduitOpen() {
+                yield* Effect.sync(() => {
+                  sendErrorFrame(ws, { code: conduitOpenErrorCode(error) });
+                  setTimeout(() => ws.close(conduitOpenCloseCode(error)), 0);
+                });
+                const log = yield* LoggerService;
+                yield* log.warn("conduit_open_error", { error: String(error) });
+              }).pipe(Effect.provide(LoggerLive)),
             ),
           ),
         ),

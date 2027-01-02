@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { Effect } from "effect";
 import jwt from "jsonwebtoken";
 
-import { logger } from "../../src/core/logger/logger-utils";
+import { LoggerLive, LoggerService } from "../../src/core/logger/logger-utils";
 import { app, initializeApp } from "../../src/index";
 import {
   getJwtSecret,
@@ -48,7 +48,8 @@ describe("relay CORS", () => {
 
 describe("relay request error logging", () => {
   it("logs rejected requests by path, without the query", async () => {
-    const info = spyOn(logger, "info");
+    const log = await Effect.runPromise(Effect.provide(LoggerService, LoggerLive));
+    const info = spyOn(log, "info");
 
     const response = await app.handle(new Request("http://localhost/nope?token=secret-token"));
     const logged = JSON.stringify(info.mock.calls);

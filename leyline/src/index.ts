@@ -1,9 +1,10 @@
+import { Effect } from "effect";
 import { Elysia } from "elysia";
 import { websocket } from "elysia/websocket";
 
 import { makeDatabaseService } from "./core/database/database-service";
 import { setupHttpRoutes } from "./core/http/http-routes";
-import { logger } from "./core/logger/logger-utils";
+import { LoggerLive, LoggerService } from "./core/logger/logger-utils";
 import { startRuntime as _startRuntime, createInitializeApp } from "./core/runtime";
 
 import type { StartRuntimeOptions } from "./core/http/http-types";
@@ -57,18 +58,20 @@ app.options("*", ({ set }) => {
 });
 
 if (import.meta.main) {
-  void startRuntime()
-    .then((runtime) => {
-      logger.info("runtime_started", { hostname: runtime.hostname, port: runtime.port });
+  const log = await Effect.runPromise(Effect.provide(LoggerService, LoggerLive));
+  try {
+    const runtime = await startRuntime();
+    await Effect.runPromise(
+      log.info("runtime_started", { hostname: runtime.hostname, port: runtime.port }),
+    );
 
-      const shutdown = () => {
-        void runtime.stop();
-      };
-      process.once("SIGINT", shutdown);
-      process.once("SIGTERM", shutdown);
-    })
-    .catch((error: unknown) => {
-      logger.error("runtime_start_failed", { err: error });
-      process.exit(1);
-    });
+    const shutdown = () => {
+      void runtime.stop();
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
+  } catch (error) {
+    await Effect.runPromise(log.error("runtime_start_failed", { err: error }));
+    process.exit(1);
+  }
 }

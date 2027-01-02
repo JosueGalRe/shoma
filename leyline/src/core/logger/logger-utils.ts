@@ -79,25 +79,4 @@ function makeShape(instance: PinoLike): LoggerServiceShape {
   };
 }
 
-const rootLogger = makeShape(pinoLogger);
-
-export const LoggerLive = Layer.succeed(LoggerService, rootLogger);
-
-/**
- * @deprecated Legacy sync compatibility facade.
- * Prefer `LoggerService` and `LoggerLive` with Effect-based logging.
- */
-export const logger = {
-  debug(event: string, context?: LogContext) {
-    return Effect.runSync(rootLogger.debug(event, context));
-  },
-  error(event: string, context?: LogContext) {
-    return Effect.runSync(rootLogger.error(event, context));
-  },
-  info(event: string, context?: LogContext) {
-    return Effect.runSync(rootLogger.info(event, context));
-  },
-  warn(event: string, context?: LogContext) {
-    return Effect.runSync(rootLogger.warn(event, context));
-  },
-};
+export const LoggerLive = Layer.succeed(LoggerService, makeShape(pinoLogger));

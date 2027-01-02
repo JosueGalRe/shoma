@@ -4,7 +4,7 @@ import {
   type RelayErrorPayload,
   RelayOpcode,
 } from "@shoma/protocol-contract";
-import { Cause, Effect, Exit, Layer, Match, Schema } from "effect";
+import { Cause, Effect, Layer, Match, Schema } from "effect";
 import jwt from "jsonwebtoken";
 
 import { InvalidTokenError } from "./auth";
@@ -15,7 +15,7 @@ import {
   makeDatabaseService,
 } from "./database/database-service";
 import { readTokenCode } from "./http/http-decoders";
-import { logger, LoggerLive, LoggerService } from "./logger/logger-utils";
+import { LoggerLive, LoggerService } from "./logger/logger-utils";
 import {
   RealtimeLive,
   RealtimeService,
@@ -28,14 +28,16 @@ import type { RealtimeDependencies } from "./realtime/realtime-types";
 import type { Elysia } from "elysia";
 
 export function runRealtime<A, E>(program: Effect.Effect<A, E>) {
-  return Effect.runPromiseExit(program).then((exit) => {
-    Exit.match(exit, {
-      onFailure: (cause) => {
-        logger.error("realtime_effect_failed", { err: Cause.squash(cause) });
-      },
-      onSuccess: () => {},
-    });
-  });
+  return Effect.runPromise(
+    program.pipe(
+      Effect.asVoid,
+      Effect.catchCause((cause) =>
+        LoggerService.use((log) =>
+          log.error("realtime_effect_failed", { err: Cause.squash(cause) }),
+        ).pipe(Effect.provide(LoggerLive)),
+      ),
+    ),
+  );
 }
 
 const encodeErrorFrame = Schema.encodeUnknownSync(Schema.fromJsonString(RelayErrorFrameSchema));
@@ -233,9 +235,16 @@ export async function startRuntime({
       // Wait for the 1000s, then force it: a graceful stop would wait on clients.
       await Bun.sleep(SOCKET_CLOSE_GRACE_MS);
       await app.stop(true);
-      await Effect.runPromise(getDatabase().close);
-
-      logger.info("runtime_stopped", { hostname, port: runtimePort });
+      await Effect.runPromise(
+        getDatabase().close.pipe(
+          Effect.andThen(
+            LoggerService.use((log) =>
+              log.info("runtime_stopped", { hostname, port: runtimePort }),
+            ),
+          ),
+          Effect.provide(LoggerLive),
+        ),
+      );
     },
   };
 }
