@@ -14,3 +14,8 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
     }
   }
 }
+
+// Silence jsdom's unimplemented window.scrollTo stderr noise.
+globalThis.scrollTo = () => {
+  // No-op in jsdom
+}
