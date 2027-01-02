@@ -23,24 +23,8 @@ Capture with `pnpm run sim:capture` if anything misbehaves.
 
 ### 4. Remaining minor dependency hygiene
 
-- Track upstream updates for remaining transitive dev/build Dependabot advisories in `pnpm-lock.yaml`.
-
-### 5. De-slop tier medium-risk (needs caller analysis per case)
-
-- **Leyline service shapes** (single-implementation interfaces):
-  `DatabaseServiceShape` (`leyline/src/core/database/database-service.ts`),
-  `RealtimeServiceShape` / `RealtimeStateServiceShape` (`leyline/src/core/realtime/`),
-  `LoggerServiceShape` (`leyline/src/core/logger/logger-utils.ts`),
-  `ConfigServiceShape` (`leyline/src/core/config/config-types.ts`).
-  These are `Context.Service` type params — verify Effect typing still works before removal.
-- **session-store composition** (`loom/src/core/state/session-store.ts`): custom
-  `ConnectionSessionStore` / `RuntimeSessionStore` wrapper (~30–70 LOC). Persisted-store behavior is pinned by `persisted-store-behavior-test.ts`.
-- **Loom hook memos**: `use-lobby.ts` (descriptor/viewModel memos), `use-social-lcu.ts`,
-  `use-chat-lcu.ts`, `social-panel` derivations. Each needs reference-identity analysis before removal.
-
-### 6. RelayClient class remains 380 LOC (accepted, documented)
-
-`loom/src/core/relay/relay-client.ts` after satellite extraction. Splitting the handshake (`#sendIdentity`, `#handleSecretResponse`, `#handleRelayPayload`) requires extracting `#sharedKey` / `#isEncrypted` from instance state — only attempt with characterization tests first; otherwise accept as cohesive.
+- Drop scoped `pnpm-workspace.yaml` overrides (`eslint-plugin-solid>parse5`, `workbox-build>glob`) once upstream releases adopt `parse5@^8.1.1` and `glob@^15.0.21`.
+- Keep `tsrs` pinned at `7.1.0` until `@effect/tsgo` adds support for `7.1.1+`.
 
 ### 7. Oversized test files (optional)
 
