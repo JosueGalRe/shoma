@@ -36,6 +36,8 @@ function getGitCommitUrl(): string {
 }
 
 export default defineConfig(({ mode }) => {
+  const isTest = mode === 'test'
+
   return {
     build: {
       rolldownOptions: {
@@ -76,21 +78,25 @@ export default defineConfig(({ mode }) => {
         useCSSLayers: { before: ['reset'] },
       }),
       solid(),
-      consoleForwardPlugin({
-        enabled: mode !== 'production',
-        levels: ['log', 'warn', 'error', 'info', 'debug'],
-      }),
-      VitePWA({
-        filename: 'pwa-sw.ts',
-        injectManifest: {
-          globIgnores: ['og-image.*'],
-          globPatterns: ['**/*.{js,css,html,woff2,svg,png,webmanifest,webp,mp3}'],
-        },
-        injectRegister: null,
-        manifest: false,
-        srcDir: 'src',
-        strategies: 'injectManifest',
-      }),
+      ...(isTest
+        ? []
+        : [
+            consoleForwardPlugin({
+              enabled: mode !== 'production',
+              levels: ['log', 'warn', 'error', 'info', 'debug'],
+            }),
+            VitePWA({
+              filename: 'pwa-sw.ts',
+              injectManifest: {
+                globIgnores: ['og-image.*'],
+                globPatterns: ['**/*.{js,css,html,woff2,svg,png,webmanifest,webp,mp3}'],
+              },
+              injectRegister: null,
+              manifest: false,
+              srcDir: 'src',
+              strategies: 'injectManifest',
+            }),
+          ]),
     ],
     resolve: {
       alias: {
