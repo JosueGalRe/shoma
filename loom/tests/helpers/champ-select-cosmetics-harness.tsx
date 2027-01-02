@@ -83,11 +83,7 @@ class SimTransport extends LcuTransport {
 
 export async function settle(ms = 60): Promise<void> {
   flush()
-
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, ms)
-  })
-
+  await vi.advanceTimersByTimeAsync(ms)
   flush()
 }
 
@@ -496,6 +492,7 @@ export function setupChampSelectCosmeticsHarness(): ChampSelectCosmeticsHarness 
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
     serveChampions()
     await i18n.changeLanguage('en')
+    vi.useFakeTimers()
     useRelayStore.setState({ ...createInitialRelayStoreState(), status: 'connected' })
     useAccountStore.setState({ puuid: undefined })
     resetNavigationForTest({ screen: { screen: 'champ-select' } })
@@ -538,12 +535,18 @@ export function setupChampSelectCosmeticsHarness(): ChampSelectCosmeticsHarness 
 
     // If a test failed mid-mutation, wait for its Solid 2 action transition to settle so it does not affect the next test.
     if (queryClient && queryClient.isMutating() > 0) {
-      const deadline = Date.now() + 1000
+      if (vi.isFakeTimers()) {
+        for (let elapsed = 0; queryClient.isMutating() > 0 && elapsed < 1000; elapsed += 25) {
+          await vi.advanceTimersByTimeAsync(25)
+        }
+      } else {
+        const deadline = Date.now() + 1000
 
-      while (queryClient.isMutating() > 0 && Date.now() < deadline) {
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 25)
-        })
+        while (queryClient.isMutating() > 0 && Date.now() < deadline) {
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 25)
+          })
+        }
       }
 
       flush()
@@ -552,8 +555,15 @@ export function setupChampSelectCosmeticsHarness(): ChampSelectCosmeticsHarness 
     queryClient = null
     leaveSelectionFn = null
     document.body.replaceChildren()
+
+    if (vi.isFakeTimers()) {
+      // Drain jsdom's 16.67ms RenderingScheduler timer so its handle resets to null before fake timers are torn down.
+      vi.advanceTimersByTime(20)
+    }
+
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+    vi.useRealTimers()
   })
 
   return {

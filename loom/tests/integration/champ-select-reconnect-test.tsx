@@ -84,13 +84,10 @@ function enter(player: typeof A, spell1Id: number, gameId = 10) {
 async function settle(change?: () => void) {
   if (change) {
     change()
-    flush()
   }
 
-  await new Promise((resolve) => {
-    setTimeout(resolve, 60)
-  })
-
+  flush()
+  await vi.advanceTimersByTimeAsync(60)
   flush()
 }
 
@@ -165,6 +162,7 @@ beforeEach(async () => {
   })
 
   await i18n.changeLanguage('en')
+  vi.useFakeTimers()
   useAccountStore.setState({ puuid: undefined })
   useRelayStore.setState({ code: '', error: null, lostReason: null, status: 'connected' })
 
@@ -197,7 +195,14 @@ afterEach(() => {
   transport.close()
   reconnect.clear()
   document.body.replaceChildren()
+
+  if (vi.isFakeTimers()) {
+    // Drain jsdom's 16.67ms RenderingScheduler timer so its handle resets to null before fake timers are torn down.
+    vi.advanceTimersByTime(20)
+  }
+
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 test.each(['pending', 'failed', 'same connection'])('inventory loaded before the first identity: %s', async (state) => {

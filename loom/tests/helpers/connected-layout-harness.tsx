@@ -79,11 +79,7 @@ export const connectedHarness = {
 
 export async function settle(ms = 20): Promise<void> {
   flush()
-
-  await new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
-
+  await vi.advanceTimersByTimeAsync(Math.max(1, ms))
   flush()
 }
 
@@ -493,6 +489,7 @@ export async function answerSend(index: number, status = 200): Promise<void> {
 
 export function installConnectedLayoutHooks(): void {
   beforeEach(async () => {
+    vi.useFakeTimers()
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
 
     vi.stubGlobal('fetch', async () => {
@@ -578,5 +575,6 @@ export function installConnectedLayoutHooks(): void {
     dispose = null
     document.body.replaceChildren()
     vi.unstubAllGlobals()
+    vi.useRealTimers()
   })
 }

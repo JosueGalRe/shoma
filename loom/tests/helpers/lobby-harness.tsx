@@ -169,6 +169,7 @@ export function disposeLobbyMount(): void {
 
 export function setupLobbyHarness(): void {
   beforeEach(async () => {
+    vi.useFakeTimers()
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
 
     vi.stubGlobal('fetch', async () => {
@@ -216,28 +217,46 @@ export function setupLobbyHarness(): void {
   })
 
   afterEach(async () => {
-    for (const release of lobbyHarness.holdReleases) {
-      release()
+    try {
+      for (const release of lobbyHarness.holdReleases) {
+        release()
+      }
+
+      lobbyHarness.holdReleases = []
+      lobbyHarness.holds.clear()
+
+      await settle(0)
+      disposeLobbyMount()
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
     }
-
-    lobbyHarness.holdReleases = []
-    lobbyHarness.holds.clear()
-
-    await new Promise((resolve) => {
-      setTimeout(resolve, 0)
-    })
-
-    disposeLobbyMount()
-    vi.unstubAllGlobals()
   })
+}
+
+const MICROTASK_FLUSH_PASSES = 4
+const MAX_MICROTASK_SETTLE_PASSES = 4
+const SETTLE_READS_STEP_MS = 25
+const MAX_SETTLE_READS_STEPS = 400
+
+async function flushMicrotasks(): Promise<void> {
+  for (let pass = 0; pass < MICROTASK_FLUSH_PASSES; pass += 1) {
+    await Promise.resolve()
+  }
 }
 
 export async function settle(ms = 30): Promise<void> {
   flush()
 
-  await new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
+  if (vi.isFakeTimers()) {
+    await flushMicrotasks()
+    await vi.advanceTimersByTimeAsync(ms)
+    await flushMicrotasks()
+  } else {
+    await new Promise((resolve) => {
+      setTimeout(resolve, ms)
+    })
+  }
 
   flush()
 }
@@ -710,9 +729,15 @@ export async function pickSheetRune(perkId: number): Promise<void> {
 }
 
 export async function settleReads(): Promise<void> {
-  do {
-    await settle(100)
-  } while (lobbyHarness.queryClient.isFetching() > 0)
+  await settle(0)
+
+  for (let pass = 1; pass < MAX_MICROTASK_SETTLE_PASSES && lobbyHarness.queryClient.isFetching() > 0; pass += 1) {
+    await settle(0)
+  }
+
+  for (let step = 0; step < MAX_SETTLE_READS_STEPS && lobbyHarness.queryClient.isFetching() > 0; step += 1) {
+    await settle(SETTLE_READS_STEP_MS)
+  }
 }
 
 export function findKeystone(): Element | null {

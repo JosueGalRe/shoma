@@ -129,13 +129,19 @@ describe('received lobby invitations', () => {
     expect(held).toBe(true)
     connectedHarness.transport.mockGameflowPhase('ChampSelect')
 
-    await connectedHarness.queryClient.invalidateQueries({ exact: true, queryKey })
+    const champSelectRead = connectedHarness.queryClient.invalidateQueries({ exact: true, queryKey })
+
+    await settle(0)
+    await champSelectRead
     flush()
 
     expect(connectedHarness.queryClient.getQueryData(queryKey)).toBe('ChampSelect')
     connectedHarness.transport.mockGameflowPhase('ReadyCheck')
 
-    await connectedHarness.queryClient.invalidateQueries({ exact: true, queryKey })
+    const readyCheckRead = connectedHarness.queryClient.invalidateQueries({ exact: true, queryKey })
+
+    await settle(0)
+    await readyCheckRead
     flush()
 
     expect(connectedHarness.queryClient.getQueryData(queryKey)).toBe('ReadyCheck')

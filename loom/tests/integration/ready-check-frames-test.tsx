@@ -38,11 +38,7 @@ function createMatch(timer: number, playerResponse = 'None') {
 
 async function settle(ms = 30): Promise<void> {
   flush()
-
-  await new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
-
+  await vi.advanceTimersByTimeAsync(ms)
   flush()
 }
 
@@ -210,6 +206,7 @@ async function expectNewChoice([key, path]: [string, string]): Promise<void> {
 }
 
 beforeEach(async () => {
+  vi.useFakeTimers()
   await i18n.changeLanguage('en')
   reads = []
   readCount = 0
@@ -252,6 +249,7 @@ afterEach(() => {
   transport.close()
   document.body.replaceChildren()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 describe("the ready check's two reads as the app opens", () => {

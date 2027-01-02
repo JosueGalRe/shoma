@@ -142,11 +142,7 @@ vi.mock('@/core/relay/use-relay-state', () => {
 
 async function settle(ms = 20): Promise<void> {
   flush()
-
-  await new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
-
+  await vi.advanceTimersByTimeAsync(ms)
   flush()
 }
 
@@ -174,6 +170,7 @@ function createSession(type: 'ban' | 'pick' | null, seconds = 30) {
 }
 
 beforeEach(async () => {
+  vi.useFakeTimers()
   permission = 'granted'
   tray = []
   shown = []
@@ -256,6 +253,7 @@ afterEach(async () => {
   })
 
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 async function findMatch(): Promise<void> {
