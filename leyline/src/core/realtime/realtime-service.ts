@@ -8,7 +8,7 @@ import { keepAliveEffect, safeClose } from "./realtime-frame-utils";
 import { makeServiceEffect, RealtimeStateService } from "./realtime-state-service";
 
 import type { LoggerServiceShape } from "../logger/logger-utils";
-import type { RealtimeStateServiceShape } from "./realtime-state-service";
+import type { RealtimeState } from "./realtime-state-service";
 import type {
   RealtimeDependencies,
   RealtimeHandlerContext,
@@ -22,7 +22,7 @@ export class RealtimeService extends Context.Service<RealtimeService, RealtimeSe
 export function makeRealtimeService(
   deps: RealtimeDependencies,
   log: LoggerServiceShape,
-  state: RealtimeStateServiceShape,
+  state: RealtimeState,
 ): RealtimeServiceShape {
   const serviceEffect = makeServiceEffect(state);
   const context: RealtimeHandlerContext = { deps, log, serviceEffect, state };

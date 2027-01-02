@@ -2,7 +2,7 @@ import type { DatabaseNotInitializedError, DatabaseQueryError } from "../databas
 import type { TokenPayload } from "../http/http-types";
 import type { LoggerServiceShape } from "../logger/logger-utils";
 import type { ConduitOpenError } from "./realtime-errors";
-import type { RealtimeStateService, RealtimeStateServiceShape } from "./realtime-state-service";
+import type { RealtimeState, RealtimeStateService } from "./realtime-state-service";
 import type { Effect } from "effect";
 
 export interface RealtimeSocket {
@@ -57,5 +57,5 @@ export interface RealtimeHandlerContext {
   deps: RealtimeDependencies;
   log: LoggerServiceShape;
   serviceEffect: <A, E>(effect: Effect.Effect<A, E, RealtimeStateService>) => Effect.Effect<A, E>;
-  state: RealtimeStateServiceShape;
+  state: RealtimeState;
 }

@@ -14,14 +14,11 @@ export interface RealtimeState {
   keepAliveFiber: Fiber.Fiber<void> | null;
 }
 
-export type RealtimeStateServiceShape = RealtimeState;
+export class RealtimeStateService extends Context.Service<RealtimeStateService, RealtimeState>()(
+  "@shoma/leyline/RealtimeStateService",
+) {}
 
-export class RealtimeStateService extends Context.Service<
-  RealtimeStateService,
-  RealtimeStateServiceShape
->()("@shoma/leyline/RealtimeStateService") {}
-
-export const makeRealtimeStateService = (): RealtimeStateServiceShape => ({
+export const makeRealtimeStateService = (): RealtimeState => ({
   conduitConnections: new Map<string, RealtimeSocket>(),
   conduitSocketToCode: new Map<object, string>(),
   conduitSockets: new Map<object, RealtimeSocket>(),
@@ -34,7 +31,7 @@ export const makeRealtimeStateService = (): RealtimeStateServiceShape => ({
 
 export const RealtimeStateLive = Layer.sync(RealtimeStateService, makeRealtimeStateService);
 
-export const makeServiceEffect = (state: RealtimeStateServiceShape) =>
+export const makeServiceEffect = (state: RealtimeState) =>
   Effect.fn("Realtime.serviceEffect")(
     <A, E>(effect: Effect.Effect<A, E, RealtimeStateService>): Effect.Effect<A, E> =>
       Effect.provideService(effect, RealtimeStateService, state),

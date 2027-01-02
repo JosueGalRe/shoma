@@ -15,7 +15,7 @@ import {
 } from "./realtime-schemas";
 
 import type { FrameFormatError, FramePayloadError } from "./realtime-schemas";
-import type { RealtimeStateServiceShape } from "./realtime-state-service";
+import type { RealtimeState } from "./realtime-state-service";
 import type { RealtimeSocket } from "./realtime-types";
 
 const errorReason = (error: unknown) => (error instanceof Error ? error.message : "unknown");
@@ -85,7 +85,7 @@ export const closeWithError = Effect.fn("Realtime.closeWithError")(
 );
 
 export const keepAliveEffect = Effect.fn("Realtime.keepAliveEffect")(
-  (state: RealtimeStateServiceShape, intervalMs: number) =>
+  (state: RealtimeState, intervalMs: number) =>
     Effect.repeat(
       Effect.sync(() => {
         for (const socket of state.mobileSockets.values()) {
