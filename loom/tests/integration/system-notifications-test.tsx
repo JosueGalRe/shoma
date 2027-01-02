@@ -734,7 +734,7 @@ describe('match status and notifications', () => {
       }
 
       expect.soft(screen).toEqual({
-        buttons: docked ? ['Add Folder', 'Add Friend', 'Options'] : ['Open social'],
+        buttons: docked ? ['Open settings', 'Add Folder', 'Add Friend', 'Options'] : ['Open settings', 'Open social'],
         champions: undefined,
         path: '/connected/lobby',
         time: undefined,
