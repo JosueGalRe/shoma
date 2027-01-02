@@ -35,13 +35,6 @@ type ConnectionSessionStore = Pick<SessionStoreState, 'connectionCode' | 'device
 type RuntimeSessionStore = Pick<SessionStoreState, 'returnUrl' | 'sessionCode'> &
   Pick<SessionStoreActions, 'logout' | 'setReturnUrl' | 'setSessionCode'>
 
-interface SessionStoreHook {
-  (): Readonly<SessionStore>
-  readonly state: Readonly<SessionStore>
-  getState: () => SessionStore
-  subscribe: (listener: (state: SessionStore, previousState: SessionStore) => void) => () => void
-}
-
 type SessionStoreListener = (state: SessionStore, previousState: SessionStore) => void
 
 function createDeviceId(): string {
@@ -149,25 +142,11 @@ const useRuntimeSessionStore = createPersistedStore<RuntimeSessionStore>(
 
 useRuntimeSessionStore.persist.save()
 
-function createSessionStoreState(): SessionStore {
+function readSessionStoreState(): SessionStore {
   return {
     ...useConnectionSessionStore.getState(),
     ...useRuntimeSessionStore.getState(),
   }
-}
-
-function areSessionStoreStatesEqual(left: SessionStore, right: SessionStore): boolean {
-  return (
-    left.connectionCode === right.connectionCode &&
-    left.deviceId === right.deviceId &&
-    left.returnUrl === right.returnUrl &&
-    left.sessionCode === right.sessionCode &&
-    left.logout === right.logout &&
-    left.setConnectionCode === right.setConnectionCode &&
-    left.setDeviceId === right.setDeviceId &&
-    left.setReturnUrl === right.setReturnUrl &&
-    left.setSessionCode === right.setSessionCode
-  )
 }
 
 // So the next start doesn't resume `code`; the session that another tab may have connected since stays
@@ -179,86 +158,32 @@ export function forgetConnectionCode(code: string): void {
   }
 }
 
-let cachedSessionStoreState = createSessionStoreState()
+let currentSessionStoreState = readSessionStoreState()
 const sessionStoreListeners = new Set<SessionStoreListener>()
 
-function refreshSessionStoreState(): { nextState: SessionStore; previousState: SessionStore } | null {
-  const previousState = cachedSessionStoreState
-  const nextState = createSessionStoreState()
+function emitSessionStoreChange(): void {
+  const previousState = currentSessionStoreState
+  const nextState = readSessionStoreState()
 
-  if (areSessionStoreStatesEqual(previousState, nextState)) {
-    return null
-  }
-
-  cachedSessionStoreState = nextState
-
-  return { nextState, previousState }
-}
-
-function getSessionStoreState(): SessionStore {
-  return cachedSessionStoreState
-}
-
-function emitSessionStoreChange() {
-  const change = refreshSessionStoreState()
-
-  if (!change) {
-    return
-  }
+  currentSessionStoreState = nextState
 
   for (const listener of sessionStoreListeners) {
-    listener(change.nextState, change.previousState)
+    listener(nextState, previousState)
   }
 }
 
 useConnectionSessionStore.subscribe(emitSessionStoreChange)
 useRuntimeSessionStore.subscribe(emitSessionStoreChange)
 
-function subscribeSessionStore(listener: SessionStoreListener): () => void {
-  sessionStoreListeners.add(listener)
+export const useSessionStore = {
+  getState(): SessionStore {
+    return currentSessionStoreState
+  },
+  subscribe(listener: SessionStoreListener): () => void {
+    sessionStoreListeners.add(listener)
 
-  return () => {
-    sessionStoreListeners.delete(listener)
-  }
-}
-
-const reactiveSessionState: Readonly<SessionStore> = {
-  get connectionCode() {
-    return useConnectionSessionStore.state.connectionCode
-  },
-  get deviceId() {
-    return useConnectionSessionStore.state.deviceId
-  },
-  logout() {
-    useRuntimeSessionStore.getState().logout()
-  },
-  get returnUrl() {
-    return useRuntimeSessionStore.state.returnUrl
-  },
-  get sessionCode() {
-    return useRuntimeSessionStore.state.sessionCode
-  },
-  setConnectionCode(connectionCode) {
-    useConnectionSessionStore.getState().setConnectionCode(connectionCode)
-  },
-  setDeviceId(deviceId) {
-    useConnectionSessionStore.getState().setDeviceId(deviceId)
-  },
-  setReturnUrl(returnUrl) {
-    useRuntimeSessionStore.getState().setReturnUrl(returnUrl)
-  },
-  setSessionCode(sessionCode) {
-    useRuntimeSessionStore.getState().setSessionCode(sessionCode)
+    return () => {
+      sessionStoreListeners.delete(listener)
+    }
   },
 }
-
-export const useSessionStore: SessionStoreHook = Object.assign(
-  () => {
-    return reactiveSessionState
-  },
-  {
-    getState: getSessionStoreState,
-    state: reactiveSessionState,
-    subscribe: subscribeSessionStore,
-  },
-)
